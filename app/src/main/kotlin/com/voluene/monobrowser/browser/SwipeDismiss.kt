@@ -16,6 +16,12 @@ object SwipeDismiss {
     /** Sideways release speed (dp/s) that closes the card regardless of distance. */
     const val FLING_VELOCITY_DP = 700f
 
+    /** Sideways release speed (dp/s) that dismisses a message bar (about what 1200 px/s was on a phone). */
+    const val MESSAGE_FLING_VELOCITY_DP = 450f
+
+    /** [velocityPxPerSec] is a fling of the message bar; the threshold is in dp, so it is the same on a phone and a monitor. */
+    fun isMessageFling(velocityPxPerSec: Float, density: Float): Boolean = abs(velocityPxPerSec) > MESSAGE_FLING_VELOCITY_DP * density
+
     /** The fly-out over a whole card width at rest; shorter when less is left or the finger was faster. */
     const val FULL_FLY_OUT_MS = 200
     const val MIN_FLY_OUT_MS = 60

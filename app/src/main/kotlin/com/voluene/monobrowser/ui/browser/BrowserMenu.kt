@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.browser
 
+import com.voluene.monobrowser.ui.common.SheetAnchor
 import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import com.voluene.monobrowser.ui.common.WindowClass
@@ -54,6 +55,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -77,17 +85,17 @@ data class MenuEntry(
 
 /** Monochrome bottom sheet listing [entries]; tapping outside or an entry closes it. [header] is an info line (not clickable). */
 @Composable
-fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String? = null) {
+fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String? = null, anchor: SheetAnchor = SheetAnchor.BOTTOM) {
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
     val corners = rememberScreenAwareShape()
     // A list menu is a narrow panel on wide windows (link menu, address menu, history steps).
-    val maxWidth = minOf(rememberWindowClass().sheetMaxWidthDp, LIST_SHEET_MAX_DP)
+    val maxWidth = minOf(rememberWindowClass().sheetMaxWidthDp, if (anchor.atTop) TOP_SHEET_MAX_DP else LIST_SHEET_MAX_DP)
     Scrim(onDismiss) {
         Column(
-            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(maxWidth)
-                .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
-                .clickable(enabled = false) {}.navigationBarsPadding(),
+            Modifier.sheetAnchor(anchor).cutoutPadding().maxWidth(maxWidth)
+                .then(corners.modifier).sheetMotion(anchor.atTop).clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
+                .clickable(enabled = false) {}.then(if (anchor.atTop) Modifier else Modifier.navigationBarsPadding()),
         ) {
             if (header != null) {
                 Text(
@@ -123,6 +131,9 @@ fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String?
 /** List menus (link / address / history) never get wider than this on big windows. */
 private const val LIST_SHEET_MAX_DP = 560
 
+/** A menu hanging from the top bar is a dropdown, narrower than a bottom sheet. */
+private const val TOP_SHEET_MAX_DP = 480
+
 /** A tile of the main menu grid. */
 data class MenuTile(
     @param:StringRes val label: Int,
@@ -138,6 +149,9 @@ data class MenuTile(
 /** Info row of the main menu: the blocked counter and an optional toggle button (adblock on this site). */
 data class MenuInfo(val text: String, val toggleLabel: String? = null, val toggleEnabled: Boolean = true, val onToggle: () -> Unit = {})
 
+/** The page zoom control of the menu on wide windows: [percent] now, [onStep] up / down one step, [onReset] to the default. */
+class MenuZoom(val percent: Int, val onStep: (up: Boolean) -> Unit, val onReset: () -> Unit)
+
 /**
  * Main menu: a compact bottom sheet with an info row and a grid of icon + label tiles ([columns] per row), sized to its
  * content so it fits a phone screen without scrolling; it only scrolls (last resort) on very small screens.
@@ -148,10 +162,16 @@ fun BrowserMenuGrid(
     infos: List<MenuInfo>,
     onDismiss: () -> Unit,
     window: WindowClass = rememberWindowClass(),
+    /** Wide windows with the toolbar at the top: a dropdown under the bar's menu button instead of a bottom sheet. */
+    anchor: SheetAnchor = SheetAnchor.BOTTOM,
     // Phones: 4 columns; the unfolded Fold / tablets 5; DeX and large tablets 6 (the sheet itself is capped, so a
-    // tile is ~110-140 dp wide and never a 480 dp cell).
-    columns: Int = window.menuColumns,
+    // tile is ~110-140 dp wide and never a 480 dp cell). A dropdown is 480 dp wide: 4 columns.
+    columns: Int = if (anchor.atTop) minOf(window.menuColumns, 4) else window.menuColumns,
     primary: Int = 2 * columns - 1,
+    /** Zoom row under the info row (wide windows, web pages); the menu stays open while it is used. */
+    zoom: MenuZoom? = null,
+    /** A dropdown at the end of the bar: the distance (dp) from the window's edge to the bar row's edge. */
+    endInsetDp: Int = 0,
 ) {
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
@@ -159,30 +179,38 @@ fun BrowserMenuGrid(
     Scrim(onDismiss) {
         val modal = this
         Column(
-            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(window.sheetMaxWidthDp)
-                .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
-                .clickable(enabled = false) {}.navigationBarsPadding(),
+            Modifier.sheetAnchor(anchor, endInsetDp).cutoutPadding().maxWidth(if (anchor.atTop) minOf(window.sheetMaxWidthDp, TOP_SHEET_MAX_DP) else window.sheetMaxWidthDp)
+                .then(corners.modifier).sheetMotion(anchor.atTop).clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
+                .clickable(enabled = false) {}.then(if (anchor.atTop) Modifier else Modifier.navigationBarsPadding()),
         ) {
             infos.forEach { info ->
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        info.text, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f),
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    )
-                    if (info.toggleLabel != null) {
-                        // At most half the row (large fonts): the counter beside it keeps whole words.
+                // The counter takes the space the action leaves; the action sits at the right edge, at most half the row
+                // (large fonts on a narrow phone: it wraps to two lines instead of squeezing the counter to nothing).
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val half = maxWidth / 2
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            info.toggleLabel, color = scheme.onBackground.copy(alpha = if (info.toggleEnabled) 1f else 0.35f),
-                            fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f), textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f, fill = false).border(1.dp, scheme.outline, RectangleShape)
-                                .clickable(enabled = info.toggleEnabled) { onDismiss(); info.onToggle() }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            info.text, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
+                        if (info.toggleLabel != null) {
+                            Text(
+                                info.toggleLabel, color = scheme.onBackground.copy(alpha = if (info.toggleEnabled) 1f else 0.35f),
+                                fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f), textAlign = TextAlign.Center,
+                                modifier = Modifier.widthIn(max = half).border(1.dp, scheme.outline, RectangleShape)
+                                    .clickable(enabled = info.toggleEnabled) { onDismiss(); info.onToggle() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
                     }
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+            }
+            if (zoom != null) {
+                ZoomRow(zoom)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
             }
             // Two rows of the most used tiles; "More" unfolds the rest below them (and folds it away again).
@@ -246,5 +274,48 @@ private fun TileRows(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
                 }
             }
         }
+    }
+}
+
+/**
+ * Page zoom: a magnifier, "-", the current value and "+". The same steps and the same per-site store as Ctrl+= / Ctrl+-
+ * / Ctrl+0 and the text size dialog (see [MenuZoom]); tapping the value resets. Buttons are plain clickables (keyboard
+ * focusable) that do not close the menu, so they can be pressed repeatedly.
+ */
+@Composable
+private fun ZoomRow(zoom: MenuZoom) {
+    val scheme = MaterialTheme.colorScheme
+    val steps = com.voluene.monobrowser.settings.AppSettings.TEXT_ZOOM_STEPS
+    val label = stringResource(R.string.menu_zoom)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Search, contentDescription = null, tint = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+        Text(
+            label, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f),
+            lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f), modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
+        )
+        ZoomButton("\u2212", stringResource(R.string.menu_zoom_out), zoom.percent > steps.first()) { zoom.onStep(false) }
+        Text(
+            "${zoom.percent} %", color = scheme.onBackground, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), textAlign = TextAlign.Center, maxLines = 1,
+            modifier = Modifier.defaultMinSize(minWidth = 64.dp, minHeight = 40.dp)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = stringResource(R.string.menu_zoom_reset), onClick = zoom.onReset)
+                .wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp),
+        )
+        ZoomButton("+", stringResource(R.string.menu_zoom_in), zoom.percent < steps.last()) { zoom.onStep(true) }
+    }
+}
+
+@Composable
+private fun ZoomButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(40.dp).border(1.dp, scheme.outline.copy(alpha = if (enabled) 1f else 0.4f), RectangleShape)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = description, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(symbol, color = scheme.onBackground.copy(alpha = if (enabled) 1f else 0.35f), fontSize = 20.sp, maxLines = 1)
     }
 }

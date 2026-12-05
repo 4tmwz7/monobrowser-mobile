@@ -135,4 +135,45 @@ class WindowClassTest {
         assertTrue(ToolbarPosition.TOP.isTop(phone))
         assertFalse(ToolbarPosition.BOTTOM.isTop(wide))
     }
+
+    @Test fun menuZoomControlIsForWideWindowsOnly() {
+        assertTrue(WindowClass(1920, 1032).menuZoomControl) // DeX
+        assertTrue(WindowClass(1280, 800).menuZoomControl) // tablet landscape
+        assertTrue(WindowClass(841, 673).menuZoomControl) // Fold inner, landscape
+        assertFalse(WindowClass(411, 891).menuZoomControl)
+        assertFalse(WindowClass(891, 411).menuZoomControl) // phone landscape: short
+        assertFalse(WindowClass(673, 841).menuZoomControl)
+        assertFalse(WindowClass(344, 882).menuZoomControl)
+    }
+
+    @Test fun toolbarMenusHangFromATopBarOnWideWindowsOnly() {
+        assertTrue(WindowClass(1920, 1032).sheetsAtTop(toolbarTop = true)) // DeX
+        assertTrue(WindowClass(1280, 800).sheetsAtTop(toolbarTop = true))
+        assertTrue(WindowClass(841, 673).sheetsAtTop(toolbarTop = true))
+        assertFalse(WindowClass(1920, 1032).sheetsAtTop(toolbarTop = false)) // bar at the bottom: sheets rise from it
+        assertFalse(WindowClass(411, 891).sheetsAtTop(toolbarTop = true)) // phone
+        assertFalse(WindowClass(891, 411).sheetsAtTop(toolbarTop = true)) // phone landscape: short
+        assertFalse(WindowClass(690, 829).sheetsAtTop(toolbarTop = true)) // Fold inner, portrait
+    }
+
+    @Test fun splitViewNeedsAWideAndNotShortWindow() {
+        assertTrue(WindowClass(1920, 1032).supportsSplit) // DeX
+        assertTrue(WindowClass(1280, 800).supportsSplit) // tablet landscape
+        assertTrue(WindowClass(841, 673).supportsSplit) // Fold inner, landscape
+        assertTrue(WindowClass(720, 420).supportsSplit) // exactly the limits
+        assertFalse(WindowClass(719, 800).supportsSplit)
+        assertFalse(WindowClass(1000, 419).supportsSplit)
+        assertFalse(WindowClass(891, 411).supportsSplit) // phone landscape: short
+        assertFalse(WindowClass(673, 841).supportsSplit) // Fold inner, portrait
+        assertFalse(WindowClass(411, 891).supportsSplit)
+        assertFalse(WindowClass(344, 882).supportsSplit)
+        assertTrue(WindowClass.isSplitSupported(720, 420))
+    }
+
+    @Test fun barSideInsetIsTheSpaceBesideTheCentredRow() {
+        assertEquals(0, WindowClass(411, 891).barSideInsetDp) // phone: the row fills the window
+        assertEquals(0, WindowClass(700, 900).barSideInsetDp)
+        assertEquals(30, WindowClass(900, 600).barSideInsetDp) // expanded: 840 dp row
+        assertEquals((1920 - 1024) / 2, WindowClass(1920, 1080).barSideInsetDp) // DeX
+    }
 }

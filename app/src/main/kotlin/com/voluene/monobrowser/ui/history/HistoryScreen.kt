@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.history
 
+import com.voluene.monobrowser.ui.common.handCursor
 import androidx.compose.foundation.layout.heightIn
 
 import androidx.compose.foundation.background
@@ -21,7 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -156,7 +157,7 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onDelete: () ->
         DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(Instant.ofEpochMilli(entry.visitedAt).atZone(ZoneId.systemDefault()))
     }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).handCursor().padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         com.voluene.monobrowser.ui.common.SiteMonogram(entry.url)

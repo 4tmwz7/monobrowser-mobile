@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.palette
 
+import com.voluene.monobrowser.ui.common.handCursor
 import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.maxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,7 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +48,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -63,9 +80,21 @@ private sealed interface PaletteRow {
     data class Item(val result: PaletteResult, val index: Int) : PaletteRow
 }
 
+/** Tells a real mouse movement from the list scrolling under a resting pointer (which also produces hover events). */
+private class HoverGate {
+    private var lastMoveMs = 0L
+    private var x = Float.NaN
+    private var y = Float.NaN
+    fun moved(px: Float, py: Float) {
+        if (px != x || py != y) { x = px; y = py; lastMoveMs = android.os.SystemClock.uptimeMillis() }
+    }
+    fun recentlyMoved() = android.os.SystemClock.uptimeMillis() - lastMoveMs < 150
+}
+
 /**
  * Full-screen command palette: one input; results grouped as Go/Search, open tabs, bookmarks, history and
- * actions ([PaletteEngine]). The keyboard "Go" key runs the first result. With the toolbar at the bottom the
+ * actions ([PaletteEngine]). Up/Down (and the mouse) move the highlighted row, Enter / the keyboard "Go" key runs it
+ * (Alt+Enter in a new tab, Ctrl+Enter completes a bare word to www.word.com). With the toolbar at the bottom the
  * input is at the bottom and the list grows upwards (first result next to the input); with the toolbar on
  * top it is the other way round.
  */
@@ -79,8 +108,11 @@ fun PaletteScreen(
     historyLookup: suspend (String) -> List<PaletteLink>,
     /** Search suggestions of the engine; null = off (setting, private tab, custom engine). */
     suggestionLookup: (suspend (String) -> List<String>)?,
-    onResult: (PaletteResult) -> Unit,
+    /** [newTab]: Alt+Enter, open the page in a new tab instead of this one. */
+    onResult: (PaletteResult, newTab: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    /** Grows when Ctrl+L / F6 is pressed while the palette is already open: the field takes focus and selects its text. */
+    focusEpoch: Int = 0,
 ) {
     val scheme = MaterialTheme.colorScheme
     var field by remember { mutableStateOf(TextFieldValue(initialText, TextRange(0, initialText.length))) }
@@ -88,7 +120,10 @@ fun PaletteScreen(
     val focus = remember { FocusRequester() }
     val query = field.text
 
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(focusEpoch) {
+        focus.requestFocus()
+        if (focusEpoch > 0) field = field.copy(selection = TextRange(0, field.text.length))
+    }
     LaunchedEffect(query) {
         // Commands do not search history; an empty field asks for recent pages right away.
         if (PaletteEngine.isCommand(query)) { history = emptyList(); return@LaunchedEffect }
@@ -110,6 +145,26 @@ fun PaletteScreen(
     val refine: (String) -> Unit = { text -> field = TextFieldValue("$text ", TextRange(text.length + 1)) }
     val rows = remember(results, toolbarTop) { buildRows(results, headersAfterItems = !toolbarTop) }
 
+    // Highlighted row: the user's pick (kept while the list is rebuilt), else the first. A new query starts over.
+    var picked by remember(query) { mutableStateOf<PaletteResult?>(null) }
+    val selected = PaletteKeys.indexOf(results, picked)
+    val listState = rememberLazyListState()
+    val hoverGate = remember { HoverGate() }
+    val selectedRow = remember(rows, selected) { rows.indexOfFirst { it is PaletteRow.Item && it.index == selected } }
+    LaunchedEffect(selectedRow) {
+        // A row that is not on screen at all (wrap-around, long list); partly hidden ones scroll themselves into view.
+        if (selectedRow >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == selectedRow }) listState.scrollToItem(selectedRow)
+    }
+    // The list grows towards the top when the toolbar is at the bottom: "down" on screen is then the lower index.
+    fun moveSelection(down: Boolean) {
+        picked = results.getOrNull(PaletteKeys.move(selected, if (down == toolbarTop) 1 else -1, results.size))
+    }
+    fun runSelected(newTab: Boolean, completeWord: Boolean) {
+        val completed = if (completeWord) PaletteKeys.bareWordUrl(query) else null
+        val result = if (completed != null) PaletteResult.Go(completed, isSearch = false) else results.getOrNull(selected)
+        result?.let { onResult(it, newTab) }
+    }
+
     // Wide windows (DeX, tablets): a centred command palette of readable width over the page, not a 1900 dp strip.
     val maxWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().contentMaxWidthDp
     val input: @Composable () -> Unit = {
@@ -128,8 +183,23 @@ fun PaletteScreen(
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onBackground),
                     cursorBrush = SolidColor(scheme.onBackground),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { results.firstOrNull()?.let(onResult) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    keyboardActions = KeyboardActions(onGo = { runSelected(newTab = false, completeWord = false) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
+                        val plain = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+                        val handled = when (event.key) {
+                            Key.DirectionDown, Key.DirectionUp -> plain
+                            Key.Enter, Key.NumPadEnter -> true
+                            else -> false
+                        }
+                        if (handled && event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionDown -> moveSelection(down = true)
+                                Key.DirectionUp -> moveSelection(down = false)
+                                else -> runSelected(newTab = event.isAltPressed, completeWord = event.isCtrlPressed)
+                            }
+                        }
+                        handled
+                    },
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text(stringResource(R.string.palette_hint), color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 16.sp, maxLines = 1)
                         inner()
@@ -145,13 +215,16 @@ fun PaletteScreen(
     }
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
-        LazyColumn(modifier.maxWidth(maxWidth), reverseLayout = !toolbarTop) {
+        LazyColumn(modifier.maxWidth(maxWidth), state = listState, reverseLayout = !toolbarTop) {
             items(rows, key = { row ->
                 when (row) { is PaletteRow.Header -> "h-${row.section}"; is PaletteRow.Item -> "i-${row.index}" }
             }) { row ->
                 when (row) {
                     is PaletteRow.Header -> SectionLabel(row.section)
-                    is PaletteRow.Item -> ResultRow(row.result, first = row.index == 0, onRefine = refine) { onResult(row.result) }
+                    is PaletteRow.Item -> ResultRow(
+                        row.result, selected = row.index == selected, hoverGate = hoverGate, onHover = { picked = row.result },
+                        onRefine = refine,
+                    ) { onResult(row.result, false) }
                 }
             }
             // The edge between the results and the page (after the last row, whichever way the list grows).
@@ -164,6 +237,17 @@ fun PaletteScreen(
     Column(
         Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f))
             .clickable(interactionSource = outside, indication = null, onClick = onDismiss)
+            .pointerInput(hoverGate) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (change.type == PointerType.Mouse && (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)) {
+                            hoverGate.moved(change.position.x, change.position.y)
+                        }
+                    }
+                }
+            }
             .then(if (toolbarTop) Modifier.statusBarsPadding() else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())
             .cutoutPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -215,8 +299,18 @@ private fun SectionLabel(section: PaletteSection) {
 }
 
 @Composable
-private fun ResultRow(result: PaletteResult, first: Boolean, onRefine: (String) -> Unit, onClick: () -> Unit) {
+private fun ResultRow(
+    result: PaletteResult,
+    selected: Boolean,
+    hoverGate: HoverGate,
+    onHover: () -> Unit,
+    onRefine: (String) -> Unit,
+    onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) { if (selected) bringIntoView.bringIntoView() }
+    val hover by rememberUpdatedState(onHover)
     val (title, subtitle) = when (result) {
         is PaletteResult.Go ->
             stringResource(if (result.isSearch) R.string.palette_search_for else R.string.palette_go_to, result.input) to ""
@@ -233,13 +327,26 @@ private fun ResultRow(result: PaletteResult, first: Boolean, onRefine: (String) 
             listOf(result.action.hint, "/" + PaletteEngine.slug(result.action.label)).filter { it.isNotBlank() }.joinToString("  \u00b7  ")
     }
     Row(
-        Modifier.fillMaxWidth().background(if (first) scheme.surfaceVariant else scheme.background).clickable(onClick = onClick)
+        Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)
+            .background(if (selected) scheme.surfaceVariant else scheme.background)
+            .pointerInput(hoverGate) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (change.type == PointerType.Mouse && (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) &&
+                            hoverGate.recentlyMoved()
+                        ) hover()
+                    }
+                }
+            }
+            .clickable(onClick = onClick).handCursor()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Square marker: filled for the row that the Go key executes.
-        Box(Modifier.size(8.dp).border(1.dp, scheme.onBackground, RectangleShape).background(if (first) scheme.onBackground else scheme.background))
+        // Square marker: filled for the highlighted row, the one that the Go / Enter key executes.
+        Box(Modifier.size(8.dp).border(1.dp, scheme.onBackground, RectangleShape).background(if (selected) scheme.onBackground else scheme.background))
         Column(Modifier.weight(1f)) {
             Text(title, color = scheme.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) {

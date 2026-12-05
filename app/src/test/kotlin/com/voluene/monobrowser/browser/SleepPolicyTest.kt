@@ -36,4 +36,12 @@ class SleepPolicyTest {
         val live = listOf(tab(1, 1, active = true), tab(2, 2))
         assertEquals(listOf(2L), SleepPolicy.pickVictims(live, 0))
     }
+
+    @Test fun newBackgroundTabNextToAFullSplitIsNotItsOwnVictim() {
+        // maxLive 2, both panes of a split on screen, a window.open transport tab (protected while its first load runs).
+        val live = listOf(tab(1, 10, active = true), tab(2, 20, active = true), tab(3, 30, protected = true))
+        assertEquals(emptyList<Long>(), SleepPolicy.pickVictims(live, maxLive = 2))
+        // Once its load has ended it is an ordinary tab again.
+        assertEquals(listOf(3L), SleepPolicy.pickVictims(live.map { if (it.id == 3L) it.copy(protected = false) else it }, maxLive = 2))
+    }
 }

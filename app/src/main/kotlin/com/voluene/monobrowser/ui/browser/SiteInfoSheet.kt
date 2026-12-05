@@ -64,6 +64,8 @@ fun SiteInfoSheet(
     onDismiss: () -> Unit,
     /** Forget this site's text size and pinch zoom. */
     onResetZoom: () -> Unit = {},
+    /** Wide windows with the toolbar at the top: hangs from the bar (under the lock icon) instead of the bottom edge. */
+    anchor: com.voluene.monobrowser.ui.common.SheetAnchor = com.voluene.monobrowser.ui.common.SheetAnchor.BOTTOM,
 ) {
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onBackground
@@ -71,10 +73,10 @@ fun SiteInfoSheet(
     val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     Scrim(onDismiss) {
         Column(
-            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(minOf(window.sheetMaxWidthDp, 560))
-                .then(corners.modifier).sheetMotion().clip(corners.shape)
+            Modifier.sheetAnchor(anchor).cutoutPadding().maxWidth(minOf(window.sheetMaxWidthDp, if (anchor.atTop) 480 else 560))
+                .then(corners.modifier).sheetMotion(anchor.atTop).clip(corners.shape)
                 .background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
-                .clickable(enabled = false) {}.navigationBarsPadding(),
+                .clickable(enabled = false) {}.then(if (anchor.atTop) Modifier else Modifier.navigationBarsPadding()),
         ) {
             Column(Modifier.heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(info.host, color = fg, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)

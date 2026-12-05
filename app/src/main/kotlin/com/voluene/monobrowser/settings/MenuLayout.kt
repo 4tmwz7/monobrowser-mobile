@@ -12,6 +12,10 @@ enum class MenuId {
     FIND, DOWNLOADS, READER, REOPEN_CLOSED, NOTES, NOTE_ADD, DESKTOP_SITE, PAGE_THEME,
     /** Reads any page aloud (the article when reader view finds one, otherwise the page's visible text). */
     READ_ALOUD,
+    /** Two tabs side by side: starts the split view / closes it (wide windows only). */
+    SPLIT_VIEW,
+    /** Swaps the two panes (only while a split view is shown). */
+    SWAP_PANES,
     /** Leaves the app (and runs "Clear data on exit" when it is on). */
     EXIT;
 

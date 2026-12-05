@@ -8,7 +8,7 @@ enum class LongPressOutcome { GLANCE, MENU, NONE }
 
 /** Entries of the link context menu. */
 enum class LinkMenuAction {
-    OPEN_TAB, OPEN_BACKGROUND, OPEN_PRIVATE, GLANCE, COPY, SHARE,
+    OPEN_TAB, OPEN_BACKGROUND, OPEN_SPLIT, OPEN_PRIVATE, GLANCE, COPY, SHARE,
     // Image (long-press / right click on a picture; an image link has both groups)
     SAVE_IMAGE, OPEN_IMAGE_TAB, OPEN_IMAGE_BACKGROUND, SHARE_IMAGE, COPY_IMAGE,
 }
@@ -28,7 +28,8 @@ object LinkActions {
 
     /**
      * Menu entries in display order. A private source tab only opens private tabs (links never leave the private
-     * profile), so "open in private tab" is redundant there.
+     * profile), so "open in private tab" is redundant there. [OPEN_SPLIT] is listed always; the screen leaves it out
+     * when the window is too small for a split view.
      */
     fun menu(url: String, sourceIsPrivate: Boolean): List<LinkMenuAction> =
         if (!isWebLink(url)) {
@@ -37,6 +38,7 @@ object LinkActions {
             buildList {
                 add(LinkMenuAction.OPEN_TAB)
                 add(LinkMenuAction.OPEN_BACKGROUND)
+                add(LinkMenuAction.OPEN_SPLIT)
                 if (!sourceIsPrivate) add(LinkMenuAction.OPEN_PRIVATE)
                 add(LinkMenuAction.GLANCE)
                 add(LinkMenuAction.COPY)

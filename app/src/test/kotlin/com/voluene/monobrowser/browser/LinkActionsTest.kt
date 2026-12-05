@@ -31,7 +31,7 @@ class LinkActionsTest {
 
     @Test fun menuForWebLink() {
         assertEquals(
-            listOf(LinkMenuAction.OPEN_TAB, LinkMenuAction.OPEN_BACKGROUND, LinkMenuAction.OPEN_PRIVATE, LinkMenuAction.GLANCE, LinkMenuAction.COPY, LinkMenuAction.SHARE),
+            listOf(LinkMenuAction.OPEN_TAB, LinkMenuAction.OPEN_BACKGROUND, LinkMenuAction.OPEN_SPLIT, LinkMenuAction.OPEN_PRIVATE, LinkMenuAction.GLANCE, LinkMenuAction.COPY, LinkMenuAction.SHARE),
             LinkActions.menu("https://a.example/", sourceIsPrivate = false),
         )
     }
@@ -40,6 +40,13 @@ class LinkActionsTest {
         val menu = LinkActions.menu("https://a.example/", sourceIsPrivate = true)
         assertFalse(LinkMenuAction.OPEN_PRIVATE in menu)
         assertTrue(LinkMenuAction.OPEN_TAB in menu)
+    }
+
+    @Test fun splitEntryIsOnlyForWebLinks() {
+        assertTrue(LinkMenuAction.OPEN_SPLIT in LinkActions.menu("https://a.example/", sourceIsPrivate = true)) // a private source splits too
+        assertFalse(LinkMenuAction.OPEN_SPLIT in LinkActions.menu("mailto:a@b.c", sourceIsPrivate = false))
+        assertTrue(LinkMenuAction.OPEN_SPLIT in LinkActions.imageMenu("https://a.example/", "https://a.example/i.png", sourceIsPrivate = false))
+        assertFalse(LinkMenuAction.OPEN_SPLIT in LinkActions.imageMenu(null, "https://a.example/i.png", sourceIsPrivate = false))
     }
 
     @Test fun nonWebLinkMenuIsCopyAndShareOnly() {

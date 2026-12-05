@@ -48,5 +48,5 @@ enum class PageGone {
     CRASHED,
 }
 
-/** Find-in-page state of the active tab (1-based [active], 0 when there is no match). */
-data class FindState(val query: String = "", val active: Int = 0, val total: Int = 0)
+/** Find-in-page state of the active tab (1-based [active], 0 when there is no match); [focusEpoch] grows when Ctrl+F is pressed again (the field takes focus and selects its text). */
+data class FindState(val query: String = "", val active: Int = 0, val total: Int = 0, val focusEpoch: Int = 0)

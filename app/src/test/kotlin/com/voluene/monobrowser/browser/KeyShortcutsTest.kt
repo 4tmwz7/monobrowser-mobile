@@ -35,7 +35,7 @@ class KeyShortcutsTest {
         assertEquals(ShortcutKind.FOCUS_ADDRESS, ctrl(KeyEvent.KEYCODE_L))
         assertEquals(ShortcutKind.FOCUS_ADDRESS, ctrl(KeyEvent.KEYCODE_K))
         assertEquals(ShortcutKind.FOCUS_ADDRESS, alt(KeyEvent.KEYCODE_D))
-        assertEquals(ShortcutKind.FOCUS_ADDRESS, plain(KeyEvent.KEYCODE_F6))
+        assertEquals(ShortcutKind.FOCUS_PANE_OR_ADDRESS, plain(KeyEvent.KEYCODE_F6)) // the other pane in a split, else the address
         assertEquals(ShortcutKind.RELOAD, ctrl(KeyEvent.KEYCODE_R))
         assertEquals(ShortcutKind.RELOAD, ctrl(KeyEvent.KEYCODE_R, shift = true))
         assertEquals(ShortcutKind.RELOAD, plain(KeyEvent.KEYCODE_F5))
@@ -111,5 +111,70 @@ class KeyShortcutsTest {
         assertTrue(KeyShortcuts.repeats(ShortcutKind.ZOOM_IN))
         assertFalse(KeyShortcuts.repeats(ShortcutKind.CLOSE_TAB))
         assertFalse(KeyShortcuts.repeats(ShortcutKind.NEW_TAB))
+    }
+
+    @Test fun printAndHome() {
+        assertEquals(ShortcutKind.PRINT, ctrl(KeyEvent.KEYCODE_P))
+        assertNull(ctrl(KeyEvent.KEYCODE_P, shift = true))
+        assertEquals(ShortcutKind.HOME, alt(KeyEvent.KEYCODE_MOVE_HOME))
+        assertNull(plain(KeyEvent.KEYCODE_MOVE_HOME)) // Home scrolls the page
+        assertNull(plain(KeyEvent.KEYCODE_P))
+    }
+
+    @Test fun altGrNeverTriggersTheNewShortcuts() {
+        // Right Alt (AltGr) alone, and Ctrl + right Alt (the Windows way of reporting AltGr).
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_MOVE_HOME, ctrl = false, shift = false, alt = false, altAny = true))
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_P, ctrl = true, shift = false, alt = false, altAny = true))
+    }
+
+    @Test fun pageShortcutsAreBlockedBehindAScreen() {
+        listOf(
+            ShortcutKind.RELOAD, ShortcutKind.BOOKMARK, ShortcutKind.ZOOM_IN, ShortcutKind.ZOOM_OUT, ShortcutKind.ZOOM_RESET,
+            ShortcutKind.FIND_NEXT, ShortcutKind.FIND_PREVIOUS, ShortcutKind.PRINT, ShortcutKind.HOME,
+        ).forEach { assertTrue("$it", KeyShortcuts.actsOnPage(it)) }
+        listOf(
+            ShortcutKind.NEW_TAB, ShortcutKind.CLOSE_TAB, ShortcutKind.FOCUS_ADDRESS, ShortcutKind.ESCAPE, ShortcutKind.BACK,
+            ShortcutKind.HISTORY, ShortcutKind.BOOKMARKS, ShortcutKind.DOWNLOADS, ShortcutKind.NEXT_TAB, ShortcutKind.FIND,
+        ).forEach { assertFalse("$it", KeyShortcuts.actsOnPage(it)) }
+    }
+
+    @Test fun readerTextSizeSteps() {
+        val range = 14..30
+        assertEquals(20, KeyShortcuts.readerFontStep(18, ShortcutKind.ZOOM_IN, range, 18))
+        assertEquals(16, KeyShortcuts.readerFontStep(18, ShortcutKind.ZOOM_OUT, range, 18))
+        assertEquals(30, KeyShortcuts.readerFontStep(30, ShortcutKind.ZOOM_IN, range, 18))
+        assertEquals(14, KeyShortcuts.readerFontStep(14, ShortcutKind.ZOOM_OUT, range, 18))
+        assertEquals(18, KeyShortcuts.readerFontStep(26, ShortcutKind.ZOOM_RESET, range, 18))
+        assertEquals(22, KeyShortcuts.readerFontStep(22, ShortcutKind.RELOAD, range, 18))
+    }
+
+    @Test fun splitViewKeys() {
+        assertEquals(ShortcutKind.TOGGLE_SPLIT, ctrl(KeyEvent.KEYCODE_BACKSLASH))
+        assertEquals(ShortcutKind.SWITCH_PANE, ctrl(KeyEvent.KEYCODE_BACKSLASH, shift = true))
+        // Swapping the panes has no key (menu, palette and the bar's button): Alt+Shift+arrows stay the page's.
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, shift = true, alt = true))
+        assertEquals(ShortcutKind.BACK, alt(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertNull(plain(KeyEvent.KEYCODE_BACKSLASH)) // typing
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_F6, ctrl = false, shift = true, alt = false))
+    }
+
+    @Test fun splitKeysNeverTakeAltGr() {
+        // AltGr (Polish layout) arrives as the right Alt, or as Ctrl + right Alt: never a shortcut.
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_BACKSLASH, ctrl = true, shift = false, alt = false, altAny = true))
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_BACKSLASH, ctrl = true, shift = true, alt = false, altAny = true))
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_BACKSLASH, ctrl = true, shift = false, alt = true))
+        assertNull(KeyShortcuts.match(KeyEvent.KEYCODE_BACKSLASH, ctrl = true, shift = false, alt = false, meta = true))
+    }
+
+    @Test fun splitKeysDoNotAutoRepeatOrActOnThePage() {
+        assertFalse(KeyShortcuts.repeats(ShortcutKind.TOGGLE_SPLIT))
+        assertFalse(KeyShortcuts.actsOnPage(ShortcutKind.TOGGLE_SPLIT))
+    }
+
+    @Test fun paneKeysSwitchWithNothingButThePaletteOpen() {
+        assertTrue(KeyShortcuts.switchesPane(splitActive = true, overlayNoneOrPalette = true, somethingElseOpen = false))
+        assertFalse(KeyShortcuts.switchesPane(splitActive = false, overlayNoneOrPalette = true, somethingElseOpen = false))
+        assertFalse(KeyShortcuts.switchesPane(splitActive = true, overlayNoneOrPalette = false, somethingElseOpen = false)) // history etc.
+        assertFalse(KeyShortcuts.switchesPane(splitActive = true, overlayNoneOrPalette = true, somethingElseOpen = true)) // a sheet / dialog
     }
 }

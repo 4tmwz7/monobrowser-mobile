@@ -52,6 +52,9 @@ interface TabUi {
      */
     fun createWindow(tabId: Long, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean
 
+    /** A link that was Ctrl+clicked: opens it in a background tab; false = not handled (load it normally). */
+    fun openLinkInBackground(tabId: Long, url: String): Boolean = false
+
     /** A tapped main-frame link: true when it was replaced by a cleaned URL (tracking parameters removed). */
     fun cleanNavigation(tabId: Long, url: String): Boolean
 

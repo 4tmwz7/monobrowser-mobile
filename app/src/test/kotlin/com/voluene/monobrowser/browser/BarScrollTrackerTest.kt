@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BarScrollTrackerTest {
-    private val t = BarScrollTracker(threshold = 20, settleMs = 300)
+    private val t = BarScrollTracker(thresholdDp = 20f, settleMs = 300)
 
     @Test fun hidesAfterEnoughDownwardScroll() {
         assertNull(t.onScroll(8, 100, hidden = false, now = 1000))
@@ -36,5 +36,18 @@ class BarScrollTrackerTest {
             assertNull(t.onScroll(6, 200, hidden = false, now = now++))
             assertNull(t.onScroll(-6, 194, hidden = false, now = now++))
         }
+    }
+
+    @Test fun thresholdIsInDpSoADenseScreenNeedsMorePixels() {
+        val dense = BarScrollTracker(thresholdDp = 10f, settleMs = 0)
+        assertNull(dense.onScroll(20, 100, hidden = false, now = 1000, density = 3f)) // 20 px = 6.7 dp
+        assertEquals(true, dense.onScroll(12, 132, hidden = false, now = 1100, density = 3f)) // 32 px > 30 px
+        val monitor = BarScrollTracker(thresholdDp = 10f, settleMs = 0)
+        assertEquals(true, monitor.onScroll(12, 112, hidden = false, now = 1000, density = 1f)) // 12 px > 10 px
+    }
+
+    @Test fun defaultThresholdMatchesTheOldPhoneFeel() {
+        // 24 px on a phone of density 2.75 is about 8.7 dp.
+        assertEquals(9f, BarScrollTracker.DEFAULT_THRESHOLD_DP, 0.5f)
     }
 }

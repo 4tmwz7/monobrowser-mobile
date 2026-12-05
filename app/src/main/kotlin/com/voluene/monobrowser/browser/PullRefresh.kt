@@ -7,6 +7,9 @@ import kotlin.math.abs
  * Everything is in dp and dp/s, so the gesture feels the same at any density and refresh rate.
  */
 object PullRefresh {
+    /** Only a finger or a pen pulls: with a mouse a downward drag selects / drags and the wheel scrolls. */
+    fun acceptsTool(isMouse: Boolean): Boolean = !isMouse
+
     /** Full length of the line, in dp of line growth. */
     const val THRESHOLD_DP = 96f
 

@@ -11,7 +11,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 
@@ -55,7 +62,43 @@ class TabDragState {
 }
 
 /**
- * The gesture of a tab card: a long press either opens the menu (released without moving) or starts a drag. During the
+ * [androidx.compose.foundation.gestures.detectHorizontalDragGestures] for touch and pen only: a mouse press never starts
+ * it (a mouse drags a tab card to reorder it, see [tabReorderGesture]), and neither does a press already taken by a
+ * right / middle click.
+ */
+suspend fun PointerInputScope.detectTouchHorizontalDrag(
+    onDragStart: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
+    onHorizontalDrag: (change: PointerInputChange, dragAmount: Float) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (down.type == PointerType.Mouse || down.isConsumed) return@awaitEachGesture
+        var overSlop = 0f
+        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+            change.consume()
+            overSlop = over
+        } ?: return@awaitEachGesture
+        onDragStart(drag.position)
+        onHorizontalDrag(drag, overSlop)
+        if (horizontalDrag(drag.id) { onHorizontalDrag(it, it.positionChange().x); it.consume() }) onDragEnd() else onDragCancel()
+    }
+}
+
+/** A mouse button went down on a card: waits until the pointer has moved past the touch slop (a drag) or is released. */
+private suspend fun AwaitPointerEventScope.awaitMouseDrag(down: PointerInputChange): PointerInputChange? {
+    while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == down.id } ?: return null
+        if (change.isConsumed || change.changedToUpIgnoreConsumed()) return null
+        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) return change
+    }
+}
+
+/**
+ * The gesture of a tab card: a long press either opens the menu (released without moving) or starts a drag; with a
+ * mouse the left button drags at once (no long press, no menu on release; right click has its own menu). During the
  * drag every change is consumed in the Initial pass, so neither the card's click, the swipe-to-close nor the grid's own
  * scrolling react to it. [canReorder] false (a filtered list): the long press only opens the menu.
  */
@@ -71,12 +114,15 @@ fun Modifier.tabReorderGesture(
 ): Modifier = pointerInput(tabId) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val long = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-        onLongPress()
+        if (down.isConsumed) return@awaitEachGesture // a right / middle click taken by the card (mouseButtons)
+        val mouse = down.type == PointerType.Mouse
+        val long = (if (mouse) awaitMouseDrag(down) else awaitLongPressOrCancellation(down.id)) ?: return@awaitEachGesture
+        if (!mouse) onLongPress()
+        val grab = if (mouse) down.position else long.position
         val startSlot = TabDragState.itemOffset(grid, tabId) ?: Offset.Zero
-        val start = startSlot + long.position
+        val start = startSlot + grab
         state.id = tabId
-        state.grab = long.position
+        state.grab = grab
         state.pointer = start
         state.moved = false
         var finished = false
@@ -105,7 +151,7 @@ fun Modifier.tabReorderGesture(
             state.id = null
             state.moved = false
             state.autoScroll = 0f
-            if (moved) onDragEnd() else if (finished) onMenu()
+            if (moved) onDragEnd() else if (finished && !mouse) onMenu()
         }
     }
 }

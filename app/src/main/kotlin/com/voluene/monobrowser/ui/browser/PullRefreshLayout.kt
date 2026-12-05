@@ -31,18 +31,35 @@ class PullRefreshLayout(context: Context) : FrameLayout(context) {
             invalidate()
         }
 
-    private val density = resources.displayMetrics.density
-    private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private val threshold = PullRefresh.THRESHOLD_DP * density
+    // Display metrics follow the window: the app moves between a phone screen and a DeX monitor without being recreated
+    // (density is a handled configuration change), so they are read again at every touch and configuration change.
+    private var density = 1f
+    private var slop = 0f
+    private var threshold = 0f
+    private var lineHeight = 0f
     private var velocity: VelocityTracker? = null
     private var armed = false
-    private val lineHeight = 3f * density
     private val paint = Paint().apply { style = Paint.Style.FILL }
     private var startX = 0f
     private var startY = 0f
     private var canStart = false
     private var pulling = false
     private var progress = 0f
+
+    init { refreshMetrics() }
+
+    private fun refreshMetrics() {
+        density = resources.displayMetrics.density
+        slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        threshold = PullRefresh.THRESHOLD_DP * density
+        lineHeight = 3f * density
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        refreshMetrics()
+        invalidate()
+    }
 
     private fun content(): View? = getChildAt(0)
 
@@ -54,11 +71,14 @@ class PullRefreshLayout(context: Context) : FrameLayout(context) {
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                refreshMetrics()
                 startX = ev.x
                 startY = ev.y
                 velocity?.clear()
                 track(ev)
-                canStart = content()?.canScrollVertically(-1) == false
+                // A mouse (DeX) never pulls to refresh: dragging with it selects or drags, and the wheel scrolls.
+                canStart = PullRefresh.acceptsTool(isMouse = ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) &&
+                    content()?.canScrollVertically(-1) == false
                 (content() as? MonoWebView)?.pulledPastTop = false
                 pulling = false
             }

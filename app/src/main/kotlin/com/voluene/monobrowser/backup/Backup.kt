@@ -121,8 +121,9 @@ object BackupCodec {
     fun exportSettings(s: AppSettings): JsonElement =
         json.parseToJsonElement(SettingsCodec.encode(s.copy(syncUri = "", startBackground = 0)))
 
+    /** Split views are a layout of this device's tab ids; an import gives tabs new ids, so they are not part of a backup. */
     fun exportSession(s: SessionData): JsonElement =
-        json.parseToJsonElement(SessionCodec.encode(s.copy(tabs = s.tabs.filterNot { it.isPrivate }, recentlyClosed = emptyList())))
+        json.parseToJsonElement(SessionCodec.encode(s.copy(tabs = s.tabs.filterNot { it.isPrivate }, recentlyClosed = emptyList(), splitByWorkspace = emptyMap())))
 
     fun exportBookmarks(b: BookmarkData): JsonElement = json.parseToJsonElement(BookmarkCodec.encode(b))
 

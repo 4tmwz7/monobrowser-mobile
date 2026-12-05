@@ -7,14 +7,21 @@ import kotlin.math.abs
  * Hiding the bar resizes the page, which can itself produce scroll events; those are ignored for [settleMs].
  */
 class BarScrollTracker(
-    private val threshold: Int = 24,
+    /** Scroll distance that toggles the bar, in dp (WebView reports physical pixels: [onScroll] gets the density). */
+    private val thresholdDp: Float = DEFAULT_THRESHOLD_DP,
     private val settleMs: Long = 350,
 ) {
+    companion object {
+        /** 24 px on a ~2.7x phone, the same finger travel on a 1x monitor. */
+        const val DEFAULT_THRESHOLD_DP = 9f
+    }
+
     private var accumulated = 0
     private var lastToggle = Long.MIN_VALUE / 2
 
-    /** Returns the new "hidden" state when it changes, otherwise null. */
-    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long): Boolean? {
+    /** Returns the new "hidden" state when it changes, otherwise null. [density]: physical pixels per dp of the window now. */
+    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long, density: Float = 1f): Boolean? {
+        val threshold = (thresholdDp * density).coerceAtLeast(1f)
         if (scrollY <= 0) {
             accumulated = 0
             return if (hidden) toggled(now, false) else null

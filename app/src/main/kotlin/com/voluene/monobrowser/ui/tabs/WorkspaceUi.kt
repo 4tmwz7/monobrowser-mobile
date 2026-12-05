@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.tabs
 
+import com.voluene.monobrowser.ui.common.handCursor
+import com.voluene.monobrowser.ui.common.mouseButtons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,7 +75,8 @@ fun WorkspaceBar(
             val fg = if (selected) scheme.background else scheme.onBackground
             Row(
                 Modifier.background(bg).border(1.dp, scheme.outline, RectangleShape)
-                    .combinedClickable(onClick = { onSwitch(workspace.id) }, onLongClick = { onOptions(workspace.id) })
+                    .mouseButtons(onSecondary = { onOptions(workspace.id) })
+                    .combinedClickable(onClick = { onSwitch(workspace.id) }, onLongClick = { onOptions(workspace.id) }).handCursor()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -87,7 +90,7 @@ fun WorkspaceBar(
             }
         }
         Box(
-            Modifier.border(1.dp, scheme.outline, RectangleShape).clickable(onClick = onCreate).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.border(1.dp, scheme.outline, RectangleShape).clickable(onClick = onCreate).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
         ) { Text("+", color = scheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
     }
 }

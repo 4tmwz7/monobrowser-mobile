@@ -779,4 +779,21 @@
     <string name="settings_reset_stats">Zeruj statystyki</string>
     <string name="settings_reset_stats_hint">Zeruje liczniki zablokowanych żądań i szacowaną oszczędność ze strony startowej.</string>
     <string name="settings_reset_stats_done">Wyzerowano statystyki</string>
+    <string name="menu_zoom">Powiększenie strony</string>
+    <string name="menu_zoom_out">Zmniejsz</string>
+    <string name="menu_zoom_in">Powiększ</string>
+    <string name="menu_zoom_reset">Resetuj powiększenie</string>
+    <string name="settings_always_show_bar">Pasek adresu zawsze widoczny</string>
+    <string name="settings_always_show_bar_hint">Pasek zostaje na ekranie podczas przewijania zamiast się chować.</string>
+    <string name="split_view">Widok podzielony</string>
+    <string name="split_close">Zamknij widok podzielony</string>
+    <string name="split_swap">Zamień panele</string>
+    <string name="split_open_link">Otwórz w widoku podzielonym</string>
+    <string name="split_pane_close">Zamknij ten panel</string>
+    <string name="split_resize">Zmień rozmiar paneli</string>
+    <string name="split_left_badge">L</string>
+    <string name="split_right_badge">P</string>
+    <string name="split_left_pane">Lewy panel</string>
+    <string name="split_right_pane">Prawy panel</string>
+    <string name="split_pane_replaced">Zastąpiono drugą kartę widoku podzielonego</string>
 </resources>

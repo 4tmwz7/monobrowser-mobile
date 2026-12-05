@@ -45,12 +45,14 @@ import com.voluene.monobrowser.settings.SiteTheme
 import com.voluene.monobrowser.settings.SiteThemes
 import com.voluene.monobrowser.settings.StartupMode
 import com.voluene.monobrowser.settings.PinnedSite
+import com.voluene.monobrowser.ui.browser.showsStartPage
 import com.voluene.monobrowser.util.StateFile
 import kotlinx.coroutines.flow.receiveAsFlow
 import android.webkit.WebStorage
 import android.webkit.WebViewDatabase
 import java.io.File
 import com.voluene.monobrowser.data.ClosedTab
+import com.voluene.monobrowser.data.PersistedSplit
 import com.voluene.monobrowser.data.HistoryDb
 import com.voluene.monobrowser.data.HistoryEntry
 import com.voluene.monobrowser.data.TopSite
@@ -200,6 +202,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     @Volatile private var systemDark: Boolean = app.resources.configuration.uiMode and
         android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
     private val lastUsed = HashMap<Long, Long>()
+    /** Background tabs created for a window.open transport: their WebView is not put to sleep before the first load ends. */
+    private val loadingTransports = HashSet<Long>()
     /** Tabs currently showing an error page -> the URL that failed. */
     private val errorUrls = HashMap<Long, String>()
     private var lastNormalActive = 0L
@@ -231,6 +235,31 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Last active tab per workspace (restored when switching back to it). */
     private val activeByWorkspace = HashMap<String, Long>()
 
+    // --- Split view: two tabs side by side (wide windows) ---
+
+    /**
+     * The split of every workspace (its remembered pair). Invariant: when the current workspace has one, the active tab
+     * is one of its two tabs (the focused pane) - so every command that acts on the active tab acts on the focused pane.
+     * Private splits live here only (never written, see [snapshot]).
+     */
+    private val splitByWorkspace = HashMap<String, SplitPair>()
+    private val _split = MutableStateFlow<SplitPair?>(null)
+
+    /** The split of the current workspace (null = none). Shown only while the window allows it ([splitAllowed]). */
+    val split: StateFlow<SplitPair?> = _split.asStateFlow()
+
+    private val _splitAllowed = MutableStateFlow(false)
+
+    /**
+     * The window can draw two panes (wide enough, no picture in picture) - whether or not a split exists right now, so
+     * [visibleTabIds] is right while a split opens or a workspace with one comes on screen. Without it only the focused
+     * pane is on screen and the other tab is treated as hidden (paused, may sleep). Set by the screen.
+     */
+    val splitAllowed: StateFlow<Boolean> = _splitAllowed.asStateFlow()
+
+    /** The tabs on screen: the active one and, while a split is shown, the other pane's (never put to sleep or paused). */
+    val visibleTabIds: Set<Long> get() = SplitOps.visibleIds(_activeTabId.value, _split.value, _splitAllowed.value)
+
     /** The quick link preview (bottom sheet); its WebView lives in [webViews] under the same id, but not in [_tabs]. */
     private val _glance = MutableStateFlow<Tab?>(null)
     val glance: StateFlow<Tab?> = _glance.asStateFlow()
@@ -252,10 +281,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** The window must be FLAG_SECURE (a private page or private tabs are on screen and the setting is on). */
     val privateOnScreen: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
-        _tabs, _activeTabId, kotlinx.coroutines.flow.combine(_glance, _floating, ::Pair), _privateSurface, settingsFile.state,
-    ) { tabs, active, (glance, floating), surface, s ->
+        _tabs, _activeTabId, kotlinx.coroutines.flow.combine(_glance, _floating, ::Pair),
+        kotlinx.coroutines.flow.combine(_privateSurface, settingsFile.state, ::Pair),
+        kotlinx.coroutines.flow.combine(_split, _splitAllowed, ::Pair),
+    ) { tabs, active, (glance, floating), (surface, s), (split, splitAllowed) ->
+        // Either pane of a shown split being private protects the whole window (FLAG_SECURE is per window).
+        val visible = SplitOps.visibleIds(active, split, splitAllowed)
         PrivateLock.secureWindow(
-            s.privateSecure, tabs.any { it.id == active && it.isPrivate }, glance?.isPrivate == true,
+            s.privateSecure, tabs.any { it.id in visible && it.isPrivate }, glance?.isPrivate == true,
             floatingPrivate = floating != null && tabs.any { it.id == floating && it.isPrivate },
             surfacePrivate = surface,
         )
@@ -275,7 +308,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     private fun privateIdsOnScreen(): List<Long> =
-        listOfNotNull(_activeTabId.value, _glance.value?.id, _floating.value).filter { tab(it)?.isPrivate == true }
+        (visibleTabIds + listOfNotNull(_glance.value?.id, _floating.value)).filter { tab(it)?.isPrivate == true }
 
     /** Android 8-9 reported a screen lock but gave no screen to confirm it: the pane explains and offers the settings. */
     private val _privateLockNoCredential = MutableStateFlow(false)
@@ -369,10 +402,19 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** The user leaves the lock pane for normal tabs: the last active normal tab of the workspace, else a new tab. */
     fun leaveLockedPrivate() {
-        val normal = WorkspaceTabs.inWorkspace(_tabs.value, _currentWorkspaceId.value).lastOrNull { !it.isPrivate }
+        // A split with a private pane ends (the lock would keep covering the window): its normal tab stays, alone.
+        val inSplit = _split.value?.let { pair -> listOf(pair.leftId, pair.rightId).mapNotNull { tab(it) } }.orEmpty()
+        if (inSplit.any { it.isPrivate }) setSplit(_currentWorkspaceId.value, null)
+        val normal = inSplit.firstOrNull { !it.isPrivate }
+            ?: WorkspaceTabs.inWorkspace(_tabs.value, _currentWorkspaceId.value).lastOrNull { !it.isPrivate }
             ?: _tabs.value.lastOrNull { !it.isPrivate }
         // A private video floating over normal tabs goes too (it would keep the lock on screen).
         _floating.value?.let { id -> if (tab(id)?.isPrivate == true) closeFloating() }
+        // The normal tab may belong to another workspace whose split has a private pane: it would bring the lock back.
+        normal?.let { n ->
+            val pair = splitByWorkspace[n.workspaceId]
+            if (pair != null && listOf(pair.leftId, pair.rightId).any { tab(it)?.isPrivate == true }) setSplit(n.workspaceId, null)
+        }
         if (normal != null) activate(normal.id) else newTab()
     }
 
@@ -608,6 +650,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         adBlocker.enabled = s.adblockEnabled
         adBlocker.wifiOnlyUpdates = s.wifiOnlyListUpdates
         if (s.customFilterLists != before.customFilterLists) adBlocker.setCustomLists(s.customFilterLists)
+        if (s.alwaysShowBar && !before.alwaysShowBar) showBar() // back on screen now, not at the next scroll up
         if (s.textZoom != before.textZoom) webViews.keys.toList().forEach(::applyTextZoom)
     }
 
@@ -701,6 +744,17 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             }
             _recentlyClosed.value = saved.recentlyClosed
             activeByWorkspace.putAll(saved.activeTabIdByWorkspace)
+            // Splits come back only with the tabs they were made of (a safe start / an empty workspace opens a fresh tab instead).
+            if (!announceSafeStart && saved.activeTabId != 0L) {
+                splitByWorkspace.putAll(
+                    SplitOps.sanitize(
+                        saved.splitByWorkspace.filterValues { it.leftTabId != it.rightTabId }
+                            .mapValues { (_, p) -> SplitPair(p.leftTabId, p.rightTabId, p.ratio) },
+                        _tabs.value.map { SplitTab(it.id, it.workspaceId, it.isPrivate) },
+                        saved.workspaces.map { it.id }.toSet(),
+                    ),
+                )
+            }
             val keep = saved.tabs.map { it.id }.toSet()
             persist.launch { sessionStore.pruneTabStates(keep) }
             when {
@@ -728,14 +782,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun onFirstFrame() {
         if (_webViewsReady.value) return
         _webViewsReady.value = true
-        ensureLive(_activeTabId.value)?.onResume()
+        resumeVisible()
         enforceSleepPolicy()
     }
 
     /** The user asked to try the system WebView again (fallback screen). */
     fun retryWebView() {
         _webViewProblem.value = null
-        ensureLive(_activeTabId.value)?.onResume()
+        resumeVisible()
     }
 
     /** The last crash report, if any (blocking file read: call from a background dispatcher). */
@@ -843,7 +897,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     fun closeTab(id: Long) {
         val closing = _tabs.value.firstOrNull { it.id == id } ?: return
-        val neighbour = WorkspaceTabs.neighbourAfterClose(_tabs.value, id)
+        // A tab of a split closes: the split ends and the other tab stays, alone (and in front when this one was).
+        val splitSurvivor = splitByWorkspace[closing.workspaceId]?.takeIf { id in it }?.let { SplitOps.survivor(it, id) }
+        if (splitSurvivor != null) setSplit(closing.workspaceId, null)
+        val neighbour = splitSurvivor?.takeIf { s -> _tabs.value.any { it.id == s } } ?: WorkspaceTabs.neighbourAfterClose(_tabs.value, id)
         lastClosed = null
         if (!closing.isPrivate && closing.url.isNotBlank() && SessionCodec.isRestorableUrl(closing.url) &&
             !UrlUtils.isAboutBlankUrl(closing.url)
@@ -857,6 +914,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             )
         }
         cancelDialogsOf(id)
+        if (_fullScreen.value?.tabId == id) exitFullScreen()
         if (_floating.value == id) _floating.value = null
         if (floatingCopy == id) floatingCopy = null
         _thumbnails.update { it - id }
@@ -872,6 +930,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         restoring.remove(id)
         webViews.remove(id)?.let { destroy(it, closing.isPrivate) }
         lastUsed.remove(id)
+        loadingTransports.remove(id)
         activations.remove(id)
         activationUrls.remove(id)
         errorUrls.remove(id)
@@ -1053,26 +1112,212 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     private fun activate(id: Long) {
+        // The floating video window owns this tab's WebView: it can fill a pane (or the window) only after coming back.
+        if (id == _floating.value) { expandFloating(); return }
         val tab = _tabs.value.firstOrNull { it.id == id } ?: return
-        if (_activeTabId.value != id) {
-            closeFind()
-            exitFullScreen()
-            // The tab being left, as it looks now (skipped under an overlay, and while the swipe has slid the page away:
-            // the swipe refreshed the thumbnail when the gesture began).
-            if (!leaveCaptureSuppressed) captureThumbnail(_activeTabId.value)
-            webViews[_activeTabId.value]?.let(::pauseIfSilent)
+        val previous = _activeTabId.value
+        withVisibilitySync {
+            // A workspace with a split: a tab that is not in it takes the focused pane's place (the other pane stays);
+            // one that is in it only takes the focus.
+            val pair = splitByWorkspace[tab.workspaceId]
+            var stillShown = false
+            if (pair != null) {
+                val focused = previous.takeIf { it in pair } ?: activeByWorkspace[tab.workspaceId]
+                val next = SplitOps.replaceFocused(pair, focused, id)
+                if (next != pair) splitByWorkspace[tab.workspaceId] = next
+                stillShown = _splitAllowed.value && tab.workspaceId == _currentWorkspaceId.value && previous in next
+            }
+            if (previous != id) {
+                closeFind()
+                exitFullScreen()
+                // The tab being left, as it looks now (skipped under an overlay, and while the swipe has slid the page away:
+                // the swipe refreshed the thumbnail when the gesture began; and while it stays on screen in the other pane).
+                if (!leaveCaptureSuppressed && !stillShown) captureThumbnail(previous)
+            }
+            _activeTabId.value = id
+            _currentWorkspaceId.value = tab.workspaceId
+            _split.value = splitByWorkspace[tab.workspaceId]
+            activeByWorkspace[tab.workspaceId] = id
         }
-        _activeTabId.value = id
-        _currentWorkspaceId.value = tab.workspaceId
-        activeByWorkspace[tab.workspaceId] = id
         // The sharper swipe preview follows the recently active tabs (it is captured when a tab is left).
         touchPreview(id)
-        lastUsed[id] = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        visibleTabIds.forEach { lastUsed[it] = now }
+        lastUsed[id] = now
         if (!tab.isPrivate) lastNormalActive = id
-        ensureLive(id)?.onResume()
+        resumeVisible()
         enforceSleepPolicy()
         showBar()
         schedulePersist()
+    }
+
+    /**
+     * Runs [change] (which moves the active tab, the split or its visibility) and then looks after the WebViews: the
+     * tabs that left the screen are paused (unless they play), the ones that came on screen are woken and resumed.
+     */
+    private fun withVisibilitySync(change: () -> Unit) {
+        val before = visibleTabIds
+        change()
+        val after = visibleTabIds
+        // A full-screen video of a tab that left the screen (its pane went away) cannot stay over the window.
+        _fullScreen.value?.let { if (it.tabId !in after) exitFullScreen() }
+        (before - after).forEach { id -> webViews[id]?.let(::pauseIfSilent) }
+        (after - before).forEach { id -> ensureLive(id)?.onResume() }
+    }
+
+    /** Every tab on screen has its WebView, running (the active tab and, in a shown split, the other pane). */
+    private fun resumeVisible() {
+        visibleTabIds.forEach { ensureLive(it)?.onResume() }
+    }
+
+    // --- Split view API ---
+
+    /**
+     * The window can (or can no longer) draw two panes: a split's other tab is then on screen (or hidden). It comes on
+     * screen like the focused one did: it counts as just used (so a sleeping policy pass keeps it) and the live-tab limit is applied.
+     */
+    fun setSplitAllowed(allowed: Boolean) {
+        if (_splitAllowed.value == allowed) return
+        withVisibilitySync { _splitAllowed.value = allowed }
+        if (allowed) {
+            val now = SystemClock.elapsedRealtime()
+            visibleTabIds.forEach { lastUsed[it] = now }
+            enforceSleepPolicy()
+        }
+        if (_split.value != null) showBar()
+    }
+
+    /** Sets (or, with null, removes) the remembered split of [workspaceId]; the current workspace's is shown at once. */
+    private fun setSplit(workspaceId: String, pair: SplitPair?) {
+        if (splitByWorkspace[workspaceId] == pair) return
+        withVisibilitySync {
+            if (pair == null) splitByWorkspace.remove(workspaceId) else splitByWorkspace[workspaceId] = pair
+            if (workspaceId == _currentWorkspaceId.value) _split.value = pair
+        }
+        if (workspaceId == _currentWorkspaceId.value) showBar()
+        schedulePersist()
+    }
+
+    /**
+     * Starts a split of the active tab (kept on the left, focused when the split already exists) with [otherTabId], else
+     * with the most recently used other tab of the workspace, else with a new blank tab (the palette opens for it).
+     * Where a split already is, the other pane takes the tab. The new pane is focused.
+     */
+    fun openSplit(otherTabId: Long? = null): Boolean {
+        // The floating video window owns that tab's WebView: asked for as a pane, it comes back to the browser first.
+        if (otherTabId != null && otherTabId == _floating.value) expandFloating()
+        val active = tab(_activeTabId.value)?.takeIf { a -> _tabs.value.any { it.id == a.id } } ?: return false
+        val workspace = active.workspaceId
+        val own = WorkspaceTabs.inWorkspace(_tabs.value, workspace)
+        val current = splitByWorkspace[workspace]
+        var blank = false
+        val floating = _floating.value
+        val partner = otherTabId?.takeIf { id -> id != active.id && id != floating && own.any { it.id == id } }
+            ?: SplitOps.pickPartner(own.map { it.id }, active.id, lastUsed, excluded = setOfNotNull(floating))
+            ?: newTab(isPrivate = active.isPrivate, background = true, workspaceId = workspace, blank = true).also { blank = true }
+        val pair = if (current != null && active.id in current) SplitOps.replaceOther(current, active.id, partner)
+            else SplitOps.open(active.id, partner) ?: return false
+        if (current != null && pair != current) announceSuspendedReplace()
+        showSplit(workspace, pair, focus = partner)
+        if (blank) _paletteRequests.trySend(Unit)
+        return true
+    }
+
+    /** Opens [url] in a new tab in the pane beside [sourceTabId] (the split starts when there is none); the new pane is focused. */
+    fun openLinkInSplit(url: String, sourceTabId: Long) {
+        if (sourceTabId == _floating.value) expandFloating() // the floating window's page cannot fill a pane while it floats
+        val anchor = tab(sourceTabId)?.takeIf { a -> _tabs.value.any { it.id == a.id } } ?: tab(_activeTabId.value) ?: return
+        val isPrivate = LinkActions.opensPrivate(anchor.isPrivate, false)
+        val id = newTab(isPrivate = isPrivate, url = url, background = true, workspaceId = anchor.workspaceId)
+        markActivation(id)
+        val current = splitByWorkspace[anchor.workspaceId]
+        val pair = if (current != null && anchor.id in current) SplitOps.replaceOther(current, anchor.id, id)
+            else SplitOps.open(anchor.id, id) ?: return
+        if (current != null && current != pair && anchor.id in current) announceSuspendedReplace()
+        showSplit(anchor.workspaceId, pair, focus = id)
+    }
+
+    /** A pane of a split that is not on screen (the window is too narrow) was replaced: say so, nothing shows it. */
+    private fun announceSuspendedReplace() {
+        if (!_splitAllowed.value) showMessage(str(R.string.split_pane_replaced))
+    }
+
+    /** Puts [pair] in [workspace] and focuses [focus] (one of its tabs): the pane that was replaced is paused. */
+    private fun showSplit(workspace: String, pair: SplitPair, focus: Long) {
+        withVisibilitySync {
+            splitByWorkspace[workspace] = pair
+            if (workspace == _currentWorkspaceId.value) _split.value = pair
+            activate(focus)
+        }
+    }
+
+    /** Ends the split of the current workspace: both tabs stay open, the focused one fills the window. */
+    fun closeSplit() {
+        setSplit(_currentWorkspaceId.value, null)
+    }
+
+    /** Ctrl+\: ends the split of the current workspace, or starts one (see [openSplit]). */
+    fun toggleSplit() {
+        if (_split.value != null) closeSplit() else openSplit()
+    }
+
+    /** The pane's "x": the pane goes (its tab stays open in the list) and the other tab fills the window, focused. */
+    fun closePane(tabId: Long) {
+        val workspace = tab(tabId)?.workspaceId ?: return
+        val survivor = splitByWorkspace[workspace]?.takeIf { tabId in it }?.let { SplitOps.survivor(it, tabId) } ?: return
+        setSplit(workspace, null)
+        activate(survivor)
+    }
+
+    fun swapSplit() {
+        val workspace = _currentWorkspaceId.value
+        splitByWorkspace[workspace]?.let { setSplit(workspace, SplitOps.swap(it)) }
+    }
+
+    /** The divider was released: the left pane's share of the width (kept per workspace, saved with the session). */
+    fun setSplitRatio(ratio: Float) {
+        val workspace = _currentWorkspaceId.value
+        val pair = splitByWorkspace[workspace] ?: return
+        val next = pair.withRatio(ratio)
+        if (next == pair) return
+        splitByWorkspace[workspace] = next
+        _split.value = next
+        schedulePersist()
+    }
+
+    /** F6 / Ctrl+Shift+\: the focus goes to the other pane (its page gets the keyboard). */
+    fun focusOtherPane() {
+        val pair = _split.value ?: return
+        val from = _activeTabId.value
+        val to = pair.other(from) ?: return
+        activate(to)
+        moveWebFocus(from, to, addressOnStartPage = true)
+    }
+
+    /**
+     * A tap / click on a pane's own controls (its bar) gives that pane the focus: like F6, the keyboard goes to its page
+     * (a page that is already focused keeps it; controls that open a field of their own take the focus from it later).
+     */
+    fun focusPane(id: Long) {
+        val from = _activeTabId.value
+        if (id == from) return
+        switchTo(id)
+        if (_activeTabId.value == id) moveWebFocus(from, id)
+    }
+
+    /**
+     * Android View focus from [from]'s page to [to]'s (both on screen). A start page has no page to type into: the
+     * keyboard (F6) goes to its address instead ([addressOnStartPage]: the palette opens), a click only leaves the old page.
+     */
+    private fun moveWebFocus(from: Long, to: Long, addressOnStartPage: Boolean = false) {
+        val visible = visibleTabIds
+        if (from !in visible || to !in visible) return
+        webViews[from]?.let { runCatching { it.clearFocus() } }
+        if (tab(to)?.showsStartPage() == true) {
+            if (addressOnStartPage) _paletteRequests.trySend(Unit)
+        } else {
+            webViews[to]?.let { runCatching { it.requestFocus() } }
+        }
     }
 
     // --- Navigation ---
@@ -1148,10 +1393,35 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val tab = _tabs.value.firstOrNull { it.id == id } ?: return
         if (tab.canGoBack) return goBack(id)
         val opener = backTarget(tab) ?: return
-        closeTab(id)
+        closeKeepingSplit(id, opener)
         switchTo(opener)
     }
     fun goForward(id: Long) = goHistory(id, 1)
+
+    /**
+     * Closes a tab that was opened from [opener]. When it sits in a split, the opener takes its pane (the split stays)
+     * instead of the split ending, which is what closing a tab does otherwise.
+     */
+    private fun closeKeepingSplit(id: Long, opener: Long?) {
+        val closing = tab(id)
+        val pair = closing?.let { splitByWorkspace[it.workspaceId] }?.takeIf { id in it }
+        if (closing != null && pair != null && opener != null && opener != _floating.value &&
+            _tabs.value.any { it.id == opener && it.workspaceId == closing.workspaceId }
+        ) {
+            // The opener takes the closing tab's own pane (it may be the unfocused one), then closing it leaves the split alone.
+            withVisibilitySync {
+                setSplitQuietly(closing.workspaceId, SplitOps.replacePane(pair, id, opener))
+                if (_activeTabId.value == id) activate(opener)
+            }
+        }
+        closeTab(id)
+    }
+
+    /** Stores [pair] as [workspaceId]'s split (shown at once in the current workspace) without the bar / persist follow-ups. */
+    private fun setSplitQuietly(workspaceId: String, pair: SplitPair) {
+        splitByWorkspace[workspaceId] = pair
+        if (workspaceId == _currentWorkspaceId.value) _split.value = pair
+    }
 
 
     /** Back / forward: the page theme of the target site is applied before the history entry is shown. */
@@ -1191,8 +1461,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
 
     override fun showCustomView(tabId: Long, view: android.view.View, callback: WebChromeClient.CustomViewCallback) {
-        // Only the tab on screen may go full screen; a second request replaces the first.
-        if (tabId != _activeTabId.value) return callback.onCustomViewHidden()
+        // Only a tab on screen (either pane of a split) may go full screen (over the whole window); a second request replaces the first.
+        if (tabId !in visibleTabIds) return callback.onCustomViewHidden()
         _fullScreen.value?.callback?.onCustomViewHidden()
         _fullScreen.value = FullScreen(tabId, view, callback)
     }
@@ -1215,8 +1485,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
         if (tab.openerId == null) return
         val opener = backTarget(tab.copy(canGoBack = false))
-        closeTab(tabId)
-        opener?.let(::switchTo)
+        // A pane that is not the focused one closes without taking the focus away from the other.
+        val keepFocus = _activeTabId.value != tabId && splitByWorkspace[tab.workspaceId]?.contains(tabId) == true
+        closeKeepingSplit(tabId, opener)
+        if (!keepFocus) opener?.let(::switchTo)
     }
 
     override fun createWindow(tabId: Long, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
@@ -1225,14 +1497,24 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             showMessage(str(R.string.popup_blocked))
             return false
         }
+        // Ctrl + click on a target=_blank link: the window opens in the background (see MonoWebViewClient for plain links).
+        val background = (webViews[tabId] as? MonoWebView)?.consumeCtrlClick() == true
+        val opener = tabId.takeIf { _tabs.value.any { t -> t.id == it } }
         val id = newTab(
-            isPrivate = source.isPrivate, workspaceId = source.workspaceId, blank = true,
-            openerId = tabId.takeIf { _tabs.value.any { t -> t.id == it } },
+            isPrivate = source.isPrivate, workspaceId = source.workspaceId, blank = true, openerId = opener, background = background,
         )
-        val webView = webViews[id] ?: return false
+        // A background tab has no WebView yet, and the transport needs one now.
+        val webView = webViews[id] ?: ensureLive(id) ?: run { if (background) closeTab(id); return false }
         markActivation(id) // opened by a tap: its first redirects may start an app
         (resultMsg.obj as? WebView.WebViewTransport)?.webView = webView
         resultMsg.sendToTarget()
+        if (background) {
+            update(id) { it.copy(openerId = opener) }
+            lastUsed[id] = SystemClock.elapsedRealtime() // not the first to go to sleep while the page loads in it
+            loadingTransports += id // and never at all before the first load ends (maxLive 2 with a full split would pick it)
+            enforceSleepPolicy()
+            showMessage(str(R.string.link_opened_background), str(R.string.message_switch)) { switchTo(id) }
+        }
         return true
     }
 
@@ -1346,10 +1628,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     private fun enforceSleepPolicy() {
-        val active = _activeTabId.value
+        val visible = visibleTabIds
         val live = webViews.keys.mapNotNull { id ->
             val tab = _tabs.value.firstOrNull { it.id == id } ?: return@mapNotNull null
-            LiveTab(id, lastUsed[id] ?: 0L, id == active, protected = tab.neverSleep || tab.pinned || tab.isPrivate || id == _floating.value)
+            LiveTab(id, lastUsed[id] ?: 0L, id in visible, protected = tab.neverSleep || tab.pinned || tab.isPrivate || id == _floating.value || id in loadingTransports)
         }
         SleepPolicy.pickVictims(live, maxLive).forEach(::sleep)
     }
@@ -1411,7 +1693,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // Whatever state was saved for it is older than the page it showed.
         staleStates.add(tabId)
         persist.launch { sessionStore.deleteTabState(tabId) }
-        val shown = tabId == _activeTabId.value
+        val shown = tabId in visibleTabIds
         val gone = if (didCrash) PageGone.CRASHED else PageGone.KILLED
         // No history any more: system Back must not be swallowed by a page that cannot go back (it closes / leaves).
         update(tabId) {
@@ -1505,6 +1787,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.setOnLongClickListener { handleLongPress(tab.id, webView) }
         webView.onSecondaryClick = { handleMouseLink(tab.id, webView, background = false) }
         webView.onMiddleClick = { handleMouseLink(tab.id, webView, background = true) }
+        // A touch or click in a pane of a split focuses it (the active tab is always the focused pane's).
+        webView.onTouchDown = { if (tab.id != _activeTabId.value && tab.id in visibleTabIds) activate(tab.id) }
+        webView.onWheelZoom = { up ->
+            // Same step table and per-site store as Ctrl+= / Ctrl+- (a page being shown, not a tab in the background).
+            if (tab.id in visibleTabIds) setSiteTextZoom(tab.id, com.voluene.monobrowser.ui.browser.textZoomStep(siteTextZoom(tab.id), up))
+        }
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
         if (tab.muted) applyMute(tab.id, webView, true)
         applyUserscripts(tab.isPrivate, webView)
@@ -1845,6 +2133,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             // Private tabs of a workspace that is gone move to the main one.
             _tabs.update { list -> list.map { if (it.workspaceId !in known) it.copy(workspaceId = WorkspaceOps.MAIN_ID) else it } }
             activeByWorkspace.keys.retainAll(known)
+            splitByWorkspace.keys.filter { it !in known }.forEach { setSplit(it, null) }
         } else {
             _workspaces.value = workspaces
         }
@@ -1870,6 +2159,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // The current workspace must be one that exists (the replaced list may not have it).
         if (_currentWorkspaceId.value !in known) {
             _currentWorkspaceId.value = tab(_activeTabId.value)?.workspaceId?.takeIf { it in known } ?: WorkspaceOps.MAIN_ID
+            _split.value = splitByWorkspace[_currentWorkspaceId.value]
         }
         schedulePersist()
     }
@@ -1954,12 +2244,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         capturedAt.clear()
         _thumbnails.value = emptyMap()
         _previews.value = emptyMap()
-        val active = _activeTabId.value
+        val visible = visibleTabIds
         webViews.keys.toList().forEach { id ->
             val tab = _tabs.value.firstOrNull { it.id == id } ?: return@forEach
-            if (id == active || id == _floating.value || tab.neverSleep || tab.pinned || tab.isPrivate) return@forEach
+            if (id in visible || id == _floating.value || tab.neverSleep || tab.pinned || tab.isPrivate) return@forEach
             val webView = webViews[id] ?: return@forEach
-            isPlayingMedia(webView) { playing -> if (!playing && id != _activeTabId.value) sleep(id) }
+            isPlayingMedia(webView) { playing -> if (!playing && id !in visibleTabIds) sleep(id) }
         }
     }
 
@@ -1977,7 +2267,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** A tab that left the screen stops animations and plugins (WebView.onPause) unless it plays media. */
     private fun pauseIfSilent(webView: WebView) {
         isPlayingMedia(webView) { playing ->
-            val stillHidden = webViews[_activeTabId.value] !== webView
+            val stillHidden = visibleTabIds.none { webViews[it] === webView }
             if (!playing && stillHidden && webViews.containsValue(webView)) webView.onPause()
         }
     }
@@ -1999,11 +2289,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             lockIfDue(backgroundSince)
             backgroundSince = 0L
         }
-        val active = webViews[_activeTabId.value]
+        // The tabs on screen: the active one and, in a shown split, the other pane.
+        val shownViews = visibleTabIds.mapNotNull { webViews[it] }
         guardPlayback(!visible || _pictureInPicture.value)
         if (visible) {
             webViews.values.firstOrNull()?.resumeTimers()
-            active?.onResume()
+            shownViews.forEach { it.onResume() }
             return
         }
         val live = webViews.values.toList()
@@ -2015,7 +2306,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 anyPlaying = anyPlaying || playing
                 if (--pending == 0 && !appVisible && !anyPlaying) {
                     // The answer is asynchronous: the WebView may have been closed or destroyed (Exit) meanwhile.
-                    if (active != null && webViews.values.any { it === active }) active.onPause()
+                    shownViews.forEach { shown -> if (webViews.values.any { it === shown }) shown.onPause() }
                     webViews.values.firstOrNull()?.pauseTimers()
                 }
             }
@@ -2043,6 +2334,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             workspaces = _workspaces.value,
             currentWorkspaceId = _currentWorkspaceId.value,
             activeTabIdByWorkspace = activeByWorkspace.filter { (_, tabId) -> persisted.any { it.id == tabId } },
+            // Normal tabs only; SessionCodec.sanitize drops an entry whose tabs are gone, private or in another workspace.
+            splitByWorkspace = splitByWorkspace.mapValues { (_, p) -> PersistedSplit(p.leftId, p.rightId, p.ratio) },
         )
     }
 
@@ -2115,6 +2408,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onPageFinished(tabId: Long, url: String) {
         update(tabId) { it.copy(url = url, progress = 100) }
+        if (loadingTransports.remove(tabId)) enforceSleepPolicy()
         // The upgraded page loaded over https: done.
         if (tabId !in errorUrls && url.startsWith("https://", true)) upgradedLoads[tabId]?.let { if (HttpsOnly.exceptionKey(it) == HttpsOnly.exceptionKey(url)) upgradedLoads.remove(tabId) }
         // Without document-start scripts the media script goes in when the page has loaded; the mute after it.
@@ -2240,8 +2534,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val blockedCounts: StateFlow<Map<Long, Int>> = _blocked.asStateFlow()
 
     override fun onScrolled(tabId: Long, dy: Int, scrollY: Int) {
-        if (tabId != _activeTabId.value) return
-        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis())?.let { _barHidden.value = it }
+        if (tabId != _activeTabId.value || settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
+        if (_split.value != null && _splitAllowed.value) return // the panes' bars are always shown
+        // The window's density (the page's context is the application's and does not follow the app to another display).
+        val density = webViews[tabId]?.let { (it.rootView?.context ?: it.context).resources.displayMetrics.density } ?: 1f
+        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis(), density)?.let { _barHidden.value = it }
     }
 
     override fun onFindResult(tabId: Long, activeOrdinal: Int, matches: Int) {
@@ -2258,14 +2555,15 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // --- Find in page ---
 
+    /** Opens the find bar; when it is already open the query and matches stay and the field is focused again (Ctrl+F twice). */
     fun openFind() {
         showBar()
-        _find.value = FindState()
+        _find.update { current -> current?.copy(focusEpoch = current.focusEpoch + 1) ?: FindState() }
     }
 
     fun findQuery(query: String) {
         val webView = webViews[_activeTabId.value]
-        _find.value = FindState(query = query)
+        _find.update { FindState(query = query, focusEpoch = it?.focusEpoch ?: 0) }
         if (query.isEmpty()) webView?.clearMatches() else webView?.findAllAsync(query)
     }
 
@@ -2398,6 +2696,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             _tabs.update { TabOrder.normalize(WorkspaceTabs.moveAll(it, id)) }
         }
         activeByWorkspace.remove(id)
+        setSplit(id, null)
         _workspaces.value = remaining
         schedulePersist()
     }
@@ -2407,11 +2706,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val target = _workspaces.value.firstOrNull { it.id == workspaceId } ?: return
         if (tab.workspaceId == workspaceId) return
         val source = tab.workspaceId
+        // A tab of a split leaves its workspace: the split ends and the other tab stays (in front when this one was).
+        val splitSurvivor = splitByWorkspace[source]?.takeIf { tabId in it }?.let { SplitOps.survivor(it, tabId) }
+        if (splitSurvivor != null) setSplit(source, null)
         _tabs.update { TabOrder.normalize(WorkspaceTabs.moveTab(it, tabId, workspaceId)) }
         if (activeByWorkspace[source] == tabId) activeByWorkspace.remove(source)
         if (_activeTabId.value == tabId) {
             // Stay in the source workspace: another of its tabs (or a new one) becomes active.
-            val fallback = WorkspaceTabs.restoreTarget(_tabs.value, source, null)
+            val fallback = splitSurvivor ?: WorkspaceTabs.restoreTarget(_tabs.value, source, null)
             if (fallback != null) activate(fallback) else newTab(workspaceId = source)
         }
         schedulePersist()
@@ -2507,6 +2809,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         when (action) {
             LinkMenuAction.OPEN_TAB -> openLink(state.url, state.sourceTabId, background = false, forcePrivate = false)
             LinkMenuAction.OPEN_BACKGROUND -> openLink(state.url, state.sourceTabId, background = true, forcePrivate = false)
+            LinkMenuAction.OPEN_SPLIT -> openLinkInSplit(state.url, state.sourceTabId)
             LinkMenuAction.OPEN_PRIVATE -> openLink(state.url, state.sourceTabId, background = false, forcePrivate = true)
             LinkMenuAction.GLANCE -> openGlance(state.url, state.sourceTabId)
             LinkMenuAction.COPY -> copyToClipboard(state.url)
@@ -2929,6 +3232,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         clearWebData(plan.cookies, plan.cache, plan.siteStorage)
         if (plan.tabs) {
+            splitByWorkspace.keys.toList().forEach { setSplit(it, null) }
             val fresh = newTab(workspaceId = WorkspaceOps.MAIN_ID, blank = true)
             _tabs.value.map { it.id }.filter { it != fresh }.forEach(::closeTab)
             lastClosed = null
@@ -2942,7 +3246,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             // the place of an active private one (closing it would otherwise wake a neighbour or load the homepage).
             val privateIds = _tabs.value.filter { it.isPrivate }.map { it.id }
             if (privateIds.isNotEmpty()) {
-                if (_activeTabId.value in privateIds) newTab(workspaceId = _currentWorkspaceId.value, blank = true)
+                // A split with a private pane ends first, whichever pane has the focus (the normal pane stays, alone).
+                val activeNow = _activeTabId.value
+                val survivor = tab(activeNow)?.let { splitByWorkspace[it.workspaceId] }?.other(activeNow)?.takeIf { it !in privateIds && tab(it) != null }
+                splitByWorkspace.filterValues { p -> p.leftId in privateIds || p.rightId in privateIds }.keys.forEach { setSplit(it, null) }
+                if (activeNow in privateIds) {
+                    if (survivor != null) activate(survivor) else newTab(workspaceId = _currentWorkspaceId.value, blank = true)
+                }
                 privateIds.forEach(::closeTab)
                 lastClosed = null
             }
@@ -3030,6 +3340,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
         val activityHost = host ?: return false
         activityHost.pickFiles(params) { callback.onReceiveValue(it) }
+        return true
+    }
+
+    override fun openLinkInBackground(tabId: Long, url: String): Boolean {
+        if (!UrlUtils.isHttpUrl(url) || tab(tabId) == null) return false
+        openLink(url, tabId, background = true, forcePrivate = false)
         return true
     }
 
@@ -3230,6 +3546,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val tab = tab(video.tabId) ?: return false
         if (_floating.value != null) closeFloating()
         exitFullScreen()
+        // The floating window owns this tab's WebView: it cannot also fill a pane.
+        splitByWorkspace[tab.workspaceId]?.takeIf { tab.id in it }?.let { setSplit(tab.workspaceId, null) }
         _floating.value = tab.id
         webViews[tab.id]?.let { web ->
             runCatching { web.evaluateJavascript("window.__monoPip && window.__monoPip(true); window.__monoGuard && window.__monoGuard(true)", null) }
@@ -3411,6 +3729,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     override fun onLoadError(tabId: Long, failedUrl: String, kind: ErrorKind) {
+        if (loadingTransports.remove(tabId)) enforceSleepPolicy()
         val webView = webViews[tabId] ?: return
         // An upgraded load that failed (no TLS on the site, refused, timed out): HTTPS-Only asks instead. A name that
         // does not resolve fails on http as well: that is the normal error page.

@@ -138,4 +138,44 @@ class BarSwipeTest {
         assertTrue(PageCover.mayFade(300, sleeping = true, firstFrame = true))
         assertTrue(PageCover.mayFade(PageCover.SLEEPING_MAX_MS, sleeping = true, firstFrame = false))
     }
+
+    // dp values at density 1 (px == dp): the caps are what matters.
+    private val min = BarSwipe.COMMIT_MIN_DP
+    private val max = BarSwipe.COMMIT_MAX_DP
+
+    @Test fun commitDistanceIsAThirdOfThePhoneBarButCappedOnWideWindows() {
+        assertEquals(411f / 3f, BarSwipe.commitDistance(411f, min, max), 0.01f) // phone: unchanged (137 dp)
+        assertEquals(max, BarSwipe.commitDistance(1920f, min, max), 0f) // DeX: 140 dp, not 640
+        assertEquals(max, BarSwipe.commitDistance(1280f, min, max), 0f)
+        assertEquals(min, BarSwipe.commitDistance(100f, min, max), 0f) // tiny window: still a deliberate drag
+        assertEquals(120f, BarSwipe.commitDistance(360f, min, max), 0.01f)
+    }
+
+    @Test fun aSlowDragPastTheCapCommitsOnDex() {
+        // 1920 dp bar, no velocity at all (a slow mouse drag): 140 dp switches, 139 does not.
+        fun outcome(raw: Float) = BarSwipe.decide(raw, 0f, 1920f, true, true, 1000f, 40f, min, max)
+        assertEquals(Outcome.NEXT, outcome(-140f))
+        assertEquals(Outcome.NONE, outcome(-139f))
+        assertEquals(Outcome.PREVIOUS, outcome(150f))
+        // Past the last tab the same distance opens a new tab; a flick still never does.
+        assertEquals(Outcome.NEW_TAB, BarSwipe.decide(-140f, 0f, 1920f, true, false, 1000f, 40f, min, max))
+        assertEquals(Outcome.NONE, BarSwipe.decide(-100f, -5000f, 1920f, true, false, 1000f, 40f, min, max))
+    }
+
+    @Test fun phoneDecisionsDoNotChange() {
+        // 411 dp phone: 137 dp commits exactly as with the old width / 3 rule.
+        assertEquals(Outcome.NONE, BarSwipe.decide(-136f, 0f, 411f, true, true, 1000f, 40f, min, max))
+        assertEquals(Outcome.NEXT, BarSwipe.decide(-137f, 0f, 411f, true, true, 1000f, 40f, min, max))
+    }
+
+    @Test fun tabListPullIsCappedOnTallWindows() {
+        val max = TabsPullMath.OPEN_MAX_DP
+        // Phone 891 dp tall: a fifth = 178.2 dp, under the cap; DeX 1032 dp: a fifth would be 206, capped to 180.
+        assertTrue(TabsPullMath.shouldOpen(178.2f, 0f, 891f, 1000f, 24f, max))
+        assertFalse(TabsPullMath.shouldOpen(177f, 0f, 891f, 1000f, 24f, max))
+        assertTrue(TabsPullMath.shouldOpen(180f, 0f, 1032f, 1000f, 24f, max))
+        assertFalse(TabsPullMath.shouldOpen(179f, 0f, 1032f, 1000f, 24f, max))
+        assertTrue(TabsPullMath.shouldOpen(180f, 0f, 3000f, 1000f, 24f, max))
+        assertFalse(TabsPullMath.shouldOpen(0f, 0f, 0f, 1000f, 24f, max))
+    }
 }

@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.browser
 
+import com.voluene.monobrowser.browser.SwipeDismiss
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -94,8 +95,8 @@ fun MessageBar(message: TabManager.UiMessage, onDismiss: (Long) -> Unit, modifie
                     onDragEnd = {
                         val velocity = tracker.calculateVelocity().x
                         val width = size.width.toFloat()
-                        val fling = kotlin.math.abs(velocity) > 1200f
-                        if (fling || kotlin.math.abs(offset.value) > width * 0.35f) {
+                        val fling = SwipeDismiss.isMessageFling(velocity, density)
+                        if (fling || kotlin.math.abs(offset.value) > minOf(width * 0.35f, 120.dp.toPx())) {
                             val direction = if (fling) kotlin.math.sign(velocity) else kotlin.math.sign(offset.value)
                             scope.launch {
                                 offset.animateTo(direction * width, tween(180, easing = Motion.EmphasizedAccelerate), initialVelocity = velocity)

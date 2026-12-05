@@ -10,6 +10,11 @@ enum class ShortcutKind {
     FIND, FIND_NEXT, FIND_PREVIOUS, BOOKMARK,
     ZOOM_IN, ZOOM_OUT, ZOOM_RESET,
     HISTORY, DOWNLOADS, BOOKMARKS,
+    PRINT, HOME,
+    /** Split view of two tabs (wide windows): Ctrl+\ starts / ends it, Ctrl+Shift+\ and F6 move the focus between the panes. */
+    TOGGLE_SPLIT, SWITCH_PANE,
+    /** F6: the other pane while a split is shown, else the address (like FOCUS_ADDRESS). */
+    FOCUS_PANE_OR_ADDRESS,
 }
 
 /** A matched shortcut; [index] is the 0-based tab for [ShortcutKind.SELECT_TAB]. */
@@ -24,9 +29,31 @@ data class Shortcut(val kind: ShortcutKind, val index: Int = 0)
  * uses it for its own shortcuts on DeX and Android 14+.
  */
 object KeyShortcuts {
+    /**
+     * Ctrl+Shift+\ / F6 move the focus to the other pane of a shown split: nothing but the address palette (or no overlay at
+     * all) may be open; the palette, which a tap on a bar's address field opens, is closed by the switch.
+     */
+    fun switchesPane(splitActive: Boolean, overlayNoneOrPalette: Boolean, somethingElseOpen: Boolean): Boolean =
+        splitActive && overlayNoneOrPalette && !somethingElseOpen
+
     /** Shortcuts that may auto-repeat while the key is held (cycling tabs, zooming). */
     fun repeats(kind: ShortcutKind): Boolean = kind == ShortcutKind.NEXT_TAB || kind == ShortcutKind.PREVIOUS_TAB ||
         kind == ShortcutKind.ZOOM_IN || kind == ShortcutKind.ZOOM_OUT || kind == ShortcutKind.FIND_NEXT || kind == ShortcutKind.FIND_PREVIOUS
+
+    /** Shortcuts that act on the page itself: they do nothing while a full-screen screen (settings, history, ...) covers it. */
+    fun actsOnPage(kind: ShortcutKind): Boolean = when (kind) {
+        ShortcutKind.RELOAD, ShortcutKind.BOOKMARK, ShortcutKind.ZOOM_IN, ShortcutKind.ZOOM_OUT, ShortcutKind.ZOOM_RESET,
+        ShortcutKind.FIND_NEXT, ShortcutKind.FIND_PREVIOUS, ShortcutKind.PRINT, ShortcutKind.HOME -> true
+        else -> false
+    }
+
+    /** Reader text size (px) after a Ctrl+= / Ctrl+- / Ctrl+0 step while the reader is open: steps of 2 within [range]. */
+    fun readerFontStep(current: Int, kind: ShortcutKind, range: IntRange, default: Int): Int = when (kind) {
+        ShortcutKind.ZOOM_IN -> (current + 2).coerceIn(range)
+        ShortcutKind.ZOOM_OUT -> (current - 2).coerceIn(range)
+        ShortcutKind.ZOOM_RESET -> default
+        else -> current
+    }
 
     /**
      * [alt] is the LEFT Alt only: right Alt is AltGr on Polish and many other layouts (ą, ę, ł, ...), which must
@@ -51,6 +78,9 @@ object KeyShortcuts {
                 KeyEvent.KEYCODE_F -> if (shift) null else of(ShortcutKind.FIND)
                 KeyEvent.KEYCODE_G -> of(if (shift) ShortcutKind.FIND_PREVIOUS else ShortcutKind.FIND_NEXT)
                 KeyEvent.KEYCODE_D -> if (shift) null else of(ShortcutKind.BOOKMARK)
+                KeyEvent.KEYCODE_P -> if (shift) null else of(ShortcutKind.PRINT)
+                // Ctrl without any Alt (the AltGr guard above): where "\" is typed with AltGr, the key is the page's.
+                KeyEvent.KEYCODE_BACKSLASH -> of(if (shift) ShortcutKind.SWITCH_PANE else ShortcutKind.TOGGLE_SPLIT)
                 KeyEvent.KEYCODE_H -> if (shift) null else of(ShortcutKind.HISTORY)
                 KeyEvent.KEYCODE_J -> if (shift) null else of(ShortcutKind.DOWNLOADS)
                 KeyEvent.KEYCODE_B, KeyEvent.KEYCODE_O -> if (shift) of(ShortcutKind.BOOKMARKS) else null
@@ -66,6 +96,7 @@ object KeyShortcuts {
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (shift) null else of(ShortcutKind.BACK)
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (shift) null else of(ShortcutKind.FORWARD)
                 KeyEvent.KEYCODE_D -> if (shift) null else of(ShortcutKind.FOCUS_ADDRESS)
+                KeyEvent.KEYCODE_MOVE_HOME -> if (shift) null else of(ShortcutKind.HOME)
                 else -> null
             }
         }
@@ -73,7 +104,7 @@ object KeyShortcuts {
         if (ctrl || alt || altAny) return null
         return when (keyCode) {
             KeyEvent.KEYCODE_F5 -> of(ShortcutKind.RELOAD)
-            KeyEvent.KEYCODE_F6 -> if (shift) null else of(ShortcutKind.FOCUS_ADDRESS)
+            KeyEvent.KEYCODE_F6 -> if (shift) null else of(ShortcutKind.FOCUS_PANE_OR_ADDRESS)
             KeyEvent.KEYCODE_F3 -> of(if (shift) ShortcutKind.FIND_PREVIOUS else ShortcutKind.FIND_NEXT)
             // Escape only acts when something can be closed or stopped; otherwise the page gets it (see the handler).
             KeyEvent.KEYCODE_ESCAPE -> if (shift) null else of(ShortcutKind.ESCAPE)

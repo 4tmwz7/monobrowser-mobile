@@ -20,6 +20,10 @@ data class PersistedTab(
     val pinned: Boolean = false,
 )
 
+/** A split view of two tabs of one workspace (version 4); ids are tab ids. */
+@Serializable
+data class PersistedSplit(val leftTabId: Long, val rightTabId: Long, val ratio: Float = 0.5f)
+
 @Serializable
 data class ClosedTab(val url: String, val title: String = "")
 
@@ -28,6 +32,7 @@ data class ClosedTab(val url: String, val title: String = "")
  * Version 2 added workspaces: a version-1 file (no workspace fields) loads into the single main workspace.
  * Version 3 added pinned tabs (`PersistedTab.pinned`, missing = false); the list order is the user's order, with the
  * pinned tabs first (an older or hand-edited file is put in that order by [SessionCodec.sanitize]).
+ * Version 4 added the split view of tabs per workspace ([splitByWorkspace]; missing = none, so older files load as before).
  */
 @Serializable
 data class SessionData(
@@ -40,10 +45,12 @@ data class SessionData(
     val currentWorkspaceId: String = WorkspaceOps.MAIN_ID,
     /** Last active tab of every workspace (workspace id -> tab id). */
     val activeTabIdByWorkspace: Map<String, Long> = emptyMap(),
+    /** Two tabs side by side, per workspace (workspace id -> pair). Normal tabs only: a private split is never written. */
+    val splitByWorkspace: Map<String, PersistedSplit> = emptyMap(),
 )
 
 object SessionCodec {
-    const val VERSION = 3
+    const val VERSION = 4
     const val MAX_TABS = 200
     const val MAX_RECENTLY_CLOSED = 25
     private const val MAX_URL_LENGTH = 4096
@@ -99,6 +106,13 @@ object SessionCodec {
         } else {
             activeByWorkspace[current] ?: tabs.lastOrNull { it.workspaceId == current }?.id ?: 0L
         }
+        // Both tabs there, different, normal, in the workspace the entry belongs to; the ratio within its range.
+        val splits = com.voluene.monobrowser.browser.SplitOps.sanitize(
+            splits = data.splitByWorkspace.filterValues { it.leftTabId != it.rightTabId }
+                .mapValues { (_, p) -> com.voluene.monobrowser.browser.SplitPair(p.leftTabId, p.rightTabId, p.ratio) },
+            tabs = tabs.map { com.voluene.monobrowser.browser.SplitTab(it.id, it.workspaceId, it.isPrivate) },
+            knownWorkspaces = known,
+        ).mapValues { (_, p) -> PersistedSplit(p.leftId, p.rightId, p.ratio) }
         return SessionData(
             tabs = tabs,
             activeTabId = active,
@@ -107,6 +121,7 @@ object SessionCodec {
             workspaces = workspaces,
             currentWorkspaceId = current,
             activeTabIdByWorkspace = activeByWorkspace,
+            splitByWorkspace = splits,
         )
     }
 }

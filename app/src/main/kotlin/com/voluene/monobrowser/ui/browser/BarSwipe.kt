@@ -17,6 +17,22 @@ object BarSwipe {
     /** Share of the bar width the finger has to travel to switch. */
     const val COMMIT_FRACTION = 1f / 3f
 
+    /** The most finger travel (dp) a switch / new tab ever needs, however wide the bar (DeX: a third of 1920 dp is far too far). */
+    const val COMMIT_MAX_DP = 140f
+
+    /** Windows at least this wide (dp) cap the travel at [COMMIT_MAX_DP]; narrower ones (every phone, landscape too) keep a third of the bar. */
+    const val CAP_FROM_WIDTH_DP = 840
+
+    /** The least (dp): a very narrow window still needs a deliberate drag. Wider than [COMMIT_FRACTION] of it never applies. */
+    const val COMMIT_MIN_DP = 48f
+
+    /**
+     * Finger travel (px) that switches tabs: [COMMIT_FRACTION] of the bar's [width], but at least [min] and at most [max]
+     * (callers pass [COMMIT_MIN_DP] / [COMMIT_MAX_DP] in px). A phone (411 dp) keeps 137 dp; DeX needs 140 dp.
+     */
+    fun commitDistance(width: Float, min: Float = 0f, max: Float = Float.MAX_VALUE): Float =
+        (width * COMMIT_FRACTION).coerceAtLeast(min).coerceAtMost(max)
+
     /** Axis of a gesture once it left the touch slop: the dominant one (ties are horizontal). */
     fun axis(dx: Float, dy: Float): Axis = if (abs(dx) >= abs(dy)) Axis.HORIZONTAL else Axis.VERTICAL
 
@@ -62,10 +78,12 @@ object BarSwipe {
         hasNext: Boolean,
         flingVelocity: Float,
         minFlingDistance: Float,
+        commitMin: Float = 0f,
+        commitMax: Float = Float.MAX_VALUE,
     ): Outcome {
         if (width <= 0f || raw == 0f) return Outcome.NONE
         val distance = abs(raw)
-        val far = distance >= width * COMMIT_FRACTION
+        val far = distance >= commitDistance(width, commitMin, commitMax)
         val flick = abs(velocity) >= flingVelocity && distance >= minFlingDistance && sign(velocity) == sign(raw)
         return if (raw < 0f) {
             when {
@@ -157,9 +175,15 @@ object TabsPullMath {
 
     fun progress(dy: Float, distance: Float): Float = if (distance <= 0f) 0f else (dy / distance).coerceIn(0f, 1f)
 
-    /** Opens past [OPEN_FRACTION] of the [distance], or on a quick flick ([flingVelocity] px/s) that moved at least [minFlingDistance]. */
-    fun shouldOpen(dy: Float, velocity: Float, distance: Float, flingVelocity: Float, minFlingDistance: Float): Boolean =
-        progress(dy, distance) >= OPEN_FRACTION || (velocity >= flingVelocity && dy >= minFlingDistance)
+    /** The most pull (dp) that is ever needed: a fifth of a 1000 dp tall DeX window is more than a deliberate flick. */
+    const val OPEN_MAX_DP = 180f
+
+    /**
+     * Opens past [OPEN_FRACTION] of the [distance] (at most [openMax] px of travel), or on a quick flick
+     * ([flingVelocity] px/s) that moved at least [minFlingDistance].
+     */
+    fun shouldOpen(dy: Float, velocity: Float, distance: Float, flingVelocity: Float, minFlingDistance: Float, openMax: Float = Float.MAX_VALUE): Boolean =
+        (distance > 0f && dy > 0f && dy >= (distance * OPEN_FRACTION).coerceAtMost(openMax)) || (velocity >= flingVelocity && dy >= minFlingDistance)
 }
 
 /** What the address bar tells the screen while the tab list is pulled in: progress 0..1 while dragging, then the decision. */

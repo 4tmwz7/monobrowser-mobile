@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.update
 
+import com.voluene.monobrowser.ui.common.maxWidth
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import androidx.compose.ui.draw.clip
 import android.content.ActivityNotFoundException
@@ -189,8 +190,10 @@ fun UpdateNotesSheet(updater: UpdateManager, release: ReleaseInfo, onOpenUrl: (S
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scrim(onDismiss) {
             val corners = rememberScreenAwareShape()
+            // Like every sheet: a readable width on wide windows, not the whole monitor.
+            val sheetWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().sheetMaxWidthDp
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 560.dp)
+                Modifier.align(Alignment.BottomCenter).maxWidth(sheetWidth).heightIn(max = 560.dp)
                     .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(2.dp, scheme.outline, corners.shape)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .navigationBarsPadding().padding(16.dp),

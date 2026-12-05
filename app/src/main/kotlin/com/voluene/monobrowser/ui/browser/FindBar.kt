@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +35,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -52,9 +60,13 @@ fun FindBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var text by remember { mutableStateOf(state.query) }
+    var text by remember { mutableStateOf(TextFieldValue(state.query, TextRange(state.query.length))) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Opened, and Ctrl+F again: the field takes focus and its text is selected, ready to be replaced.
+    LaunchedEffect(state.focusEpoch) {
+        focus.requestFocus()
+        text = text.copy(selection = TextRange(0, text.text.length))
+    }
     val corners = rememberScreenAwareShape()
     Row(
         modifier.then(corners.modifier).clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape).padding(start = 8.dp),
@@ -63,20 +75,25 @@ fun FindBar(
         Box(Modifier.weight(1f).heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 value = text,
-                onValueChange = { text = it; onQuery(it) },
+                onValueChange = { new -> val changed = new.text != text.text; text = new; if (changed) onQuery(new.text) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onBackground),
                 cursorBrush = SolidColor(scheme.onBackground),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onNext(true) }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
+                    // Enter = next match, Shift+Enter = previous (also from a hardware keyboard, where the IME action may not fire).
+                    val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                    if (enter && event.type == KeyEventType.KeyDown) onNext(!event.isShiftPressed)
+                    enter
+                },
                 decorationBox = { inner ->
-                    if (text.isEmpty()) Text(stringResource(R.string.find_hint), color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 14.sp, maxLines = 1)
+                    if (text.text.isEmpty()) Text(stringResource(R.string.find_hint), color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 14.sp, maxLines = 1)
                     inner()
                 },
             )
         }
-        if (text.isNotEmpty()) {
+        if (text.text.isNotEmpty()) {
             Text(
                 stringResource(R.string.find_count, state.active, state.total),
                 color = scheme.onBackground, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),

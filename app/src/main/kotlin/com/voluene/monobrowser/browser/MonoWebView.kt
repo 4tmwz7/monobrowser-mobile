@@ -25,6 +25,12 @@ class MonoWebView(context: Context) : WebView(context) {
 
     fun isUserZooming(): Boolean = pinching || android.os.SystemClock.uptimeMillis() - pinchEndedAt < PINCH_SETTLE_MS
 
+    /**
+     * A pointer went down on this page (finger, pen or any mouse button), before the page gets it: in a split view this
+     * is what focuses the pane. The page still receives the gesture (the pane is the same view, nothing is re-parented).
+     */
+    var onTouchDown: () -> Unit = {}
+
     /** The user tapped the page (finger lifted close to where it went down): starts a user-activation window. */
     var onUserTap: () -> Unit = {}
     private var downX = 0f
@@ -38,6 +44,13 @@ class MonoWebView(context: Context) : WebView(context) {
             val action = event.actionMasked
             if (action == android.view.MotionEvent.ACTION_DOWN) {
                 swallowMouseGesture = event.buttonState and android.view.MotionEvent.BUTTON_TERTIARY != 0
+                // Ctrl + left click ON A LINK: the page gets the click as usual (web apps use it to multi-select); if it turns
+                // into a link navigation, MonoWebViewClient (or createWindow, for target=_blank) asks consumeCtrlClick() and
+                // opens the link in a background tab. Pressed on anything else (a button, a row, a form) it is never armed,
+                // so a script's or a form's navigation stays in this tab. The pointer hovered here first, so Chromium's hit test is current.
+                val ctrlLeft = event.buttonState and android.view.MotionEvent.BUTTON_PRIMARY != 0 &&
+                    event.metaState and android.view.KeyEvent.META_CTRL_ON != 0
+                ctrlClickAt = if (ctrlLeft && pressedOnLink()) android.os.SystemClock.uptimeMillis() else 0L
             } else if (swallowMouseGesture) {
                 if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
                     swallowMouseGesture = false
@@ -48,7 +61,12 @@ class MonoWebView(context: Context) : WebView(context) {
             }
         }
         when (event.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y }
+            android.view.MotionEvent.ACTION_DOWN -> {
+                onTouchDown()
+                downX = event.x
+                downY = event.y
+                if (!event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) ctrlClickAt = 0L
+            }
             android.view.MotionEvent.ACTION_POINTER_DOWN -> pinching = true
             android.view.MotionEvent.ACTION_CANCEL -> if (pinching) { pinching = false; pinchEndedAt = android.os.SystemClock.uptimeMillis() }
             android.view.MotionEvent.ACTION_UP -> {
@@ -66,6 +84,24 @@ class MonoWebView(context: Context) : WebView(context) {
      * from the button's ACTION_DOWN asynchronously, so the reaction waits [HIT_TEST_DELAY_MS] (and is dropped if the
      * view is detached or destroyed meanwhile).
      */
+    /** Ctrl + mouse wheel: one call per zoom step (true = zoom in), the same per-site text size as Ctrl+= / Ctrl+-. */
+    var onWheelZoom: (zoomIn: Boolean) -> Unit = {}
+    private val wheelZoom = WheelZoomAccumulator()
+    private var ctrlClickAt = 0L
+
+    /** The element under the pointer is a link (a text anchor or an image inside one). */
+    private fun pressedOnLink(): Boolean = runCatching {
+        val type = hitTestResult.type
+        type == HitTestResult.SRC_ANCHOR_TYPE || type == HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+    }.getOrDefault(false)
+
+    /** True once for the link navigation that a Ctrl + left click caused (see [CtrlClick]). */
+    fun consumeCtrlClick(): Boolean {
+        val fresh = CtrlClick.isFresh(ctrlClickAt, android.os.SystemClock.uptimeMillis())
+        ctrlClickAt = 0L
+        return fresh
+    }
+
     var onSecondaryClick: () -> Unit = {}
     var onMiddleClick: () -> Unit = {}
     private var lastMouseMenuAt = 0L
@@ -78,10 +114,19 @@ class MonoWebView(context: Context) : WebView(context) {
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
         val action = event.actionMasked
+        if (action == android.view.MotionEvent.ACTION_SCROLL && event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) &&
+            event.metaState and android.view.KeyEvent.META_CTRL_ON != 0
+        ) {
+            // Ctrl + wheel zooms (as in every desktop browser) instead of scrolling the page.
+            val steps = wheelZoom.add(event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL))
+            repeat(kotlin.math.abs(steps)) { onWheelZoom(steps > 0) }
+            return true
+        }
         if ((action == android.view.MotionEvent.ACTION_BUTTON_PRESS || action == android.view.MotionEvent.ACTION_BUTTON_RELEASE) &&
             event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
         ) {
             val press = action == android.view.MotionEvent.ACTION_BUTTON_PRESS
+            if (press) onTouchDown() // a button pressed while the pointer hovers (no ACTION_DOWN for the extra buttons)
             when (event.actionButton) {
                 android.view.MotionEvent.BUTTON_SECONDARY -> if (press) {
                     // Set now, not when the delayed menu opens: Chromium may turn the click into a long press at once.

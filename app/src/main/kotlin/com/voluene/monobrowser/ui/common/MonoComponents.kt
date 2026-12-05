@@ -47,7 +47,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -163,7 +162,7 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
     val off = scheme.background
     Box(
         modifier.size(width = 46.dp, height = 26.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange).handCursor()
             .drawBehind {
                 val f = t.value.coerceIn(0f, 1f)
                 drawRect(androidx.compose.ui.graphics.lerp(off, on, f))
@@ -189,7 +188,7 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
 fun MonoCheckbox(checked: Boolean, label: String, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 8.dp),
+        modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange).handCursor().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(22.dp).border(2.dp, scheme.outline, RectangleShape).padding(4.dp)) {
@@ -247,7 +246,7 @@ fun <T> ChoiceDialog(
         Text(title, color = scheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         options.forEach { (value, label) ->
             Row(
-                Modifier.fillMaxWidth().clickable { onSelect(value); onDismiss() }.padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().clickable { onSelect(value); onDismiss() }.handCursor().padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(18.dp).border(2.dp, scheme.outline, RectangleShape).padding(3.dp)) {

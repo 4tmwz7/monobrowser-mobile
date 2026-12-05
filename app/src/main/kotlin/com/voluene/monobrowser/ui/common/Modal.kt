@@ -20,6 +20,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,24 +43,59 @@ import kotlinx.coroutines.launch
  * and to the predictive back gesture. All of them only touch the graphics layer, so animating costs no layout
  * or recomposition per frame and runs at the display's full refresh rate.
  */
+/** Where a sheet sits: the bottom edge (phones, a toolbar at the bottom) or hanging from the top bar (wide windows). */
+enum class SheetAnchor { BOTTOM, TOP_START, TOP_CENTER, TOP_END;
+    val atTop: Boolean get() = this != BOTTOM
+}
+
+/** The part of the window the top sheets may use: the distance of the focused pane's edges from the window's (0 / 0 without a split). */
+data class SheetPane(val startDp: Int = 0, val endDp: Int = 0)
+
+val LocalSheetPane = androidx.compose.runtime.compositionLocalOf { SheetPane() }
+
+/** Below the status bar and the toolbar row at the top of the window (the toolbar is at least 48 dp tall). */
+private const val TOP_SHEET_OFFSET_DP = 52
+
 class ModalScope internal constructor(
     box: BoxScope,
     private val visibility: AnimatedVisibilityScope,
     private val back: Animatable<Float, *>,
 ) : BoxScope by box {
-    /** Bottom sheet: rises from below; during the back gesture it shrinks towards the bottom edge. */
-    fun Modifier.sheetMotion(): Modifier = with(visibility) {
+    /**
+     * Bottom sheet: rises from below; during the back gesture it shrinks towards the bottom edge. [fromTop]: a sheet
+     * hanging from the top bar (see [sheetAnchor]) drops from the top edge and shrinks towards it.
+     */
+    fun Modifier.sheetMotion(fromTop: Boolean = false): Modifier = with(visibility) {
+        val sign = if (fromTop) -1 else 1
         this@sheetMotion.animateEnterExit(
-            enter = slideInVertically(Motion.slideSpring) { it } + fadeIn(Motion.enterTween(Motion.FADE_IN_MS)),
-            exit = slideOutVertically(Motion.exitTween(240)) { it } + fadeOut(Motion.exitTween(240)),
+            enter = slideInVertically(Motion.slideSpring) { sign * it } + fadeIn(Motion.enterTween(Motion.FADE_IN_MS)),
+            exit = slideOutVertically(Motion.exitTween(240)) { sign * it } + fadeOut(Motion.exitTween(240)),
         )
     }.graphicsLayer {
         val p = back.value
         if (p == 0f) return@graphicsLayer
-        transformOrigin = TransformOrigin(0.5f, 1f)
+        transformOrigin = TransformOrigin(0.5f, if (fromTop) 0f else 1f)
         scaleX = 1f - 0.16f * p
         scaleY = 1f - 0.1f * p
-        translationY = p * 40.dp.toPx()
+        translationY = (if (fromTop) -1 else 1) * p * 40.dp.toPx()
+    }
+
+    /**
+     * Places a sheet: bottom centre, or under the top bar at the start / centre / end of the window - or of the focused
+     * pane while a split is shown ([LocalSheetPane]: the sheet acts on that pane, so it hangs from its edge).
+     */
+    @Composable
+    fun Modifier.sheetAnchor(anchor: SheetAnchor, sideInsetDp: Int = 0): Modifier {
+        if (anchor == SheetAnchor.BOTTOM) return align(Alignment.BottomCenter)
+        val pane = LocalSheetPane.current
+        return align(
+            when (anchor) { SheetAnchor.TOP_START -> Alignment.TopStart; SheetAnchor.TOP_END -> Alignment.TopEnd; else -> Alignment.TopCenter },
+        ).statusBarsPadding().padding(
+            top = TOP_SHEET_OFFSET_DP.dp,
+            // [sideInsetDp] moves the sheet in from the window edge it hangs from (a centred bar row ends inside the window).
+            start = 8.dp + pane.startDp.dp + (if (anchor == SheetAnchor.TOP_START) sideInsetDp else 0).dp,
+            end = 8.dp + pane.endDp.dp + (if (anchor == SheetAnchor.TOP_END) sideInsetDp else 0).dp,
+        )
     }
 
     /** Centered dialog: grows in with a soft spring, shrinks and fades out. */
@@ -147,5 +185,7 @@ private fun ModalBody(
         }
     }
 }
+
+
 
 private val Int.dp get() = androidx.compose.ui.unit.Dp(this.toFloat())

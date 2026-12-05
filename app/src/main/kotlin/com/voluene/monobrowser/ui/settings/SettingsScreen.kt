@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.settings
 
+import com.voluene.monobrowser.ui.common.handCursor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -212,7 +213,7 @@ internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolea
     if (!settingMatches(query, title, listOfNotNull(subtitle, category).joinToString(" "))) return
     val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
+        Modifier.fillMaxWidth().then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick).handCursor() else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

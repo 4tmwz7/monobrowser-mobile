@@ -185,6 +185,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.BAR_LAYOUT -> SettingRow(stringResource(R.string.settings_bar_layout), null, onClick = { env.open(Page.BarLayout) })
         SettingsItem.MENU_LAYOUT -> SettingRow(stringResource(R.string.settings_menu_layout), null, onClick = { env.open(Page.MenuLayout) })
+        SettingsItem.ALWAYS_SHOW_BAR -> SwitchRow(stringResource(R.string.settings_always_show_bar), stringResource(R.string.settings_always_show_bar_hint), settings.alwaysShowBar) { v -> env.update { it.copy(alwaysShowBar = v) } }
         SettingsItem.FULL_ADDRESS -> SwitchRow(stringResource(R.string.settings_full_address), stringResource(R.string.settings_full_address_hint), settings.showFullAddress) { v -> env.update { it.copy(showFullAddress = v) } }
 
         // ---- Tabs and gestures ----

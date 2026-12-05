@@ -773,4 +773,21 @@
     <string name="settings_reset_stats">Reset statistics</string>
     <string name="settings_reset_stats_hint">Sets the start page\'s blocked-request counters and estimated savings back to zero.</string>
     <string name="settings_reset_stats_done">Statistics reset</string>
+    <string name="menu_zoom">Page zoom</string>
+    <string name="menu_zoom_out">Zoom out</string>
+    <string name="menu_zoom_in">Zoom in</string>
+    <string name="menu_zoom_reset">Reset zoom</string>
+    <string name="settings_always_show_bar">Always show the address bar</string>
+    <string name="settings_always_show_bar_hint">The bar stays on screen while you scroll, instead of hiding.</string>
+    <string name="split_view">Split view</string>
+    <string name="split_close">Close split view</string>
+    <string name="split_swap">Swap panes</string>
+    <string name="split_open_link">Open in split view</string>
+    <string name="split_pane_close">Close this pane</string>
+    <string name="split_resize">Resize panes</string>
+    <string name="split_left_badge">L</string>
+    <string name="split_right_badge">R</string>
+    <string name="split_left_pane">Left pane</string>
+    <string name="split_right_pane">Right pane</string>
+    <string name="split_pane_replaced">The other tab of the split view was replaced</string>
 </resources>

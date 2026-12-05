@@ -82,6 +82,8 @@ data class AppSettings(
     val readerSerif: Boolean = true,
     /** Ask the search engine for suggestions while typing (never in private tabs). */
     val searchSuggestions: Boolean = true,
+    /** The address bar stays on screen while scrolling (default: it hides on scroll down and returns on scroll up). */
+    val alwaysShowBar: Boolean = false,
     /** Address bar: the whole URL instead of the site's host with a lock. */
     val showFullAddress: Boolean = false,
     /** Start page tiles the user pinned (shown before the most visited sites). */

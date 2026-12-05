@@ -174,4 +174,67 @@ class SessionCodecTest {
         val text = """{"tabs":[{"id":1,"url":"https://a.example/"}],"activeTabId":1,"workspaces":[{"id":"main","name":"","icon":"◼","color":null,"activeIndex":0}],"currentWorkspaceId":"main"}"""
         assertNotNull(SessionCodec.decode(text))
     }
+
+    // --- split view (session version 4) ---
+
+    private val withSplit = SessionData(
+        tabs = listOf(
+            PersistedTab(1, "https://a.example/", "A"),
+            PersistedTab(2, "https://b.example/", "B"),
+            PersistedTab(3, "https://c.example/", "C", workspaceId = "ws-work"),
+            PersistedTab(4, "https://d.example/", "D", workspaceId = "ws-work"),
+        ),
+        activeTabId = 2,
+        nextTabId = 5,
+        workspaces = listOf(WorkspaceOps.main(), Workspace("ws-work", "Work")),
+        splitByWorkspace = mapOf(
+            WorkspaceOps.MAIN_ID to PersistedSplit(1, 2, 0.4f),
+            "ws-work" to PersistedSplit(3, 4),
+        ),
+    )
+
+    @Test fun splitsRoundTripPerWorkspace() {
+        val decoded = SessionCodec.decode(SessionCodec.encode(withSplit))!!
+        assertEquals(withSplit.splitByWorkspace, decoded.splitByWorkspace)
+        assertEquals(4, decoded.version)
+        assertEquals(4, SessionCodec.VERSION)
+    }
+
+    @Test fun olderFilesHaveNoSplitAndStillLoad() {
+        val v3 = """{"version":3,"tabs":[{"id":1,"url":"https://a.example/","pinned":true},{"id":2,"url":"https://b.example/"}],"activeTabId":2,"nextTabId":3}"""
+        val decoded = SessionCodec.decode(v3)!!
+        assertTrue(decoded.splitByWorkspace.isEmpty())
+        assertEquals(listOf(1L, 2L), decoded.tabs.map { it.id })
+        assertEquals(2L, decoded.activeTabId)
+        val v1 = """{"version":1,"tabs":[{"id":1,"url":"https://a.example/"}],"activeTabId":1,"nextTabId":2}"""
+        assertTrue(SessionCodec.decode(v1)!!.splitByWorkspace.isEmpty())
+    }
+
+    @Test fun brokenSplitsAreDroppedOnLoad() {
+        val broken = withSplit.copy(
+            splitByWorkspace = mapOf(
+                WorkspaceOps.MAIN_ID to PersistedSplit(1, 99), // a tab does not exist
+                "ws-work" to PersistedSplit(3, 3), // one tab in both panes
+                "ws-gone" to PersistedSplit(1, 2), // unknown workspace
+            ),
+        )
+        assertTrue(SessionCodec.decode(SessionCodec.encode(broken))!!.splitByWorkspace.isEmpty())
+        // A pair across two workspaces and one with a private tab are dropped too.
+        val crossed = withSplit.copy(splitByWorkspace = mapOf(WorkspaceOps.MAIN_ID to PersistedSplit(1, 3)))
+        assertTrue(SessionCodec.sanitize(crossed).splitByWorkspace.isEmpty())
+        val withPrivate = withSplit.copy(tabs = withSplit.tabs + PersistedTab(9, "https://p.example/", isPrivate = true), splitByWorkspace = mapOf(WorkspaceOps.MAIN_ID to PersistedSplit(1, 9)))
+        assertTrue(SessionCodec.sanitize(withPrivate).splitByWorkspace.isEmpty())
+    }
+
+    @Test fun splitRatioIsClampedOnLoad() {
+        val extreme = withSplit.copy(splitByWorkspace = mapOf(WorkspaceOps.MAIN_ID to PersistedSplit(1, 2, 7f)))
+        assertEquals(0.75f, SessionCodec.sanitize(extreme).splitByWorkspace.getValue(WorkspaceOps.MAIN_ID).ratio, 0f)
+        val text = """{"tabs":[{"id":1,"url":"https://a.example/"},{"id":2,"url":"https://b.example/"}],"splitByWorkspace":{"main":{"leftTabId":1,"rightTabId":2,"ratio":-1.0}}}"""
+        assertEquals(0.25f, SessionCodec.decode(text)!!.splitByWorkspace.getValue(WorkspaceOps.MAIN_ID).ratio, 0f)
+    }
+
+    @Test fun splitWithoutARatioIsHalfAndHalf() {
+        val text = """{"tabs":[{"id":1,"url":"https://a.example/"},{"id":2,"url":"https://b.example/"}],"splitByWorkspace":{"main":{"leftTabId":1,"rightTabId":2}}}"""
+        assertEquals(PersistedSplit(1, 2, 0.5f), SessionCodec.decode(text)!!.splitByWorkspace[WorkspaceOps.MAIN_ID])
+    }
 }

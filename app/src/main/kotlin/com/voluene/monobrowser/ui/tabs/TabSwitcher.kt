@@ -26,7 +26,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Delete
@@ -62,6 +61,7 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import com.voluene.monobrowser.ui.common.mouseButtons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +75,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,7 +92,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.browser.SplitPair
+import com.voluene.monobrowser.browser.SplitSide
 import com.voluene.monobrowser.browser.Tab
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.voluene.monobrowser.data.WorkspaceOps
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.util.UrlUtils
@@ -133,6 +137,13 @@ fun TabSwitcher(
     onDismiss: () -> Unit,
     /** Page previews (tab id -> bitmap); tabs without one show their monogram. */
     thumbnails: Map<Long, ImageBitmap> = emptyMap(),
+    /** The split view of this workspace (null = none): its two cards get an "L" / "R" badge. */
+    split: SplitPair? = null,
+    /** The window is wide enough for a split view: its entries are offered in the card menu. */
+    canSplit: Boolean = false,
+    /** "Open in split view": the tab goes beside the active one (the other pane's tab is replaced when a split exists). */
+    onOpenSplit: (Long) -> Unit = {},
+    onCloseSplit: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     var optionsFor by remember { mutableStateOf<Long?>(null) }
@@ -249,6 +260,11 @@ fun TabSwitcher(
                 Box(
                     // The dragged card is drawn above the others and does not animate to its slot (it follows the finger).
                     (if (dragged) Modifier.zIndex(1f) else Modifier.animateItem())
+                        // Mouse: right click = the long-press menu, middle click closes (a pinned tab asks first).
+                        .mouseButtons(
+                            onSecondary = { optionsFor = currentTab.id },
+                            onMiddle = { if (currentTab.pinned) confirmClosePinned = currentTab.id else close(currentTab) },
+                        )
                         .tabReorderGesture(
                             tabId = tab.id, grid = grid, state = drag,
                             canReorder = { canReorder },
@@ -274,6 +290,7 @@ fun TabSwitcher(
                                 ratio = window.tabCardRatio,
                                 tab = tab,
                                 active = tab.id == activeId,
+                                splitSide = split?.sideOf(tab.id),
                                 thumbnail = thumbnails[tab.id],
                                 untitled = untitled,
                                 audible = tab.id in audible,
@@ -313,6 +330,13 @@ fun TabSwitcher(
     optionsFor?.let { id ->
         tabs.firstOrNull { it.id == id }?.let { tab ->
             val entries = buildList {
+                if (canSplit) {
+                    when {
+                        split != null && tab.id in split -> add(MenuEntry(R.string.split_close) { onCloseSplit() })
+                        // The active tab alone has nothing to be paired with.
+                        split != null || tab.id != activeId -> add(MenuEntry(R.string.split_view) { onOpenSplit(tab.id) })
+                    }
+                }
                 add(MenuEntry(if (tab.pinned) R.string.tab_unpin else R.string.tab_pin) { onSetPinned(tab.id, !tab.pinned) })
                 if (tab.id in audible || tab.muted) {
                     add(MenuEntry(if (tab.muted) R.string.tab_unmute else R.string.tab_mute) { onSetMuted(tab.id, !tab.muted) })
@@ -451,7 +475,8 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
                     val tracker = VelocityTracker()
                     var dragged = 0f
                     var armed = false
-                    detectHorizontalDragGestures(
+                    // Touch and pen only: a mouse drag on a card reorders it (the card's close button and middle click close).
+                    detectTouchHorizontalDrag(
                         onDragStart = {
                             tracker.resetTracking()
                             dragged = offset.value
@@ -505,6 +530,7 @@ private fun TabCard(
     ratio: Float,
     tab: Tab,
     active: Boolean,
+    splitSide: SplitSide?,
     thumbnail: ImageBitmap?,
     untitled: String,
     audible: Boolean,
@@ -520,7 +546,10 @@ private fun TabCard(
     val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
     Column(
         Modifier.fillMaxWidth().aspectRatio(ratio).background(bg)
-            .border(if (active || lifted) 3.dp else 1.dp, if (active || lifted) scheme.onBackground else scheme.outline, RectangleShape)
+            .border(
+                if (active || lifted) 3.dp else if (splitSide != null) 2.dp else 1.dp,
+                if (active || lifted || splitSide != null) scheme.onBackground else scheme.outline, RectangleShape,
+            )
             // The long press (menu / drag to reorder) is handled by the grid item around the card.
             .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
     ) {
@@ -532,6 +561,20 @@ private fun TabCard(
                 tab.title.ifBlank { host.ifBlank { untitled } }, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
+            if (splitSide != null) {
+                // Shown in the split view: its pane (the focused one is filled).
+                val paneLabel = stringResource(if (splitSide == SplitSide.LEFT) R.string.split_left_pane else R.string.split_right_pane)
+                Box(
+                    Modifier.padding(end = 4.dp).size(20.dp).background(if (active) fg else bg).border(1.dp, fg, RectangleShape)
+                        .semantics { contentDescription = paneLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(if (splitSide == SplitSide.LEFT) R.string.split_left_badge else R.string.split_right_badge),
+                        color = if (active) bg else fg, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             if (audible || tab.muted) {
                 // Sound: tap mutes / unmutes the tab.
                 val label = stringResource(if (tab.muted) R.string.tab_unmute else R.string.tab_mute)

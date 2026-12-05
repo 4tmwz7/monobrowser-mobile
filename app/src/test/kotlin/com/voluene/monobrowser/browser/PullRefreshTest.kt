@@ -43,4 +43,9 @@ class PullRefreshTest {
         assertFalse(PullRefresh.shouldRefresh(0.8f, velocityDpPerSec = 400f)) // too slow
         assertFalse(PullRefresh.shouldRefresh(0.8f, velocityDpPerSec = -2000f)) // moving back up: cancel
     }
+
+    @Test fun aMouseNeverPulls() {
+        assertFalse(PullRefresh.acceptsTool(isMouse = true))
+        assertTrue(PullRefresh.acceptsTool(isMouse = false)) // finger, pen
+    }
 }

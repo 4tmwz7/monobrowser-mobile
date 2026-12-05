@@ -128,6 +128,29 @@ data class WindowClass(val widthDp: Int, val heightDp: Int, val fontScale: Float
         WidthClass.EXTRA_LARGE -> 1024
     }
 
+    /** The space either side of the address bar's centred row (0 where the row fills the window). */
+    val barSideInsetDp: Int get() = if (barMaxWidthDp >= widthDp) 0 else (widthDp - barMaxWidthDp) / 2
+
+    /**
+     * Wide, not-short windows (DeX, tablets, an unfolded Fold held sideways): the browser menu offers the page zoom
+     * control there - a mouse and keyboard are likely, and the pinch gesture is not. A phone in landscape (short) and
+     * every phone in portrait keep the plain menu; Ctrl+= / Ctrl+- / Ctrl+0 and the text size dialog work everywhere.
+     */
+    val menuZoomControl: Boolean get() = width >= WidthClass.EXPANDED && height != HeightClass.COMPACT
+
+    /**
+     * The menus that belong to a control in the toolbar (main menu, site information, address and history menus) hang
+     * from the bar instead of rising from the bottom edge when the toolbar is at the top of a wide, not short window
+     * (a monitor is ~1000 dp tall: the bottom edge is a long way from the bar). Phones and a toolbar at the bottom: no change.
+     */
+    fun sheetsAtTop(toolbarTop: Boolean): Boolean = toolbarTop && width >= WidthClass.EXPANDED && height != HeightClass.COMPACT
+
+    /**
+     * Two tabs side by side fit: at least 720 x 420 dp (two panes of 320 dp and a divider; DeX, tablets, an unfolded
+     * foldable). Below it a split stays remembered but only the focused pane is shown (suspended, not closed).
+     */
+    val supportsSplit: Boolean get() = isSplitSupported(widthDp, heightDp)
+
     /** Settings as a list of categories beside the open one. */
     val twoPaneSettings: Boolean get() = width >= WidthClass.EXPANDED
 
@@ -145,6 +168,9 @@ data class WindowClass(val widthDp: Int, val heightDp: Int, val fontScale: Float
 
         /** At least 840 dp wide, wider than tall and at least 480 dp tall (a phone in landscape is not). */
         fun isStartTwoPane(widthDp: Int, heightDp: Int): Boolean = widthDp >= 840 && widthDp > heightDp && heightDp >= 480
+
+        fun isSplitSupported(widthDp: Int, heightDp: Int): Boolean =
+            widthDp >= com.voluene.monobrowser.browser.SplitOps.MIN_WIDTH_DP && heightDp >= com.voluene.monobrowser.browser.SplitOps.MIN_HEIGHT_DP
 
         fun widthClass(widthDp: Int): WidthClass = when {
             widthDp < 600 -> WidthClass.COMPACT

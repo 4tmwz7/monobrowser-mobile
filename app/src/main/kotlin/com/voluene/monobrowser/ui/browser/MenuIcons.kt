@@ -59,4 +59,10 @@ object MenuIcons {
     val Pin: ImageVector by lazy {
         icon("Pin", "M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3z")
     }
+    /** Two panes side by side (split view). */
+    val Split: ImageVector by lazy { icon("Split", "M3,3v18h18V3H3zM11,19H5V5h6v14zM19,19h-6V5h6v14z") }
+    /** Two opposite horizontal arrows (swap the panes). */
+    val Swap: ImageVector by lazy {
+        icon("Swap", "M6.99,11L3,15l3.99,4v-3H14v-2H6.99v-3zM21,9l-3.99,-4v3H10v2h7.01v3L21,9z")
+    }
 }

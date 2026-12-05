@@ -39,6 +39,13 @@ class AppSettingsTest {
         assertEquals(ToolbarPosition.BOTTOM, SettingsCodec.decode(SettingsCodec.encode(bottom))!!.toolbarPosition)
     }
 
+    @Test fun alwaysShowBarIsOffByDefaultAndSurvivesOldFilesAndRoundTrips() {
+        assertFalse(AppSettings().alwaysShowBar)
+        assertFalse(SettingsCodec.decode("""{"onboardingDone":true}""")!!.alwaysShowBar) // a file from before the setting
+        val on = AppSettings(alwaysShowBar = true)
+        assertTrue(SettingsCodec.decode(SettingsCodec.encode(on))!!.alwaysShowBar)
+    }
+
     @Test fun duckDuckGoTemplate() {
         assertEquals("https://duckduckgo.com/?q={query}", AppSettings(searchEngine = SearchEngine.DUCKDUCKGO).searchTemplate)
     }

@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.start
 
+import com.voluene.monobrowser.ui.common.handCursor
+import com.voluene.monobrowser.ui.common.mouseButtons
 import com.voluene.monobrowser.ui.common.cutoutPadding
 import androidx.compose.foundation.layout.heightIn
 
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.voluene.monobrowser.settings.ThemeMode
@@ -127,13 +129,15 @@ fun StartPage(
     /** Left pane of normal tabs: switches and shortcuts / numbers. Null = not shown. */
     quick: StartQuick? = null,
     stats: StartStats? = null,
+    /** One pane of a split view: the window is wide but this page is only about half of it (4 tiles per row). */
+    pane: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val bg = if (isPrivate) scheme.onBackground else scheme.background
     val fg = if (isPrivate) scheme.background else scheme.onBackground
     // 4 tiles on phones (3 on a 320 dp phone with a large font), 6 where the 640 dp column has room.
-    val columns = com.voluene.monobrowser.ui.common.rememberWindowClass().startTileColumns
+    val columns = if (pane) 4 else com.voluene.monobrowser.ui.common.rememberWindowClass().startTileColumns
     val statusBar = if (underStatusBar) Modifier.statusBarsPadding() else Modifier
     // Bookmarks, top sites, reading list and recently closed: the same sections in both layouts, [cols] tiles per row.
     val sections: @Composable ColumnScope.(Int) -> Unit = { cols ->
@@ -406,10 +410,11 @@ private fun StartHeaderRow(header: StartHeader, fg: Color, onSearch: () -> Unit,
         Box(
             // Like the bar's counter: 32 dp square that widens with a large font.
             Modifier.padding(start = 12.dp, end = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, RectangleShape)
+                .mouseButtons(onSecondary = header.onNewTab)
                 .combinedClickable(
                     onClickLabel = tabsLabel, onLongClickLabel = stringResource(R.string.tab_new),
                     role = Role.Button, onLongClick = header.onNewTab, onClick = header.onTabs,
-                ),
+                ).handCursor(),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -548,7 +553,7 @@ private fun SectionTitle(
 ) {
     Row(
         Modifier.fillMaxWidth().padding(top = topPadding, bottom = 12.dp)
-            .then(if (onLongClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = {}) else Modifier),
+            .then(if (onLongClick != null) Modifier.mouseButtons(onSecondary = onLongClick).combinedClickable(onLongClick = onLongClick, onClick = {}) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -609,7 +614,8 @@ private fun TileGrid(tiles: List<StartTile>, columns: Int, fg: Color, bg: Color,
                         continue
                     }
                     Column(
-                        Modifier.weight(1f).combinedClickable(onClickLabel = tile.description, onLongClick = tile.onLongClick, onClick = tile.onClick),
+                        Modifier.weight(1f).mouseButtons(onSecondary = tile.onLongClick)
+                            .combinedClickable(onClickLabel = tile.description, onLongClick = tile.onLongClick, onClick = tile.onClick).handCursor(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         val filled = tile.kind == TileKind.PINNED

@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.bookmarks
 
+import com.voluene.monobrowser.ui.common.handCursor
+import com.voluene.monobrowser.ui.common.mouseButtons
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -21,7 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -140,7 +142,10 @@ fun BookmarksScreen(
         LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             items(folders, key = { "f${it.id}" }) { f ->
                 val count = BookmarkOps.childBookmarks(data, f.id).size + BookmarkOps.childFolders(data, f.id).size
-                Row(Modifier.fillMaxWidth().clickable { folderId = f.id }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.FolderMenu(f) }).clickable { folderId = f.id }.handCursor().padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Box(Modifier.size(14.dp, 10.dp).border(2.dp, scheme.onBackground, RectangleShape))
                     Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
                         Text(f.name, color = scheme.onBackground, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -153,7 +158,10 @@ fun BookmarksScreen(
                 HairLine()
             }
             items(items, key = { "b${it.id}" }) { b ->
-                Row(Modifier.fillMaxWidth().clickable { onOpen(b.url, false) }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.BookmarkMenu(b) }, onMiddle = { onOpen(b.url, true) }).clickable { onOpen(b.url, false) }.handCursor().padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     com.voluene.monobrowser.ui.common.SiteMonogram(b.url)
                     Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
                         Text(b.title.ifBlank { UrlUtils.shortUrlLabel(b.url) }, color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

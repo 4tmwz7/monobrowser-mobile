@@ -69,6 +69,11 @@ class MonoWebViewClient(
             return true
         }
         val action = ExternalLinks.classify(url)
+        // Ctrl + left click on a link: a background tab (a script's redirect or a form post is not that click).
+        if (request.isForMainFrame && action == LinkAction.Load && request.hasGesture() && !request.isRedirect &&
+            request.method.equals("GET", true) && (view as? MonoWebView)?.consumeCtrlClick() == true &&
+            ui.openLinkInBackground(tabId, url)
+        ) return true
         // HTTPS-Only: an http:// page (a link, a redirect) is loaded over https instead, or the warning page is shown.
         if (request.isForMainFrame && action == LinkAction.Load && ui.upgradeNavigation(tabId, url, request.isRedirect)) return true
         if (request.isForMainFrame && action == LinkAction.Load) events.onNavigationRequest(tabId, url)
