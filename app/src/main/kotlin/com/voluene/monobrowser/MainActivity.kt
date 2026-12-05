@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
 
     /** Tells the tab manager which display the window is on (it rebuilds WebViews only when its density changed). */
     private fun reportDisplay() {
-        tabManager.onDisplayChanged(com.voluene.monobrowser.browser.HdrDisplay.display(this))
+        tabManager.onDisplayChanged(com.voluene.monobrowser.browser.HdrDisplay.display(this), this)
     }
 
     // --- Hardware keyboard (DeX, keyboard covers) ---

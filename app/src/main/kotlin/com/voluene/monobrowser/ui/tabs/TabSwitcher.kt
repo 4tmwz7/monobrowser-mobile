@@ -538,9 +538,7 @@ private fun TabCard(
             .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(20.dp).border(1.dp, fg, RectangleShape), contentAlignment = Alignment.Center) {
-                Text(if (key != null) monogram(TopSites.label(key)) else "+", color = fg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            }
+            com.voluene.monobrowser.ui.common.SiteMonogram(tab.url, size = 20.dp, color = fg)
             Text(
                 tab.title.ifBlank { host.ifBlank { untitled } }, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),

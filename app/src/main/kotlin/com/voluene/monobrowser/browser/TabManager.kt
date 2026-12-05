@@ -1742,6 +1742,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private data class DisplayScale(val displayId: Int, val densityDpi: Int)
 
     private var webViewDisplay: android.view.Display? = null
+    /** The activity whose window shows the pages: its window manager is what a page WebView reports the window size from (see [PageThemeContext]). */
+    private var windowOwner: java.lang.ref.WeakReference<android.app.Activity>? = null
     private var webViewScale: DisplayScale? = null
     private val _webViewGeneration = MutableStateFlow(0)
     /** Bumped when WebViews were replaced in place (the screen then re-attaches them; a sleeping tab's wake-up needs no signal). */
@@ -1764,7 +1766,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * changed since the WebViews were created (phone <-> DeX, display size setting), they are rebuilt: a WebView keeps
      * the scale it was created with. A plain window resize changes neither, so it never gets here.
      */
-    fun onDisplayChanged(display: android.view.Display?) {
+    fun onDisplayChanged(display: android.view.Display?, window: android.app.Activity? = null) {
+        if (window != null) windowOwner = java.lang.ref.WeakReference(window)
         if (display == null) return
         val metrics = android.util.DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -1838,7 +1841,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * [webViewProblem] then explains it on screen instead of the app crashing at every launch.
      */
     private fun createWebView(tab: Tab): WebView? {
-        val pageContext = PageThemeContext(webViewBaseContext())
+        val pageContext = PageThemeContext(webViewBaseContext()) { windowOwner?.get()?.takeUnless { it.isDestroyed } }
         val webView = try {
             pageContext.dark = isPageDark(tab.isPrivate, tab.url)
             MonoWebView(pageContext)
