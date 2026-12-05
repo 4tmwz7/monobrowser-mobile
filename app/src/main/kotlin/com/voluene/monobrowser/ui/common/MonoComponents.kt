@@ -34,6 +34,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -62,9 +72,16 @@ fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     val corners = rememberScreenAwareShape()
     Box(
         modifier.then(corners.modifier).clip(corners.shape).background(bg, corners.shape).border(1.dp, scheme.outline, corners.shape)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = horizontalPadding, vertical = 12.dp),
+            .clickable(enabled = enabled, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = horizontalPadding, vertical = 12.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = fg.copy(alpha = if (enabled) 1f else 0.4f), fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip) }
+    ) {
+        // Large system fonts / narrow windows: wraps to a second line (then ellipsis) instead of being cut off.
+        Text(
+            label, color = fg.copy(alpha = if (enabled) 1f else 0.4f), fontWeight = FontWeight.Medium, fontSize = 14.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
 }
 
 /** Dimmed scrim; a tap on it calls [onDismiss] (null = the scrim does not dismiss). See [ModalHost]. */
@@ -77,12 +94,17 @@ fun Scrim(onDismiss: (() -> Unit)?, modifier: Modifier = Modifier, content: @Com
 fun MonoDialog(onDismiss: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
+    val window = rememberWindowClass()
     Scrim(onDismiss) {
         Column(
-            Modifier.align(Alignment.Center).padding(24.dp).fillMaxWidth().dialogMotion()
+            // A card of readable width on tablets / DeX (not a strip across the monitor), centred.
+            // Kept clear of the status/navigation bars, a cutout and the keyboard; content that does not fit (large
+            // fonts, short landscape windows) scrolls inside the border instead of being clipped off-screen.
+            Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp).maxWidth(window.dialogMaxWidthDp).dialogMotion()
                 .background(scheme.background).border(2.dp, scheme.outline, RectangleShape)
                 // Swallow taps so they do not reach the scrim.
                 .clickable(interactionSource = source, indication = null) {}
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
@@ -90,20 +112,42 @@ fun MonoDialog(onDismiss: (() -> Unit)?, content: @Composable ColumnScope.() -> 
     }
 }
 
-/** Full-screen page header with a title and a close button. */
+/**
+ * Full-screen page header with a title and a close button ([showClose] false: none, e.g. the detail pane of the
+ * two-pane settings). On wide windows the header and the content are a centred column of readable width
+ * ([WindowClass.contentMaxWidthDp]); the background and the hairline stay full width. The header and the content
+ * are kept clear of a landscape display cutout and a side navigation bar ([sideSafe]; a parent can consume one side,
+ * as the two-pane settings do).
+ */
 @Composable
-fun ScreenScaffold(title: String, onClose: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+fun ScreenScaffold(title: String, onClose: () -> Unit, actions: @Composable () -> Unit = {}, showClose: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+    val window = rememberWindowClass()
+    Column(
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Side insets go on the header and the content, so the hairline below the header reaches both screen edges
+        // (and meets the divider of the two-pane settings).
+        val side = WindowInsets.sideSafe
+        Row(
+            Modifier.windowInsetsPadding(side).maxWidth(window.contentMaxWidthDp).heightIn(min = 56.dp)
+                .padding(start = 16.dp, end = if (showClose) 4.dp else 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title, color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
             actions()
-            IconButton(onClick = onClose) {
-                Icon(Icons.Default.Close, stringResource(R.string.action_close), tint = scheme.onBackground)
+            if (showClose) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, stringResource(R.string.action_close), tint = scheme.onBackground)
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
-        content()
+        Column(Modifier.weight(1f).windowInsetsPadding(side).maxWidth(window.contentMaxWidthDp)) { content() }
     }
 }
 

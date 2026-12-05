@@ -89,6 +89,17 @@ class WebMediaHub(private val context: android.content.Context) {
         const val BRIDGE = "MonoMedia"
 
         /**
+         * Random per process: the mute hook ([muteCall]) only acts when called with it, so a page cannot call it to
+         * unmute itself while the tab is muted (it lives in a closure the page cannot read).
+         */
+        val MUTE_KEY: String = java.security.SecureRandom().let { r -> ByteArray(16).also(r::nextBytes) }
+            .joinToString("") { "%02x".format(it) }
+
+        /** JavaScript that sets the mute state of every media element of the page (fallback without native mute). */
+        fun muteCall(muted: Boolean): String =
+            "(function(){try{var f=window.__monoMute;if(typeof f==='function')f($muted,'$MUTE_KEY');}catch(e){}})()"
+
+        /**
          * Runs in every page (document start):
          * - reports play / pause of <video> and <audio> (caught in the capture phase, the events do not bubble) with
          *   title, artist and cover: the Media Session metadata when the page sets it, else the page title without
@@ -190,14 +201,45 @@ class WebMediaHub(private val context: android.content.Context) {
                 if (!el || el.__monoTracked) return;
                 el.__monoTracked = true;
                 TYPES.forEach(function (type) { el.addEventListener(type, function () { if ((type === 'play' || type === 'playing') && counts(el)) last = el; soon(); }); });
+                el.addEventListener('volumechange', function () { if (muteAll && !el.muted) el.muted = true; });
                 if (!el.isConnected) {
                   detached.push(el);
                   if (detached.length > 32) detached.shift();
                 }
+                applyMute(el);
               }
+              // Tab muted by the user (fallback for WebViews without WebViewCompat.setAudioMuted): every media element of
+              // the page is muted, also ones added or unmuted by the page later, until the tab is unmuted. The state lives
+              // in this closure (not on the elements), and the hook only obeys the app's key: the page can neither read
+              // nor reset it, nor unmute itself through it.
+              var muteAll = false, MUTE_KEY = '$MUTE_KEY';
+              var forced = typeof WeakMap === 'function' ? new WeakMap() : null;
+              function isForced(el) { return !!forced && forced.has(el); }
+              function applyMute(el) {
+                if (!el || !forced) return;
+                if (muteAll) {
+                  if (!forced.has(el)) forced.set(el, el.muted);
+                  if (!el.muted) el.muted = true;
+                } else if (forced.has(el)) {
+                  var was = forced.get(el);
+                  forced.delete(el);
+                  el.muted = !!was;
+                }
+              }
+              try {
+                Object.defineProperty(window, '__monoMute', {
+                  value: function (on, key) {
+                    if (key !== MUTE_KEY) return;
+                    muteAll = !!on;
+                    var media = allMedia();
+                    for (var i = 0; i < media.length; i++) { track(media[i]); applyMute(media[i]); }
+                  },
+                  enumerable: false, writable: false, configurable: false
+                });
+              } catch (e) {}
               // Muted autoplay (background loops, ads, banners, feed previews) is decoration, not something the user
               // plays: no notification, no picture in picture. A video that was heard once still counts when muted later.
-              function audible(el) { return !el.muted && el.volume > 0; }
+              function audible(el) { return (!el.muted || isForced(el)) && el.volume > 0; }
               function counts(el) {
                 if (!el.paused && !el.ended && audible(el)) el.__monoHeard = true;
                 return audible(el) || !!el.__monoHeard;
@@ -212,6 +254,7 @@ class WebMediaHub(private val context: android.content.Context) {
                 var origPlay = HTMLMediaElement.prototype.play;
                 HTMLMediaElement.prototype.play = function () {
                   track(this);
+                  applyMute(this);
                   if (counts(this)) last = this;
                   var result = origPlay.apply(this, arguments);
                   soon();
@@ -232,7 +275,7 @@ class WebMediaHub(private val context: android.content.Context) {
               window.__monoGuard = function (on) { guard = !!on; };
               window.__monoMediaPlaying = function () {
                 var media = allMedia();
-                for (var i = 0; i < media.length; i++) if (!media[i].paused && !media[i].ended && !media[i].muted) return true;
+                for (var i = 0; i < media.length; i++) if (!media[i].paused && !media[i].ended && (!media[i].muted || isForced(media[i]))) return true;
                 return false;
               };
               function report() {
@@ -263,6 +306,9 @@ class WebMediaHub(private val context: android.content.Context) {
                 document.addEventListener(type, function (e) {
                   var t = e.target;
                   if (t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) {
+                    // Media the page never started through play() (autoplay, the native controls) is tracked (and
+                    // muted while the tab is) here.
+                    track(t);
                     if ((type === 'play' || type === 'playing') && counts(t)) last = t;
                     soon();
                   }

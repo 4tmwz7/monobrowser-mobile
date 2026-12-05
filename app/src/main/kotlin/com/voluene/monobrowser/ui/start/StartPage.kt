@@ -1,5 +1,23 @@
 package com.voluene.monobrowser.ui.start
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import androidx.compose.foundation.layout.heightIn
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.voluene.monobrowser.settings.ThemeMode
+import com.voluene.monobrowser.ui.common.MonoSwitch
+import com.voluene.monobrowser.ui.common.cappedLineHeight
+import com.voluene.monobrowser.ui.common.cappedSp
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.collectAsState
@@ -51,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +93,10 @@ import java.util.Locale
  * What a blank tab shows instead of an empty page: a clock, a search field (opens the command palette), the most
  * visited sites as monogram tiles (long-press for options) and recently closed tabs. Private tabs get an inverted
  * page that explains what is (not) kept.
+ *
+ * On wide landscape windows ([twoPane], see `WindowClass.startTwoPane`) it is laid out in two panes and replaces the
+ * address bar: the clock with quick settings and statistics on the left, the search field with the tabs and menu
+ * buttons ([header]) above the sites, bookmarks and lists on the right.
  */
 @Composable
 fun StartPage(
@@ -98,13 +121,27 @@ fun StartPage(
     background: StartBackgroundImage? = null,
     /** The page reaches under the status bar (a picture is drawn there): the content keeps clear of it itself. */
     underStatusBar: Boolean = false,
+    /** Two panes with a header row instead of the address bar (needs [header]). */
+    twoPane: Boolean = false,
+    header: StartHeader? = null,
+    /** Left pane of normal tabs: switches and shortcuts / numbers. Null = not shown. */
+    quick: StartQuick? = null,
+    stats: StartStats? = null,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val bg = if (isPrivate) scheme.onBackground else scheme.background
     val fg = if (isPrivate) scheme.background else scheme.onBackground
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val columns = if (wide) 6 else 4
+    // 4 tiles on phones (3 on a 320 dp phone with a large font), 6 where the 640 dp column has room.
+    val columns = com.voluene.monobrowser.ui.common.rememberWindowClass().startTileColumns
+    val statusBar = if (underStatusBar) Modifier.statusBarsPadding() else Modifier
+    // Bookmarks, top sites, reading list and recently closed: the same sections in both layouts, [cols] tiles per row.
+    val sections: @Composable ColumnScope.(Int) -> Unit = { cols ->
+        StartSections(
+            cols, fg, bg, icons, bookmarks, onOpen, onBookmarkOptions, onFolderOptions, onOpenFolder, onPickBookmarks,
+            showTopSites, topSites, onSiteOptions, readingList, onOpenSaved, onShowReadingList, recentlyClosed, onReopen,
+        )
+    }
 
     Box(modifier.fillMaxSize().background(bg), contentAlignment = Alignment.TopCenter) {
         // The user's own picture (never on private tabs): in the theme's colours when greyscale, dimmed by a bg-coloured veil.
@@ -115,125 +152,181 @@ fun StartPage(
             )
             Box(Modifier.fillMaxSize().background(bg.copy(alpha = background.dim)))
         }
-        Column(
-            Modifier.then(if (underStatusBar) Modifier.statusBarsPadding() else Modifier).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 32.dp),
-        ) {
-            Clock(fg)
-            Spacer(Modifier.height(24.dp))
-            SearchField(fg, onSearch)
-
-            if (isPrivate) {
-                Spacer(Modifier.height(32.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
-                    Text(
-                        stringResource(R.string.start_private_title).uppercase(), color = fg, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 8.dp),
-                    )
+        if (twoPane && header != null) {
+            Row(
+                Modifier.then(statusBar).cutoutPadding().widthIn(max = TWO_PANE_MAX_WIDTH).fillMaxSize().padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(48.dp),
+            ) {
+                Column(Modifier.weight(0.4f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 32.dp)) {
+                    Clock(fg, big = true)
+                    if (isPrivate) {
+                        PrivateNote(fg)
+                    } else {
+                        if (quick != null) QuickSettings(quick, fg, bg)
+                        if (stats != null) Stats(stats, fg, bg)
+                    }
                 }
-                Text(
-                    stringResource(R.string.start_private_text), color = fg.copy(alpha = 0.8f), fontSize = 15.sp,
-                    lineHeight = 22.sp, modifier = Modifier.padding(top = 10.dp),
-                )
-                return@Column
-            }
-
-            if (bookmarks != null) {
-                val content = bookmarks.content
-                if (content.isEmpty) {
-                    if (bookmarks.anyBookmarks) {
-                        Text(
-                            stringResource(R.string.start_pick_bookmarks), color = fg.copy(alpha = 0.7f), fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 24.dp).fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape)
-                                .background(bg.copy(alpha = 0.6f)).clickable(role = Role.Button, onClick = onPickBookmarks).padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
-                    }
-                } else {
-                    val editLabel = stringResource(R.string.start_bookmarks_edit)
-                    if (content.bookmarks.isNotEmpty()) {
-                        SectionTitle(stringResource(R.string.start_bookmarks), fg, action = editLabel, onAction = onPickBookmarks)
-                        TileGrid(
-                            content.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
-                            columns, fg, bg, icons,
-                        )
-                    }
-                    content.folders.forEachIndexed { index, section ->
-                        // Only folders chosen: no empty "Bookmarks" header, "Edit" sits with the first folder.
-                        val first = content.bookmarks.isEmpty() && index == 0
-                        SectionTitle(
-                            section.folder.name, fg, action = if (first) editLabel else null, onAction = onPickBookmarks,
-                            onLongClick = { onFolderOptions(section.folder) }, topPadding = if (first) 32.dp else 24.dp,
-                        )
-                        if (section.bookmarks.isEmpty() && section.subfolders.isEmpty()) {
-                            Text(stringResource(R.string.start_folder_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
-                        } else {
-                            TileGrid(
-                                section.subfolders.map { f -> StartTile("f${f.id}", f.name, null, TileKind.FOLDER, { onOpenFolder(f) }, { onFolderOptions(f) }) } +
-                                    section.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
-                                columns, fg, bg, icons,
-                            )
+                Column(Modifier.weight(0.6f).fillMaxHeight()) {
+                    StartHeaderRow(header, fg, onSearch, Modifier.padding(top = 32.dp))
+                    if (!isPrivate) {
+                        // Tiles at most ~110 dp wide: as many columns as the pane's width needs.
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val cols = kotlin.math.ceil((maxWidth.value + TILE_GAP) / (MAX_TILE_DP + TILE_GAP)).toInt().coerceIn(4, 8)
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) { sections(cols) }
                         }
                     }
                 }
             }
+        } else {
+            Column(
+                Modifier.then(statusBar).cutoutPadding().widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 32.dp),
+            ) {
+                Clock(fg)
+                Spacer(Modifier.height(24.dp))
+                SearchField(fg, onSearch)
+                if (isPrivate) PrivateNote(fg) else sections(columns)
+            }
+        }
+    }
+}
 
-            if (showTopSites && topSites != null) {
-                SectionTitle(stringResource(R.string.start_top_sites), fg)
-                if (topSites.isEmpty()) {
-                    Text(stringResource(R.string.start_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
+private val TWO_PANE_MAX_WIDTH = 1200.dp
+private const val MAX_TILE_DP = 110f
+private const val TILE_GAP = 12f
+
+/** What a private tab's start page explains. */
+@Composable
+private fun PrivateNote(fg: Color) {
+    Column(Modifier.padding(top = 32.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Lock, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+            Text(
+                stringResource(R.string.start_private_title).uppercase(), color = fg, fontSize = 13.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        Text(
+            stringResource(R.string.start_private_text), color = fg.copy(alpha = 0.8f), fontSize = 15.sp,
+            lineHeight = 22.sp, modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.StartSections(
+    columns: Int,
+    fg: Color,
+    bg: Color,
+    icons: StartIcons,
+    bookmarks: StartBookmarks?,
+    onOpen: (String) -> Unit,
+    onBookmarkOptions: (Bookmark) -> Unit,
+    onFolderOptions: (BookmarkFolder) -> Unit,
+    onOpenFolder: (BookmarkFolder) -> Unit,
+    onPickBookmarks: () -> Unit,
+    showTopSites: Boolean,
+    topSites: List<TopSite>?,
+    onSiteOptions: (TopSite) -> Unit,
+    readingList: List<com.voluene.monobrowser.reader.SavedArticleInfo>,
+    onOpenSaved: (com.voluene.monobrowser.reader.SavedArticleInfo) -> Unit,
+    onShowReadingList: () -> Unit,
+    recentlyClosed: List<ClosedTab>,
+    onReopen: (ClosedTab) -> Unit,
+) {
+    if (bookmarks != null) {
+        val content = bookmarks.content
+        if (content.isEmpty) {
+            if (bookmarks.anyBookmarks) {
+                Text(
+                    stringResource(R.string.start_pick_bookmarks), color = fg.copy(alpha = 0.7f), fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 24.dp).fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape)
+                        .background(bg.copy(alpha = 0.6f)).clickable(role = Role.Button, onClick = onPickBookmarks).padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            }
+        } else {
+            val editLabel = stringResource(R.string.start_bookmarks_edit)
+            if (content.bookmarks.isNotEmpty()) {
+                SectionTitle(stringResource(R.string.start_bookmarks), fg, action = editLabel, onAction = onPickBookmarks)
+                TileGrid(
+                    content.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
+                    columns, fg, bg, icons,
+                )
+            }
+            content.folders.forEachIndexed { index, section ->
+                // Only folders chosen: no empty "Bookmarks" header, "Edit" sits with the first folder.
+                val first = content.bookmarks.isEmpty() && index == 0
+                SectionTitle(
+                    section.folder.name, fg, action = if (first) editLabel else null, onAction = onPickBookmarks,
+                    onLongClick = { onFolderOptions(section.folder) }, topPadding = if (first) 32.dp else 24.dp,
+                )
+                if (section.bookmarks.isEmpty() && section.subfolders.isEmpty()) {
+                    Text(stringResource(R.string.start_folder_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
                 } else {
                     TileGrid(
-                        topSites.map { site ->
-                            StartTile(
-                                "s${site.host}", TopSites.label(site.host), site.host, if (site.pinned) TileKind.PINNED else TileKind.SITE,
-                                { onOpen(site.url) }, { onSiteOptions(site) }, description = site.title.ifBlank { site.host },
-                            )
-                        },
+                        section.subfolders.map { f -> StartTile("f${f.id}", f.name, null, TileKind.FOLDER, { onOpenFolder(f) }, { onFolderOptions(f) }) } +
+                            section.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
                         columns, fg, bg, icons,
                     )
                 }
             }
+        }
+    }
 
-            if (readingList.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.reading_list), fg)
-                Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
-                    readingList.take(MAX_RECENT).forEachIndexed { index, item ->
-                        if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
-                        Column(Modifier.fillMaxWidth().clickable { onOpenSaved(item) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(item.title.ifBlank { item.url }, color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${item.site}  \u00b7  ${stringResource(R.string.reader_minutes, item.minutes)}",
-                                color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (readingList.size > MAX_RECENT) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
-                        Text(
-                            stringResource(R.string.reading_show_all, readingList.size), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.fillMaxWidth().clickable(onClick = onShowReadingList).padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
-                    }
+    if (showTopSites && topSites != null) {
+        SectionTitle(stringResource(R.string.start_top_sites), fg)
+        if (topSites.isEmpty()) {
+            Text(stringResource(R.string.start_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
+        } else {
+            TileGrid(
+                topSites.map { site ->
+                    StartTile(
+                        "s${site.host}", TopSites.label(site.host), site.host, if (site.pinned) TileKind.PINNED else TileKind.SITE,
+                        { onOpen(site.url) }, { onSiteOptions(site) }, description = site.title.ifBlank { site.host },
+                    )
+                },
+                columns, fg, bg, icons,
+            )
+        }
+    }
+
+    if (readingList.isNotEmpty()) {
+        SectionTitle(stringResource(R.string.reading_list), fg)
+        Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+            readingList.take(MAX_RECENT).forEachIndexed { index, item ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
+                Column(Modifier.fillMaxWidth().clickable { onOpenSaved(item) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(item.title.ifBlank { item.url }, color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${item.site}  \u00b7  ${stringResource(R.string.reader_minutes, item.minutes)}",
+                        color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
+            if (readingList.size > MAX_RECENT) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
+                Text(
+                    stringResource(R.string.reading_show_all, readingList.size), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onShowReadingList).padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            }
+        }
+    }
 
-            if (recentlyClosed.isNotEmpty()) {
-                SectionTitle(stringResource(R.string.start_recently_closed), fg)
-                Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
-                    recentlyClosed.take(MAX_RECENT).forEachIndexed { index, closed ->
-                        if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
-                        Column(
-                            Modifier.fillMaxWidth().clickable { onReopen(closed) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            val label = UrlUtils.shortUrlLabel(closed.url)
-                            Text(
-                                closed.title.ifBlank { label }, color = fg, fontSize = 15.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(label, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+    if (recentlyClosed.isNotEmpty()) {
+        SectionTitle(stringResource(R.string.start_recently_closed), fg)
+        Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+            recentlyClosed.take(MAX_RECENT).forEachIndexed { index, closed ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
+                Column(
+                    Modifier.fillMaxWidth().clickable { onReopen(closed) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    val label = UrlUtils.shortUrlLabel(closed.url)
+                    Text(
+                        closed.title.ifBlank { label }, color = fg, fontSize = 15.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(label, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -243,7 +336,7 @@ fun StartPage(
 private const val MAX_RECENT = 3
 
 @Composable
-private fun Clock(fg: Color) {
+private fun Clock(fg: Color, big: Boolean = false) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -256,20 +349,195 @@ private fun Clock(fg: Color) {
     val zoned = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
     val time = remember(now, locale) { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(zoned) }
     val date = remember(now, locale) { DateTimeFormatter.ofPattern("EEEE, d MMMM", locale).format(zoned) }
-    Text(time, color = fg, fontSize = 64.sp, fontWeight = FontWeight.Light, lineHeight = 68.sp, letterSpacing = (-1).sp)
-    Text(date.replaceFirstChar { it.titlecase(locale) }, color = fg.copy(alpha = 0.65f), fontSize = 16.sp)
+    // One line whatever the system font size / window width: shrinks (down to 32 sp) instead of being cut off.
+    // The big clock of the two-pane page may grow to 88 sp.
+    val max = if (big) 88 else 64
+    androidx.compose.foundation.text.BasicText(
+        time,
+        style = androidx.compose.ui.text.TextStyle(color = fg, fontSize = max.sp, fontWeight = FontWeight.Light, lineHeight = (max + 4).sp, letterSpacing = (-1).sp),
+        maxLines = 1, softWrap = false,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 32.sp, maxFontSize = max.sp, stepSize = 4.sp),
+    )
+    Text(date.replaceFirstChar { it.titlecase(locale) }, color = fg.copy(alpha = 0.65f), fontSize = if (big) 20.sp else 16.sp)
 }
 
 @Composable
-private fun SearchField(fg: Color, onSearch: () -> Unit) {
+private fun SearchField(fg: Color, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     val hint = stringResource(R.string.address_hint)
     Row(
-        Modifier.fillMaxWidth().height(52.dp).border(2.dp, fg, RectangleShape)
+        modifier.fillMaxWidth().heightIn(min = 52.dp).border(2.dp, fg, RectangleShape)
             .clickable(onClickLabel = hint, role = Role.Button, onClick = onSearch).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.Search, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
         Text(hint, color = fg.copy(alpha = 0.55f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+/** Buttons of the two-pane page's header row, the ones the address bar has beside its field. */
+class StartHeader(val tabCount: Int, val onTabs: () -> Unit, val onNewTab: () -> Unit, val onMenu: () -> Unit)
+
+/** Quick settings of the left pane: the current values and what flipping them does (the same code paths as Settings). */
+class StartQuick(
+    val adblock: Boolean,
+    val onAdblock: (Boolean) -> Unit,
+    val httpsOnly: Boolean,
+    val onHttpsOnly: (Boolean) -> Unit,
+    val themeMode: ThemeMode,
+    /** Next light/dark choice (system -> light -> dark). */
+    val onTheme: () -> Unit,
+    val onPrivateTab: () -> Unit,
+    val onSettings: () -> Unit,
+)
+
+/**
+ * Numbers of the left pane. [pagesToday] and [memoryKb] null = not measured yet (shown as a dash); [blocks] holds the
+ * blocked-request counters of normal tabs (today and total, with the bytes they would have cost).
+ */
+data class StartStats(val pagesToday: Int?, val blocks: com.voluene.monobrowser.adblock.BlockSnapshot, val memoryKb: Long?)
+
+/** Search field plus the tabs counter and the menu button: what the address bar offers, for the page without a bar. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StartHeaderRow(header: StartHeader, fg: Color, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SearchField(fg, onSearch, Modifier.weight(1f))
+        val tabsLabel = stringResource(R.string.action_tabs, header.tabCount)
+        Box(
+            // Like the bar's counter: 32 dp square that widens with a large font.
+            Modifier.padding(start = 12.dp, end = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, RectangleShape)
+                .combinedClickable(
+                    onClickLabel = tabsLabel, onLongClickLabel = stringResource(R.string.tab_new),
+                    role = Role.Button, onLongClick = header.onNewTab, onClick = header.onTabs,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                header.tabCount.toString(), color = fg, fontSize = cappedSp(14f), lineHeight = cappedLineHeight(14f), maxLines = 1,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        IconButton(onClick = header.onMenu, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_menu), tint = fg)
+        }
+    }
+}
+
+@Composable
+private fun Divider(fg: Color) = Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
+
+/** Switches for the settings people flip most (one tap here, the same stored setting as in Settings) and two shortcuts. */
+@Composable
+private fun QuickSettings(q: StartQuick, fg: Color, bg: Color) {
+    SectionTitle(stringResource(R.string.start_quick_settings), fg, topPadding = 40.dp)
+    Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+        QuickSwitch(stringResource(R.string.settings_adblock), q.adblock, q.onAdblock, fg)
+        Divider(fg)
+        QuickSwitch(stringResource(R.string.settings_https_only), q.httpsOnly, q.onHttpsOnly, fg)
+        Divider(fg)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = q.onTheme).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.settings_mode), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
+            Text(
+                stringResource(
+                    when (q.themeMode) {
+                        ThemeMode.SYSTEM -> R.string.settings_mode_system
+                        ThemeMode.LIGHT -> R.string.settings_mode_light
+                        ThemeMode.DARK -> R.string.settings_mode_dark
+                    },
+                ).uppercase(),
+                color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, textAlign = TextAlign.End,
+            )
+        }
+        Divider(fg)
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            QuickButton(stringResource(R.string.tab_new_private), fg, q.onPrivateTab, Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(fg.copy(alpha = 0.12f)))
+            QuickButton(stringResource(R.string.menu_settings), fg, q.onSettings, Modifier.weight(1f))
+        }
+    }
+}
+
+/** One switch row: the whole row is the (keyboard focusable) switch; the label reads as part of it. */
+@Composable
+private fun QuickSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, fg: Color) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
+        // A tap on the switch itself toggles through MonoSwitch; for the keyboard and screen readers the row above is
+        // the one control (the switch is neither a second focus stop nor a second node).
+        MonoSwitch(checked, onChange, Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false })
+    }
+}
+
+@Composable
+private fun QuickButton(label: String, fg: Color, onClick: () -> Unit, modifier: Modifier) {
+    Text(
+        label.uppercase(), color = fg,
+        fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, textAlign = TextAlign.Center, maxLines = 2,
+        modifier = modifier.clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 14.dp),
+    )
+}
+
+@Composable
+private fun Stats(stats: StartStats, fg: Color, bg: Color) {
+    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val b = stats.blocks
+    SectionTitle(stringResource(R.string.start_stats), fg, topPadding = 32.dp)
+    Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+        StatRow(stringResource(R.string.start_stat_pages_today), stats.pagesToday?.let { StatsFormat.count(it.toLong(), locale) } ?: DASH, fg)
+        Divider(fg)
+        StatRow(
+            stringResource(R.string.start_stat_blocked),
+            stringResource(R.string.start_stat_blocked_value, StatsFormat.count(b.today, locale), StatsFormat.count(b.total, locale)), fg,
+        )
+        Divider(fg)
+        StatRow(
+            stringResource(R.string.start_stat_saved),
+            stringResource(R.string.start_stat_saved_value, sizeText(context, b.bytesTotal), durationText(b.timeTotalMs, locale)), fg,
+            secondary = stringResource(R.string.start_stat_saved_today, sizeText(context, b.bytesToday), durationText(b.timeTodayMs, locale)),
+        )
+        Divider(fg)
+        StatRow(stringResource(R.string.start_stat_memory), stats.memoryKb?.let { sizeText(context, it * 1024) } ?: DASH, fg)
+    }
+}
+
+/**
+ * This process's total proportional set size in KB, measured now (blocking: call off the main thread; `Debug.getMemoryInfo`
+ * is not cached, unlike ActivityManager's rate-limited answer). The WebView's renderer processes run under another
+ * uid and are not part of it.
+ */
+fun ownMemoryKb(): Long = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }.totalPss.toLong()
+
+private const val DASH = "\u2013"
+
+private fun sizeText(context: android.content.Context, bytes: Long): String =
+    android.text.format.Formatter.formatShortFileSize(context, bytes.coerceAtLeast(0))
+
+@Composable
+/** "≈ 12 min" / "≈ 1.5 h", but "< 1 min" (already a bound, no "≈"). */
+private fun durationText(ms: Long, locale: Locale): String {
+    val d = StatsFormat.roughDuration(ms)
+    return when (d.unit) {
+        RoughDuration.Unit.UNDER_MINUTE -> stringResource(R.string.start_unit_under_minute)
+        RoughDuration.Unit.MINUTES -> "\u2248 " + stringResource(R.string.start_unit_min, StatsFormat.durationNumber(d, locale))
+        RoughDuration.Unit.HOURS -> "\u2248 " + stringResource(R.string.start_unit_h, StatsFormat.durationNumber(d, locale))
+    }
+}
+
+/** A label with its value under it (values like "128 today · 15 402 total" are long), an optional smaller line below. */
+@Composable
+private fun StatRow(label: String, value: String, fg: Color, secondary: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(label, color = fg.copy(alpha = 0.7f), fontSize = 12.sp)
+        Text(value, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+        if (secondary != null) Text(secondary, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -383,8 +651,10 @@ private fun TileGrid(tiles: List<StartTile>, columns: Int, fg: Color, bg: Color,
 @Composable
 private fun rememberFavicon(store: FaviconStore?, host: String): ImageBitmap? {
     if (store == null) return null
-    val version by store.version.collectAsState()
-    val icon by produceState(store.peek(host), host, version) { value = withContext(Dispatchers.IO) { store.load(host) } }
+    val cleared by store.version.collectAsState()
+    // Only this host's saves reload the tile (a global counter restarted every tile's disk read on each new icon).
+    val saved by remember(store, host) { store.savedVersion(host) }.collectAsState(0)
+    val icon by produceState(store.peek(host), host, cleared, saved) { value = withContext(Dispatchers.IO) { store.load(host) } }
     return icon
 }
 

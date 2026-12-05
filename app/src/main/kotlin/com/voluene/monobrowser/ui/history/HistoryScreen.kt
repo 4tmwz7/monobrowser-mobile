@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.history
 
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,7 +87,7 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
             MonoButton(stringResource(R.string.history_clear_all), { confirmClear = true }, Modifier.padding(end = 8.dp), enabled = !entries.isNullOrEmpty())
         },
     ) {
-        Box(Modifier.fillMaxWidth().padding(12.dp).height(40.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 40.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 value = query,
                 onValueChange = { query = it },

@@ -36,6 +36,15 @@ data class MediaInfo(
     val updatedAt: Long = 0,
     val canSeek: Boolean = false,
 ) {
+    /**
+     * The title every system surface gets (media session, notification and its public version): a private page's
+     * title never - [privateMarker] instead; [fallback] for a blank one.
+     */
+    fun shownTitle(privateMarker: String, fallback: String = ""): String = if (private) privateMarker else title.ifBlank { fallback }
+
+    /** The subtitle (site, artist) every system surface gets: none for a private page. */
+    val shownSubtitle: String get() = if (private) "" else subtitle
+
     /** Where playback is now: [positionMs] moved on by the time since [updatedAt] while playing. */
     fun currentPositionMs(now: Long = android.os.SystemClock.elapsedRealtime()): Long =
         if (!playing || updatedAt <= 0) positionMs else positionMs + ((now - updatedAt).coerceAtLeast(0) * rate).toLong()
@@ -77,7 +86,7 @@ abstract class MediaPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(channelId, getString(channelName), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
         session = MediaSession(this, javaClass.simpleName).apply {
@@ -126,11 +135,11 @@ abstract class MediaPlaybackService : Service() {
         }
         session.isActive = true
         val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, if (info.private) getString(R.string.tab_private_marker) else info.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, if (info.private) "" else info.subtitle)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, info.shownTitle(getString(R.string.tab_private_marker)))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, info.shownSubtitle)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, getString(R.string.app_name))
         if (info.durationMs > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, info.durationMs)
-        info.artwork?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        info.artwork?.takeIf { !info.private }?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
         session.setMetadata(metadata.build())
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
         if (info.canSkip) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -144,18 +153,19 @@ abstract class MediaPlaybackService : Service() {
         session.setPlaybackState(playback.build())
         val notification = notification(info)
         if (!foreground) startForegroundCompat(notification)
-        else getSystemService(NotificationManager::class.java).notify(notificationId, notification)
+        else runCatching { getSystemService(NotificationManager::class.java)?.notify(notificationId, notification) }
     }
 
-    private fun startForegroundCompat(notification: Notification) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(notificationId, notification)
-            }
-            foreground = true
+    /** False (and the service stops) when the system refused: never leave a started service un-promoted. */
+    private fun startForegroundCompat(notification: Notification): Boolean {
+        foreground = com.voluene.monobrowser.util.ForegroundStart.start(
+            this, notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+        )
+        if (!foreground) {
+            session.isActive = false
+            stopSelf()
         }
+        return foreground
     }
 
     private fun placeholder(): Notification = Notification.Builder(this, channelId)
@@ -170,8 +180,10 @@ abstract class MediaPlaybackService : Service() {
             Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), getString(label), command(action)).build()
         val builder = Notification.Builder(this, channelId)
             .setSmallIcon(smallIcon)
-            .setContentTitle(info.title.ifBlank { getString(channelName) })
-            .setContentText(info.subtitle)
+            // Redacted like the media session: Android 8-10 show these in the shade, and notification history,
+            // listeners (watches, mirroring) and the paused notification after the private lock read them on every version.
+            .setContentTitle(info.shownTitle(getString(R.string.tab_private_marker), getString(channelName)))
+            .setContentText(info.shownSubtitle)
             .setContentIntent(openApp())
             .setDeleteIntent(command(ACTION_STOP))
             .setVisibility(if (info.private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
@@ -179,11 +191,11 @@ abstract class MediaPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(info.playing)
         info.artwork?.takeIf { !info.private }?.let { builder.setLargeIcon(it) }
-        builder
         if (info.private) {
-            // What the lock screen shows instead of the page title.
+            // What the lock screen shows: the same redacted title, no text.
             builder.setPublicVersion(
-                Notification.Builder(this, channelId).setSmallIcon(smallIcon).setContentTitle(getString(R.string.tab_private_marker)).build(),
+                Notification.Builder(this, channelId).setSmallIcon(smallIcon)
+                    .setContentTitle(info.shownTitle(getString(R.string.tab_private_marker))).setContentText(info.shownSubtitle).build(),
             )
         }
         val compact = ArrayList<Int>()

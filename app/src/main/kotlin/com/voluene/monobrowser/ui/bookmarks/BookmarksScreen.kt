@@ -68,6 +68,7 @@ private sealed interface Dialog {
     data class Move(val bookmark: Bookmark?, val folder: BookmarkFolder?) : Dialog
     data class DeleteBookmark(val bookmark: Bookmark) : Dialog
     data class DeleteFolder(val folder: BookmarkFolder) : Dialog
+    data class OpenAll(val folder: BookmarkFolder, val urls: List<String>) : Dialog
 }
 
 /** Bookmarks with folders; import/export through the Storage Access Framework (desktop-compatible files). */
@@ -82,6 +83,8 @@ fun BookmarksScreen(
     onClose: () -> Unit,
     /** Folder to open in (null = top level). */
     initialFolderId: Long? = null,
+    /** "Open all in tabs" of a folder: the folder's links, opened as background tabs. */
+    onOpenAll: (List<String>) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -204,6 +207,15 @@ fun BookmarksScreen(
         }
         is Dialog.FolderMenu -> MonoDialog({ dialog = null }) {
             Text(d.folder.name, color = scheme.onBackground, fontWeight = FontWeight.Bold)
+            val urls = BookmarkOps.openAllUrls(data, d.folder.id)
+            MonoButton(
+                stringResource(R.string.bookmarks_open_all, urls.size),
+                {
+                    if (urls.size > BookmarkOps.OPEN_ALL_CONFIRM_OVER) dialog = Dialog.OpenAll(d.folder, urls)
+                    else { dialog = null; onOpenAll(urls) }
+                },
+                Modifier.fillMaxWidth(), inverted = true, enabled = urls.isNotEmpty(),
+            )
             val onStart = BookmarkOps.isOnStart(data, d.folder.id)
             MonoButton(
                 stringResource(if (onStart) R.string.start_remove_from_start else R.string.start_show_on_start),
@@ -233,6 +245,13 @@ fun BookmarksScreen(
         is Dialog.DeleteBookmark -> ConfirmDialog(
             stringResource(R.string.bookmarks_delete), d.bookmark.title.ifBlank { d.bookmark.url },
             stringResource(R.string.bookmarks_delete), { onEdit { BookmarkOps.removeBookmark(it, d.bookmark.id) } }, { dialog = null },
+        )
+        is Dialog.OpenAll -> ConfirmDialog(
+            d.folder.name,
+            stringResource(R.string.bookmarks_open_all_message, d.urls.size),
+            stringResource(R.string.bookmarks_open_all_confirm),
+            onConfirm = { onOpenAll(d.urls) },
+            onDismiss = { dialog = null },
         )
         is Dialog.DeleteFolder -> ConfirmDialog(
             stringResource(R.string.bookmarks_delete_folder), stringResource(R.string.bookmarks_delete_folder_message, d.folder.name),

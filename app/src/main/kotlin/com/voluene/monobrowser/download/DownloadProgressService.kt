@@ -32,12 +32,15 @@ class DownloadProgressService : Service() {
     private val scope = MainScope()
     private val repository by lazy { DownloadRepository(this) }
     private var foreground = false
+    /** startForeground was refused: the service is stopping. */
+    private var refused = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java).createNotificationChannel(
+        running = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
                 enableVibration(false)
@@ -67,6 +70,7 @@ class DownloadProgressService : Service() {
     }
 
     private fun show(summary: DownloadProgress.Summary) {
+        if (refused) return
         val title = when {
             summary.ids.size > 1 -> getString(R.string.downloads_count, summary.ids.size)
             summary.title.isNotBlank() -> summary.title
@@ -105,17 +109,19 @@ class DownloadProgressService : Service() {
         if (SamsungLive.available) builder.extras.putAll(SamsungLive.progressExtras(this, title, text, summary.percent, R.drawable.ic_notification_download))
         val notification = builder.build()
         if (!foreground) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                else startForeground(NOTIFICATION_ID, notification)
+            foreground = com.voluene.monobrowser.util.ForegroundStart.start(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            // Refused: stop now rather than run un-promoted until the system kills the process.
+            if (!foreground) {
+                refused = true
+                stopSelf()
             }
-            foreground = true
         } else {
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+            runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification) }
         }
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         super.onDestroy()
     }
@@ -126,6 +132,10 @@ class DownloadProgressService : Service() {
         private const val POLL_MS = 1_000L
         private const val ACTION_CANCEL = "com.voluene.monobrowser.download.CANCEL"
         private const val EXTRA_IDS = "ids"
+
+        /** The service exists (main thread): an explicit Exit then keeps the process (see MonoApp.endAfterExit). */
+        @Volatile var running = false
+            private set
 
         /**
          * Our notification shows the progress (the system's only reports the result) when the app may post

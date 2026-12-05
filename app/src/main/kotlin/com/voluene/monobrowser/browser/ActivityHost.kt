@@ -31,4 +31,16 @@ interface ActivityHost {
 
     /** Shrinks the app into a floating window showing the playing video; false when not possible. */
     fun enterPictureInPicture(): Boolean = false
+
+    /** Leaves the app (menu Exit, Back out of the last page): runs "Clear data on exit" and closes the window. */
+    fun exitApp() {}
+
+    /**
+     * Asks for the device's biometrics or screen lock (PIN, pattern, password) to unlock private tabs; [onResult] gets
+     * true when the user proved it is them, or when the device has no screen lock at all (nothing to check against).
+     */
+    fun authenticate(title: String, onResult: (Boolean) -> Unit) = onResult(true)
+
+    /** Opens the system's screen lock (security) settings. */
+    fun openScreenLockSettings() {}
 }

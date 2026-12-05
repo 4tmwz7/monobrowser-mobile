@@ -20,4 +20,24 @@
             android:targetClass="com.voluene.monobrowser.MainActivity"
             android:targetPackage="com.voluene.monobrowser" />
     </shortcut>
+    <shortcut
+        android:shortcutId="new_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.voluene.monobrowser.action.SEARCH"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_private_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_private_search"
+        android:shortcutShortLabel="@string/shortcut_search_private">
+        <intent
+            android:action="com.voluene.monobrowser.action.SEARCH_PRIVATE"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser" />
+    </shortcut>
 </shortcuts>

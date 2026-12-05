@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.browser
 
+import androidx.compose.foundation.layout.heightIn
+
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
@@ -58,7 +60,7 @@ fun FindBar(
         modifier.then(corners.modifier).clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape).padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f).height(36.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.weight(1f).heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 value = text,
                 onValueChange = { text = it; onQuery(it) },

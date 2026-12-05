@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.browser
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import androidx.compose.ui.draw.clip
 import android.view.ViewGroup
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import com.voluene.monobrowser.ui.common.maxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,9 +55,11 @@ fun GlanceSheet(
     val scheme = MaterialTheme.colorScheme
     // System back (with its predictive animation) is handled by the Scrim.
     val corners = rememberScreenAwareShape()
+    // A sheet on wide / tall windows (DeX, tablets, unfolded), nearly the whole height on a phone in landscape.
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     Scrim(onClose) {
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(HEIGHT_FRACTION)
+            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(window.glanceMaxWidthDp).fillMaxHeight(window.glanceHeightFraction)
                 .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
                 .clickable(enabled = false) {},
         ) {
@@ -97,10 +101,10 @@ fun GlanceSheet(
                         frame.addView(webView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     }
                 },
+                // The WebView must not stay attached to a released host (it may be destroyed after this).
+                onRelease = { it.removeAllViews() },
             )
             Box(Modifier.navigationBarsPadding())
         }
     }
 }
-
-private const val HEIGHT_FRACTION = 0.85f

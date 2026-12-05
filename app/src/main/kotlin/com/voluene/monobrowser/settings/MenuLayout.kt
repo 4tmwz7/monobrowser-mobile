@@ -9,7 +9,11 @@ enum class MenuId {
     // The first seven visible entries are shown before "More": Settings must stay among them, also while the video
     // tile (PICTURE_IN_PICTURE, only while a video plays) takes a slot - hence Settings before Share.
     NEW_TAB, NEW_PRIVATE_TAB, BOOKMARKS, BOOKMARK_TOGGLE, HISTORY, PICTURE_IN_PICTURE, SETTINGS, SHARE,
-    FIND, DOWNLOADS, READER, REOPEN_CLOSED, NOTES, NOTE_ADD, DESKTOP_SITE, PAGE_THEME;
+    FIND, DOWNLOADS, READER, REOPEN_CLOSED, NOTES, NOTE_ADD, DESKTOP_SITE, PAGE_THEME,
+    /** Reads any page aloud (the article when reader view finds one, otherwise the page's visible text). */
+    READ_ALOUD,
+    /** Leaves the app (and runs "Clear data on exit" when it is on). */
+    EXIT;
 
     /** Settings cannot be hidden (it is the way back to this configuration). */
     val mandatory: Boolean get() = this == SETTINGS

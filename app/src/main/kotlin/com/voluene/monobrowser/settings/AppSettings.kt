@@ -29,9 +29,9 @@ enum class AppLanguage(val tag: String?) {
     SYSTEM(null), PL("pl"), EN("en");
 }
 
-/** Where the whole address bar lives. */
+/** Where the whole address bar lives; AUTO = top on wide landscape windows (see `WindowClass.startTwoPane`), bottom elsewhere. */
 @Serializable
-enum class ToolbarPosition { BOTTOM, TOP }
+enum class ToolbarPosition { BOTTOM, TOP, AUTO }
 
 /** Light/dark choice; only the default theme follows it (colour presets are intrinsically light or dark). */
 @Serializable
@@ -54,7 +54,7 @@ data class AppSettings(
     val newTabPage: NewTabPage = NewTabPage.BLANK,
     val homepageUrl: String = "",
     val language: AppLanguage = AppLanguage.SYSTEM,
-    val toolbarPosition: ToolbarPosition = ToolbarPosition.BOTTOM,
+    val toolbarPosition: ToolbarPosition = ToolbarPosition.AUTO,
     val linkLongPress: LinkLongPress = LinkLongPress.GLANCE,
     val themeId: String = Themes.DEFAULT_ID,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -92,6 +92,8 @@ data class AppSettings(
     val autoPictureInPicture: Boolean = true,
     /** The picture-in-picture window shows the whole page made small (with the site's own player controls); off = only the video. */
     val pipWholePage: Boolean = false,
+    /** Full-screen videos switch the window to HDR on displays that support it (the browser UI itself stays SDR). */
+    val hdrVideo: Boolean = true,
     /** Start page: show the bookmarks and bookmark folders the user chose (see `BookmarkData.startPage`). */
     val showStartBookmarks: Boolean = true,
     /** Elements of the address bar's row in order (names of [BarItem]); see [BarLayout]. A missing field = the default layout. */
@@ -112,6 +114,25 @@ data class AppSettings(
     val startBackgroundGrayscale: Boolean = true,
     /** Sync file chosen by the user (a content:// URI with a persisted permission); empty = sync off. */
     val syncUri: String = "",
+    /** HTTPS-Only mode: http:// pages are loaded over https://, with a warning page when a site does not support it. */
+    val httpsOnly: Boolean = false,
+    /** "Clear data on exit": names of [ExitData] (see [ClearOnExit] for when it runs). Empty = off. */
+    val clearOnExit: List<String> = emptyList(),
+    /** Private tabs ask for biometrics / the screen lock when the app comes back after [privateLockDelaySec] in the background. */
+    val privateLock: Boolean = false,
+    /** Seconds in the background before private tabs lock (one of [PRIVATE_LOCK_DELAYS]; 0 = every time). */
+    val privateLockDelaySec: Int = 60,
+    /** While a private tab is on screen: no screenshots / screen recording, blank thumbnail in Recents (FLAG_SECURE). */
+    val privateSecure: Boolean = true,
+    /**
+     * WebView without separate profiles only (private tabs share cookies and storage with normal tabs there): when the
+     * last private tab closes, ALL cookies and site storage are deleted (this signs you out of sites in normal tabs).
+     */
+    val privateClearShared: Boolean = false,
+    /** Userscripts may also run in private tabs (each script's own switch still applies). */
+    val userscriptsInPrivate: Boolean = false,
+    /** Extra filter lists (https URLs) downloaded and updated with the built-in ones. */
+    val customFilterLists: List<String> = emptyList(),
 ) {
     /** Template (`{query}`) used by the address bar for text that is not a URL. */
     val searchTemplate: String
@@ -132,6 +153,8 @@ data class AppSettings(
         val TEXT_ZOOM_STEPS = listOf(75, 85, 100, 115, 130, 150, 175, 200)
         const val MAX_HIDDEN_TOP_SITES = 200
         const val MAX_PINNED = 12
+        val PRIVATE_LOCK_DELAYS = listOf(0, 60, 300, 900)
+        const val MAX_FILTER_LISTS = 20
     }
 }
 
@@ -151,6 +174,14 @@ object SettingsCodec {
     fun isValidHomepage(value: String): Boolean {
         val v = value.trim()
         return v.length <= 2048 && UrlUtils.isHttpUrl(v) && !v.any { it.isWhitespace() }
+    }
+
+    /** A custom filter list: https only, at most 2048 chars, no spaces, a real host. */
+    fun isValidFilterListUrl(value: String): Boolean {
+        val v = value.trim()
+        if (v.length > 2048 || v.any { it.isWhitespace() } || !v.startsWith("https://", ignoreCase = true)) return false
+        val host = v.substring(8).substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').substringBefore(':')
+        return host.isNotEmpty() && host.contains('.') && host.all { it.isLetterOrDigit() || it == '.' || it == '-' }
     }
 
     fun encode(settings: AppSettings): String = json.encodeToString(AppSettings.serializer(), sanitize(settings))
@@ -187,6 +218,9 @@ object SettingsCodec {
             menuOrder = MenuLayout.sanitizeOrder(s.menuOrder),
             menuHidden = MenuLayout.sanitizeHidden(s.menuHidden),
             barItems = BarLayout.ids(BarLayout.parse(s.barItems)),
+            clearOnExit = ClearOnExit.ids(ClearOnExit.parse(s.clearOnExit)),
+            privateLockDelaySec = s.privateLockDelaySec.takeIf { it in AppSettings.PRIVATE_LOCK_DELAYS } ?: 60,
+            customFilterLists = s.customFilterLists.map { it.trim() }.filter(::isValidFilterListUrl).distinct().take(AppSettings.MAX_FILTER_LISTS),
             hiddenTopSites = s.hiddenTopSites.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
                 .takeLast(AppSettings.MAX_HIDDEN_TOP_SITES),
         )

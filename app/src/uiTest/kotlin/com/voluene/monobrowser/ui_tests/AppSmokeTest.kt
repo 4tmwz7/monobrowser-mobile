@@ -48,7 +48,7 @@ class AppSmokeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         lateinit var manager: TabManager
         compose.runOnUiThread {
-            manager = TabManager(app)
+            manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
             manager.updateSettings { it.copy(onboardingDone = true) }
             manager.editBookmarks { data ->
                 var d = data
@@ -90,7 +90,7 @@ class AppSmokeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         lateinit var manager: TabManager
         compose.runOnUiThread {
-            manager = TabManager(app)
+            manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
             manager.updateSettings { it.copy(onboardingDone = true) }
             // What MainActivity does for the widget's intent, before any UI exists.
             manager.openNewTab(isPrivate = false, focusAddress = true)
@@ -103,7 +103,7 @@ class AppSmokeTest {
     @Test fun settingsSearch() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         lateinit var manager: TabManager
-        compose.runOnUiThread { manager = TabManager(app); manager.updateSettings { it.copy(onboardingDone = true) } }
+        compose.runOnUiThread { manager = TabManager(app).also { it.onFirstFrame() }; manager.updateSettings { it.copy(onboardingDone = true) } }
         compose.setContent { MonoTheme { BrowserScreen(manager) } }
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle(); compose.mainClock.advanceTimeBy(600)
@@ -123,7 +123,7 @@ class AppSmokeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         lateinit var manager: TabManager
         compose.runOnUiThread {
-            manager = TabManager(app)
+            manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
             manager.updateSettings { it.copy(onboardingDone = true) }
         }
         val para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
@@ -149,11 +149,50 @@ class AppSmokeTest {
         compose.onNodeWithText("1 min read").assertExists()
     }
 
+    /** Cold start → open a page → new tab → switch back → the shown tab's renderer dies → "Reload page" recovers it. */
+    @Test fun coldStartTabsAndRendererRecovery() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        lateinit var manager: TabManager
+        compose.runOnUiThread {
+            manager = TabManager(app).also { it.onFirstFrame() }
+            manager.updateSettings { it.copy(onboardingDone = true) }
+        }
+        compose.setContent {
+            val settings by manager.settings.collectAsState()
+            MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(manager) }
+        }
+        // Session restore is asynchronous: wait until the start tab exists.
+        val until = System.currentTimeMillis() + 5000
+        while (manager.tabs.value.isEmpty() && System.currentTimeMillis() < until) { Thread.sleep(50); compose.waitForIdle() }
+        val first = manager.activeTabId.value
+        org.junit.Assert.assertTrue("a tab after cold start", manager.tabs.value.any { it.id == first })
+        compose.runOnUiThread { manager.navigate(first, "https://example.com/") }
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull(manager.webViewFor(first))
+        var second = 0L
+        compose.runOnUiThread { second = manager.newTab(url = "https://example.org/") }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(second, manager.activeTabId.value)
+        compose.runOnUiThread { manager.switchTo(first) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(first, manager.activeTabId.value)
+        // The renderer of the shown tab dies: the app lives on and shows the reload pane instead of the page.
+        compose.runOnUiThread { manager.onRendererGone(first, didCrash = true) }
+        save("renderer_gone")
+        org.junit.Assert.assertEquals(com.voluene.monobrowser.browser.PageGone.CRASHED, manager.tabs.value.first { it.id == first }.pageGone)
+        val reload = app.getString(com.voluene.monobrowser.R.string.page_gone_reload)
+        compose.onNodeWithText(reload).assertExists().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(com.voluene.monobrowser.browser.PageGone.NONE, manager.tabs.value.first { it.id == first }.pageGone)
+        org.junit.Assert.assertNotNull("reload creates a fresh WebView", manager.webViewFor(first))
+        save("renderer_recovered")
+    }
+
     @Test fun browse() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         lateinit var manager: TabManager
         compose.runOnUiThread {
-            manager = TabManager(app)
+            manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
             manager.updateSettings { it.copy(onboardingDone = true) }
         }
         compose.setContent {

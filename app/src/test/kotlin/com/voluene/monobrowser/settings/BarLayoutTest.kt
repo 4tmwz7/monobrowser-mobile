@@ -71,4 +71,18 @@ class BarLayoutTest {
         assertTrue(BarItem.ADDRESS in broken.barLayout && BarItem.MENU in broken.barLayout)
         assertEquals(broken.barLayout, SettingsCodec.decode(SettingsCodec.encode(broken))!!.barLayout)
     }
+
+    @Test fun limitKeepsMandatoryThenTabsInOrder() {
+        // Default row, 2 buttons: the menu and the tab counter stay, in their places.
+        assertEquals(listOf(BarItem.ADDRESS, BarItem.MENU, BarItem.TABS), BarLayout.limit(BarLayout.DEFAULT, 2))
+        // 4 buttons: the user's first optional buttons follow (back, forward), reload gives way.
+        assertEquals(
+            listOf(BarItem.BACK, BarItem.FORWARD, BarItem.ADDRESS, BarItem.MENU, BarItem.TABS),
+            BarLayout.limit(BarLayout.DEFAULT, 4),
+        )
+        // Enough room: unchanged.
+        assertSame(BarLayout.DEFAULT, BarLayout.limit(BarLayout.DEFAULT, Int.MAX_VALUE))
+        // Never below the mandatory items, even for 0.
+        assertEquals(listOf(BarItem.ADDRESS, BarItem.MENU), BarLayout.limit(listOf(BarItem.SHARE, BarItem.ADDRESS, BarItem.MENU), 0))
+    }
 }

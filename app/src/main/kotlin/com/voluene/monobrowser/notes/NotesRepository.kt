@@ -14,7 +14,21 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /** A note in the list. [modified] is the file's last-modified time (ms). */
-data class NoteMeta(val id: String, val title: String, val preview: String, val modified: Long)
+data class NoteMeta(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val modified: Long,
+    /** `#tags` in the text (lower case, see [NoteText.tags]). */
+    val tags: List<String> = emptyList(),
+    /** The whole text folded for search (lower case, no accents; see [NoteText.searchKey]). */
+    val searchKey: String = "",
+) {
+    companion object {
+        fun of(id: String, text: String, modified: Long) =
+            NoteMeta(id, NoteText.title(text), NoteText.preview(text), modified, NoteText.tags(text), NoteText.searchKey(text))
+    }
+}
 
 /**
  * Notes as plain Markdown files: `<dir>/<id>.md`, UTF-8, contents exactly what the user typed. This is the same
@@ -30,7 +44,7 @@ class NotesStore(private val dir: File) {
                 val id = file.name.removeSuffix(EXTENSION)
                 if (!isValidId(id)) return@mapNotNull null
                 val text = runCatching { file.readText() }.getOrNull() ?: return@mapNotNull null
-                NoteMeta(id, NoteText.title(text), NoteText.preview(text), file.lastModified())
+                NoteMeta.of(id, text, file.lastModified())
             }
             .sortedByDescending { it.modified }
 
@@ -67,13 +81,38 @@ class NotesRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val debounceMs: Long = 500,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Read the note files on [dispatcher] instead of in the constructor (app start: every note is a file read). The list
+     * starts empty; notes created, edited or deleted before the read finishes win over what it finds.
+     */
+    loadInBackground: Boolean = false,
 ) {
-    private val _notes = MutableStateFlow(store.list())
+    private val _notes = MutableStateFlow(if (loadInBackground) emptyList() else store.list())
     val notes: StateFlow<List<NoteMeta>> = _notes.asStateFlow()
 
     private val pending = HashMap<String, String>()
     private val lock = Any()
     private var writeJob: Job? = null
+
+    /** Notes deleted while the background read may still be running (it must not bring them back). */
+    private val deletedEarly = HashSet<String>()
+
+    /** The note files have been read into [notes] (at once without [loadInBackground]). */
+    @Volatile private var loaded = !loadInBackground
+
+    init {
+        // After every field above: the read may run on another thread before the constructor returns.
+        if (loadInBackground) scope.launch(dispatcher) {
+            val loaded = store.list()
+            _notes.update { current ->
+                val known = current.mapTo(HashSet()) { it.id }
+                val gone = synchronized(lock) { HashSet(deletedEarly) }
+                (current + loaded.filter { it.id !in known && it.id !in gone }).sortedByDescending { it.modified }
+            }
+            this@NotesRepository.loaded = true
+        }
+    }
+
 
     /** Creates an empty note (the file is written right away so it survives a crash) and returns its id. */
     fun create(initial: String = ""): String {
@@ -89,7 +128,15 @@ class NotesRepository(
     fun save(id: String, text: String) {
         val clamped = NoteText.clamp(text)
         synchronized(lock) { pending[id] = clamped }
-        _notes.update { list -> listOf(metaFor(id, clamped)) + list.filterNot { it.id == id } }
+        // Per keystroke only the cheap parts (title, preview); tags and the search key of a long note are worked out
+        // with the debounced write, off the main thread (see [refreshDerived]).
+        val modified = clock()
+        _notes.update { list ->
+            val old = list.firstOrNull { it.id == id }
+            listOf(
+                NoteMeta(id, NoteText.title(clamped), NoteText.preview(clamped), modified, old?.tags.orEmpty(), old?.searchKey.orEmpty()),
+            ) + list.filterNot { it.id == id }
+        }
         writeJob?.cancel()
         writeJob = scope.launch(dispatcher) {
             delay(debounceMs)
@@ -101,10 +148,25 @@ class NotesRepository(
     fun flush() {
         val batch = synchronized(lock) { HashMap(pending).also { pending.clear() } }
         batch.forEach { (id, text) -> store.write(id, text) }
+        if (batch.isNotEmpty()) scope.launch(dispatcher) { refreshDerived(batch) }
+    }
+
+    /** Tags and search keys of the written texts (unless the note changed again meanwhile: its next write does it). */
+    private fun refreshDerived(texts: Map<String, String>) {
+        val derived = texts.mapValues { (_, text) -> NoteText.tags(text) to NoteText.searchKey(text) }
+        _notes.update { list ->
+            list.map { meta ->
+                val d = derived[meta.id]
+                if (d == null || synchronized(lock) { meta.id in pending }) meta else meta.copy(tags = d.first, searchKey = d.second)
+            }
+        }
     }
 
     fun delete(id: String) {
-        synchronized(lock) { pending.remove(id) }
+        synchronized(lock) {
+            pending.remove(id)
+            deletedEarly.add(id)
+        }
         store.delete(id)
         _notes.update { list -> list.filterNot { it.id == id } }
     }
@@ -116,9 +178,16 @@ class NotesRepository(
 
     /** Appends a page link to the most recently edited note (a new note when there is none). Returns the note id. */
     fun appendPage(pageTitle: String, url: String): String {
-        val id = _notes.value.firstOrNull()?.id ?: create()
+        // Before the background read has finished the list may still be empty: ask the files, not a new note.
+        val id = _notes.value.firstOrNull()?.id ?: newestOnDiskBeforeLoad() ?: create()
         save(id, NoteText.appendPage(read(id), pageTitle, url))
         return id
+    }
+
+    private fun newestOnDiskBeforeLoad(): String? {
+        if (loaded) return null
+        val gone = synchronized(lock) { HashSet(deletedEarly) }
+        return store.list().firstOrNull { it.id !in gone }?.id
     }
 
     /** Sync: every non-blank note (id -> text), pending edits included (blocking). */
@@ -138,5 +207,5 @@ class NotesRepository(
     fun titleOf(id: String): String = _notes.value.firstOrNull { it.id == id }?.title.orEmpty()
 
     private fun metaFor(id: String, text: String) =
-        NoteMeta(id, NoteText.title(text), NoteText.preview(text), clock())
+        NoteMeta.of(id, text, clock())
 }

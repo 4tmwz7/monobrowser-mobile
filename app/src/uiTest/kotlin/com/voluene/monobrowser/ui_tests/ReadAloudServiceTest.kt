@@ -29,7 +29,7 @@ class ReadAloudServiceTest {
             "Why monochrome interfaces age well", "example.com", "", "https://example.com/a",
             List(4) { ReaderBlock(BlockKind.PARAGRAPH, "Paragraph $it.") },
         )
-        app.readAloud.play(article)
+        app.readAloud.play(article, 0, private = false)
         val controller = Robolectric.buildService(ReadAloudService::class.java).create().startCommand(0, 1)
         ShadowLooper.idleMainLooper()
 
@@ -45,5 +45,41 @@ class ReadAloudServiceTest {
         app.readAloud.stop()
         ShadowLooper.idleMainLooper()
         assertTrue("stops with the reading", shadowOf(controller.get()).isStoppedBySelf)
+    }
+
+    @Test fun privateArticleNeverReachesTheNotification() {
+        val app = ApplicationProvider.getApplicationContext<MonoApp>()
+        val article = ReaderArticle(
+            "Private Article Title", "secret-site.example", "", "https://secret-site.example/a",
+            List(2) { ReaderBlock(BlockKind.PARAGRAPH, "Paragraph $it.") },
+        )
+        app.readAloud.play(article, 0, private = true)
+        val controller = Robolectric.buildService(ReadAloudService::class.java).create().startCommand(0, 1)
+        ShadowLooper.idleMainLooper()
+
+        val notification = shadowOf(controller.get()).lastForegroundNotification
+        assertNotNull(notification)
+        val marker = app.getString(com.voluene.monobrowser.R.string.tab_private_marker)
+        assertEquals(marker, notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("", notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty())
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        val public = notification.publicVersion
+        assertNotNull(public)
+        assertEquals(marker, public.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("", public.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty())
+        assertEquals("", app.readAloud.state.value.title)
+        assertEquals("", app.readAloud.state.value.site)
+
+        // Locked private tabs: a private article does not start (or resume) meanwhile.
+        app.readAloud.privateLocked = true
+        app.readAloud.pause()
+        app.readAloud.resume()
+        ShadowLooper.idleMainLooper()
+        assertTrue(!app.readAloud.state.value.speaking)
+        app.readAloud.privateLocked = false
+
+        app.readAloud.stop()
+        ShadowLooper.idleMainLooper()
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
     }
 }

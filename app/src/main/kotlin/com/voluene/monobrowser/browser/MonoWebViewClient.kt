@@ -38,6 +38,16 @@ interface TabEvents {
     fun onIcon(tabId: Long, url: String?, icon: Bitmap)
     /** The page's first content became visible (the WebView has something to show besides a blank view). */
     fun onPageCommitVisible(tabId: Long) {}
+    /**
+     * The page scale changed from [oldScale] to [scale] ([userZoom]: during or right after a pinch, else the page's own
+     * layout / our zoom).
+     */
+    fun onScaleChanged(tabId: Long, oldScale: Float, scale: Float, userZoom: Boolean) {}
+    /**
+     * The main frame committed [url] into the history (every navigation, including back / forward from the back-forward
+     * cache, which reports no page start): state that belonged to another page must go.
+     */
+    fun onHistoryUpdated(tabId: Long, url: String) {}
 }
 
 class MonoWebViewClient(
@@ -45,17 +55,22 @@ class MonoWebViewClient(
     private val adBlocker: AdBlocker,
     private val events: TabEvents,
     private val ui: TabUi,
+    /** Counts what the blocker stops; null for private tabs (nothing from them is persisted). */
+    private val blockStats: com.voluene.monobrowser.adblock.BlockStats? = null,
 ) : WebViewClient() {
     /** shouldInterceptRequest runs off the main thread, where WebView.getUrl() must not be called. */
     @Volatile private var sourceUrl: String? = null
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
-        if (url == ErrorPageHtml.RETRY_URL) {
-            ui.retryFailedLoad(tabId)
+        if (ErrorPageHtml.isAppLink(url)) {
+            // The buttons of the app's own pages (error, certificate, HTTPS-Only); only a tap in the main frame counts.
+            if (request.isForMainFrame) ui.onAppLink(tabId, url, request.hasGesture())
             return true
         }
         val action = ExternalLinks.classify(url)
+        // HTTPS-Only: an http:// page (a link, a redirect) is loaded over https instead, or the warning page is shown.
+        if (request.isForMainFrame && action == LinkAction.Load && ui.upgradeNavigation(tabId, url, request.isRedirect)) return true
         if (request.isForMainFrame && action == LinkAction.Load) events.onNavigationRequest(tabId, url)
         if (action == LinkAction.Load) {
             // Only taps on links (not redirects, not form posts): drop click trackers from the address.
@@ -69,18 +84,46 @@ class MonoWebViewClient(
         return ui.openExternalLink(tabId, action, request.hasGesture())
     }
 
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        val url = request.url.toString()
-        val type = ResourceTypes.guess(request.isForMainFrame, request.url.path, request.requestHeaders.orEmpty())
-        if (!request.isForMainFrame && adBlocker.shouldBlock(url, sourceUrl, type)) {
-            events.onBlocked(tabId)
-            return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-        }
-        return null
+    /**
+     * The renderer died (out of memory on a small phone, or a crash). The default answer (false) makes the platform
+     * kill the whole app, which looks exactly like a crash at launch; true = handled: the manager drops this WebView
+     * and the tab offers a reload.
+     */
+    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+        ui.onRendererGone(tabId, runCatching { detail.didCrash() }.getOrDefault(true))
+        return true
     }
+
+    /**
+     * URLs blocked in the current page load (cleared when the next page starts, or when history reports another site:
+     * back / forward from the cache starts no page): a repeat counts once and skips the engine.
+     */
+    private val blockedUrls = com.voluene.monobrowser.adblock.BlockedUrlSet()
+    private var blockedHost: String? = null
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (request.isForMainFrame) return null
+        val url = request.url.toString()
+        val type = ResourceTypes.guess(false, request.url.path, request.requestHeaders.orEmpty())
+        // Already blocked in this load (a script retrying its blocked request in a loop): answered again without the
+        // JNI call into the engine, and not counted again. The live switches still win: blocking turned off, or the
+        // page's site excepted, since the first block lets the request through.
+        if (blockedUrls.contains(url, type)) return if (adBlocker.isEnabledFor(sourceUrl)) blockedResponse() else null
+        if (!adBlocker.shouldBlock(url, sourceUrl, type)) return null
+        if (blockedUrls.add(url, type)) {
+            blockStats?.record(type)
+            events.onBlocked(tabId)
+        }
+        return blockedResponse()
+    }
+
+    /** An empty answer (204). A fresh stream each time: a response owns its stream. */
+    private fun blockedResponse() = WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         sourceUrl = url
+        blockedUrls.clear()
+        blockedHost = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
         injectCosmetic(view, url) // adblock: cosmetic
         events.onPageStarted(tabId, url)
         events.onNavState(tabId, url, view.canGoBack(), view.canGoForward())
@@ -105,7 +148,15 @@ class MonoWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         sourceUrl = url
+        // Another site (a cached page restored by back / forward reports no page start): its blocks start from zero.
+        // The same site (a reload, an in-page route change) keeps the set.
+        val host = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
+        if (host != blockedHost) {
+            blockedUrls.clear()
+            blockedHost = host
+        }
         events.onNavigationRequest(tabId, url) // history navigations (back/forward, bfcache) may not report a page start
+        events.onHistoryUpdated(tabId, url)
         events.onNavState(tabId, url, view.canGoBack(), view.canGoForward())
     }
 
@@ -117,10 +168,41 @@ class MonoWebViewClient(
         ui.onLoadError(tabId, request.url.toString(), kind)
     }
 
+    /**
+     * A certificate was rejected. Never proceeds by itself: only a host + certificate the user accepted on the warning
+     * page in this session ([TabUi.onCertificateError] decides). Anything else is cancelled; for the page itself the
+     * warning page is shown, a broken subresource just does not load.
+     */
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-        handler.cancel() // No "proceed anyway" for now (desktop has a per-host exception interstitial; TODO).
-        if (error.url == sourceUrl || error.url == view.url) ui.onLoadError(tabId, error.url, ErrorKind.CERT)
+        val fingerprint = certificateFingerprint(error.certificate)
+        val problem = CertProblem.refine(
+            CertProblem.from(error.primaryError) { error.hasError(it) },
+            runCatching { error.certificate?.validNotBeforeDate?.time }.getOrNull(),
+            runCatching { error.certificate?.validNotAfterDate?.time }.getOrNull(),
+            System.currentTimeMillis(),
+        )
+        val mainFrame = error.url == sourceUrl || error.url == view.url
+        ui.onCertificateError(tabId, error.url, problem, fingerprint, mainFrame) { proceed ->
+            if (proceed) handler.proceed() else handler.cancel()
+        }
     }
+
+    override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+        events.onScaleChanged(tabId, oldScale, newScale, (view as? MonoWebView)?.isUserZooming() == true)
+    }
+}
+
+/** SHA-256 (hex) of a certificate's DER bytes; null when they are not available. */
+fun certificateFingerprint(certificate: android.net.http.SslCertificate?): String? =
+    runCatching { certificateDer(certificate)?.let(CertExceptions::fingerprint) }.getOrNull()
+
+private fun certificateDer(certificate: android.net.http.SslCertificate?): ByteArray? {
+    certificate ?: return null
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        certificate.x509Certificate?.encoded?.let { return it }
+    }
+    // Older versions keep the DER bytes only in the saved state.
+    return android.net.http.SslCertificate.saveState(certificate)?.getByteArray("x509-certificate")
 }
 
 class MonoWebChromeClient(

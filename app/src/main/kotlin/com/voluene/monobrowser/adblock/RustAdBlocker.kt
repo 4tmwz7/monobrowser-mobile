@@ -18,6 +18,7 @@ class RustAdBlocker internal constructor(
     gate: NetworkGate,
     wifiOnlyUpdates: Boolean = false,
     enabled: Boolean = true,
+    customLists: List<String> = emptyList(),
     /** Per-site allowlist; toggle from UI via `exceptions.toggle(host)`. */
     val exceptions: AdblockExceptions = AdblockExceptions(File(dir, "exceptions.json")),
 ) : AdBlocker {
@@ -28,7 +29,7 @@ class RustAdBlocker internal constructor(
 
     @Volatile private var documentStartScript = false
     private val blocked = AtomicLong()
-    private val manager = FilterListManager(dir, gate = gate) { fresh ->
+    private val manager = FilterListManager(dir, customUrls = customLists, gate = gate) { fresh ->
         val old = engine
         engine = fresh
         old?.close()
@@ -53,6 +54,24 @@ class RustAdBlocker internal constructor(
                 manager.settingsChanged()
             }
         }
+
+    /** The user's list URLs changed (validated https, see `SettingsCodec.isValidFilterListUrl`). */
+    fun setCustomLists(urls: List<String>) = manager.setCustomLists(urls)
+
+    /** The user's own rules (blocking IO: call off the main thread). */
+    fun readUserRules(): String = runCatching { manager.userRulesFile.takeIf { it.isFile }?.readText().orEmpty() }.getOrDefault("")
+
+    /** Saves the user's own rules (blocking IO, atomic) and rebuilds the engine with them. */
+    fun writeUserRules(text: String): Boolean {
+        val clean = text.take(FilterListManager.MAX_USER_RULES_CHARS)
+        val ok = runCatching {
+            val file = manager.userRulesFile
+            file.parentFile?.mkdirs()
+            if (clean.isBlank()) file.delete() else com.voluene.monobrowser.util.writeTextAtomically(file, clean)
+        }.isSuccess
+        if (ok) manager.userRulesChanged()
+        return ok
+    }
 
     /** Downloads all lists now (ignores staleness and the Wi-Fi-only switch). */
     fun updateListsNow() = manager.updateNow()
@@ -90,12 +109,17 @@ class RustAdBlocker internal constructor(
 
     override val cosmeticAtDocumentStart: Boolean get() = documentStartScript
 
+    /**
+     * Cosmetic filtering for a new WebView. Does not wait for the native engine: while it is still loading (app start)
+     * the bridge simply answers "" and requests pass ("warming up" = allow-all, the same as before the lists are
+     * ready), so nothing here can block or crash the first page. Only a library known to be missing skips it.
+     */
     override fun attach(webView: WebView) {
-        if (!NativeAdblock.available) return
+        if (NativeAdblock.failed) return
         webView.addJavascriptInterface(Bridge(), CosmeticScript.BRIDGE_NAME)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScript.DOCUMENT_START, setOf("*"))
-            documentStartScript = true
+        if (com.voluene.monobrowser.browser.WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScript.DOCUMENT_START, setOf("*")) }
+                .onSuccess { documentStartScript = true }
         }
     }
 
@@ -133,10 +157,10 @@ object Adblock {
     @Volatile private var instance: RustAdBlocker? = null
 
     /** The initial values only matter for the first call (they must be known before the list updater starts). */
-    fun get(context: Context, wifiOnlyUpdates: Boolean = false, enabled: Boolean = true): RustAdBlocker =
+    fun get(context: Context, wifiOnlyUpdates: Boolean = false, enabled: Boolean = true, customLists: List<String> = emptyList()): RustAdBlocker =
         instance ?: synchronized(this) {
             instance ?: RustAdBlocker(
-                File(context.applicationContext.filesDir, "adblock"), AndroidNetworkGate(context), wifiOnlyUpdates, enabled,
+                File(context.applicationContext.filesDir, "adblock"), AndroidNetworkGate(context), wifiOnlyUpdates, enabled, customLists,
             ).also {
                 instance = it
                 it.start()

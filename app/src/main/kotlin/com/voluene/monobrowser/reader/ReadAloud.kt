@@ -20,6 +20,11 @@ data class ReadAloudState(
     val site: String = "",
     /** Read to the end. */
     val finished: Boolean = false,
+    /**
+     * Read from a private tab: [title] and [site] stay empty (nothing of the page reaches the media notification, lock
+     * screen, Now Bar or watch), and it does not play while private tabs are locked.
+     */
+    val private: Boolean = false,
 )
 
 /**
@@ -32,6 +37,10 @@ data class ReadAloudState(
 class ReadAloud(context: Context) {
     private val app = context.applicationContext
     private var current: ReaderArticle? = null
+    private var currentPrivate = false
+
+    /** Private tabs are locked (set by TabManager): a private article does not play meanwhile (lock screen, Now Bar included). */
+    @Volatile var privateLocked = false
 
     private val _state = MutableStateFlow(ReadAloudState())
     val state: StateFlow<ReadAloudState> = _state.asStateFlow()
@@ -64,10 +73,18 @@ class ReadAloud(context: Context) {
         })
     }
 
-    /** Speaks [article] from block [from] on (and shows the media controls). */
-    fun play(article: ReaderArticle, from: Int = 0) {
+    /**
+     * Speaks [article] from block [from] on (and shows the media controls). [private]: it comes from a private tab (see
+     * [ReadAloudState.private]); TabManager.readAloud starts every article, so a private one is always marked.
+     */
+    fun play(article: ReaderArticle, from: Int, private: Boolean) {
+        if (private && privateLocked) return
         current = article
-        _state.value = _state.value.copy(articleUrl = article.url, title = article.title, site = article.site, finished = false)
+        currentPrivate = private
+        _state.value = _state.value.copy(
+            articleUrl = article.url, title = if (private) "" else article.title, site = if (private) "" else article.site,
+            finished = false, private = private,
+        )
         runCatching {
             androidx.core.content.ContextCompat.startForegroundService(app, android.content.Intent(app, com.voluene.monobrowser.ReadAloudService::class.java))
         }
@@ -96,7 +113,7 @@ class ReadAloud(context: Context) {
 
     /** Continues the loaded article where it paused. */
     fun resume() {
-        current?.let { play(it, resumeFrom) }
+        current?.let { play(it, resumeFrom, currentPrivate) }
     }
 
     /** Next / previous paragraph (headings and list items count; code is skipped). */
@@ -105,21 +122,23 @@ class ReadAloud(context: Context) {
         val blocks = Speech.chunks(article, Int.MAX_VALUE).map { it.first }.distinct()
         val at = _state.value.block.coerceAtLeast(0)
         val target = if (forward) blocks.firstOrNull { it > at } else blocks.lastOrNull { it < at }
-        if (target != null) play(article, target) else if (!forward) play(article, 0)
+        if (target != null) play(article, target, currentPrivate) else if (!forward) play(article, 0, currentPrivate)
     }
 
     /** Stops and forgets the article (the media controls go away). */
     fun stop() {
         current = null
+        currentPrivate = false
         runCatching { tts.stop() }
         _state.value = ReadAloudState(rate = _state.value.rate, available = _state.value.available)
     }
 
     /** 0.8x -> 1x -> 1.25x -> 1.5x -> 0.8x; applies from the next block on (the engine reads rates per call). */
-    fun cycleRate(article: ReaderArticle) {
+    fun cycleRate() {
         val next = Speech.nextRate(_state.value.rate)
         _state.value = _state.value.copy(rate = next)
-        if (_state.value.speaking) play(article, resumeFrom)
+        val article = current
+        if (_state.value.speaking && article != null) play(article, resumeFrom, currentPrivate)
     }
 
     fun shutdown() {

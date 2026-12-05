@@ -42,6 +42,18 @@ class ResourceTypesTest {
         assertEquals(ResourceType.SCRIPT, guess("/lib.js?v=1.2.3"))
     }
 
+    @Test fun extensionOfTheLastSegmentOnly() {
+        assertEquals("js", ResourceTypes.extension("/lib.JS?v=1.2#x"))
+        assertEquals("js", ResourceTypes.extension("/lib.js#frag?notquery"))
+        assertEquals("", ResourceTypes.extension("/dir.v2/file"))
+        assertEquals("", ResourceTypes.extension("/file."))
+        assertEquals("", ResourceTypes.extension("no-slash.js"))
+        assertEquals("", ResourceTypes.extension("?a.js"))
+        assertEquals("", ResourceTypes.extension(""))
+        // A long extension is not empty (so "*/*" does not read as fetch) but matches no known type.
+        assertEquals(ResourceType.OTHER, guess("/data.verylongext", "Accept" to "*/*"))
+    }
+
     @Test fun engineNames() {
         assertEquals("sub_frame", ResourceTypes.engineName(ResourceType.SUBDOCUMENT))
         assertEquals("xhr", ResourceTypes.engineName(ResourceType.XHR))

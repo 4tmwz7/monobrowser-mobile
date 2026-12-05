@@ -1,5 +1,11 @@
 package com.voluene.monobrowser.ui.tabs
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
@@ -40,6 +46,18 @@ import com.voluene.monobrowser.ui.start.monogram
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sign
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.voluene.monobrowser.browser.SwipeDismiss
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -97,6 +115,12 @@ fun TabSwitcher(
     onNewPrivateTab: () -> Unit,
     onReopen: () -> Unit,
     onSetNeverSleep: (Long, Boolean) -> Unit,
+    onSetPinned: (Long, Boolean) -> Unit,
+    /** Drag to reorder: the tab takes the target's place; false when the move is not allowed (other group). */
+    onMoveTab: (id: Long, targetId: Long) -> Boolean,
+    onSetMuted: (Long, Boolean) -> Unit,
+    /** Tabs that play sound right now (speaker icon; tap mutes / unmutes). */
+    audible: Set<Long>,
     workspaces: WorkspaceUiState,
     onSwitchWorkspace: (String) -> Unit,
     onCreateWorkspace: (name: String, icon: String) -> Unit,
@@ -119,6 +143,8 @@ fun TabSwitcher(
     fun byId(id: String?) = workspaces.workspaces.firstOrNull { it.id == id }
     var query by remember { mutableStateOf("") }
     var confirmCloseAll by remember { mutableStateOf(false) }
+    var confirmClosePinned by remember { mutableStateOf<Long?>(null) }
+    val drag = remember { TabDragState() }
     var undoTitle by remember { mutableStateOf<String?>(null) }
     var undoKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
@@ -135,8 +161,48 @@ fun TabSwitcher(
         undoKey++
     }
 
-    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Drag to reorder: the card under the finger takes the dragged tab's place; near the top / bottom edge the grid
+    // scrolls (speed in dp/s, time-based: the same on any refresh rate).
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val canReorder by rememberUpdatedState(query.isEmpty())
+    val moveTab by rememberUpdatedState(onMoveTab)
+    fun followPointer(p: Offset) {
+        val id = drag.id ?: return
+        val height = grid.layoutInfo.viewportSize.height.toFloat()
+        val edge = with(density) { REORDER_EDGE_DP.dp.toPx() }
+        val max = with(density) { REORDER_SCROLL_DP_PER_S.dp.toPx() }
+        drag.autoScroll = when {
+            height <= 0f -> 0f
+            p.y < edge -> -max * (1f - (p.y / edge).coerceIn(0f, 1f))
+            p.y > height - edge -> max * (1f - ((height - p.y) / edge).coerceIn(0f, 1f))
+            else -> 0f
+        }
+        val target = TabDragState.tabAt(grid, p, id) ?: return
+        if (moveTab(id, target)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    LaunchedEffect(drag) {
+        snapshotFlow { drag.id != null && drag.autoScroll != 0f }.collect { scrolling ->
+            if (!scrolling) return@collect
+            var last = 0L
+            while (drag.id != null && drag.autoScroll != 0f) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    val dt = if (last == 0L) 0f else (now - last) / 1_000_000_000f
+                    last = now
+                    dt
+                }.let { dt -> if (dt > 0f) grid.scrollBy(drag.autoScroll * dt.coerceAtMost(0.05f)) }
+                followPointer(drag.pointer)
+            }
+        }
+    }
+
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
+    Column(
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().cutoutPadding().navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Header and filter: the same centred column as the buttons at the bottom (a DeX monitor is not one long row).
+        Row(Modifier.maxWidth(window.contentMaxWidthDp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.tabs_title), color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
                 tabs.size.toString(), color = scheme.onBackground.copy(alpha = 0.55f), fontSize = 20.sp,
@@ -148,8 +214,13 @@ fun TabSwitcher(
                     tint = scheme.onBackground.copy(alpha = if (canReopen) 1f else 0.3f),
                 )
             }
-            IconButton(onClick = { confirmCloseAll = true }, enabled = tabs.isNotEmpty()) {
-                Icon(Icons.Default.Delete, stringResource(R.string.tabs_close_all), tint = scheme.onBackground)
+            // Pinned tabs stay on "Close all": with nothing else open there is nothing to close.
+            val canCloseAll = tabs.any { !it.pinned }
+            IconButton(onClick = { confirmCloseAll = true }, enabled = canCloseAll) {
+                Icon(
+                    Icons.Default.Delete, stringResource(R.string.tabs_close_all),
+                    tint = scheme.onBackground.copy(alpha = if (canCloseAll) 1f else 0.3f),
+                )
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, stringResource(R.string.tabs_close_switcher), tint = scheme.onBackground)
@@ -162,32 +233,63 @@ fun TabSwitcher(
             onCreate = { creating = true },
         )
         if (tabs.size >= FILTER_MIN_TABS || query.isNotEmpty()) {
-            MonoTextField(query, { query = it }, stringResource(R.string.tabs_filter_hint), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+            MonoTextField(query, { query = it }, stringResource(R.string.tabs_filter_hint), Modifier.maxWidth(window.contentMaxWidthDp).padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         }
-        val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+        // Cards of ~170-240 dp: 2 on a phone, 3-4 on the unfolded Fold / tablets, up to 8 on a DeX monitor.
+        val columns = window.tabColumns
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             modifier = Modifier.weight(1f).fillMaxWidth(), state = grid,
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         ) {
-            items(shown, key = { it.id }) { tab ->
-                SwipeToClose(onClose = { close(tab) }, label = stringResource(R.string.tab_close), modifier = Modifier.animateItem()) {
-                    TabCard(
-                        tab = tab,
-                        active = tab.id == activeId,
-                        thumbnail = thumbnails[tab.id],
-                        untitled = untitled,
-                        onClick = { onSwitch(tab.id) },
-                        onLongClick = { optionsFor = tab.id },
-                        onClose = { close(tab) },
-                    )
+            items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
+                val dragged = drag.id == tab.id && drag.moved
+                val currentTab by rememberUpdatedState(tab)
+                Box(
+                    // The dragged card is drawn above the others and does not animate to its slot (it follows the finger).
+                    (if (dragged) Modifier.zIndex(1f) else Modifier.animateItem())
+                        .tabReorderGesture(
+                            tabId = tab.id, grid = grid, state = drag,
+                            canReorder = { canReorder },
+                            onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onMenu = { optionsFor = currentTab.id },
+                            onPointer = ::followPointer,
+                            onDragEnd = {},
+                        ),
+                ) {
+                    Box(Modifier.graphicsLayer {
+                        val t = drag.translation(grid, tab.id)
+                        translationX = t.x
+                        translationY = t.y
+                        if (t != Offset.Zero) { scaleX = 1.04f; scaleY = 1.04f }
+                    }) {
+                        // Pinned tabs are not closed by a swipe on its own: the card springs back and asks first.
+                        SwipeToClose(
+                            onClose = { if (currentTab.pinned) confirmClosePinned = currentTab.id else close(currentTab) },
+                            label = stringResource(R.string.tab_close),
+                            confirmFirst = tab.pinned,
+                        ) {
+                            TabCard(
+                                ratio = window.tabCardRatio,
+                                tab = tab,
+                                active = tab.id == activeId,
+                                thumbnail = thumbnails[tab.id],
+                                untitled = untitled,
+                                audible = tab.id in audible,
+                                lifted = dragged,
+                                onClick = { onSwitch(tab.id) },
+                                onClose = { close(tab) },
+                                onToggleMute = { onSetMuted(tab.id, !tab.muted) },
+                            )
+                        }
+                    }
                 }
             }
         }
         undoTitle?.let { title ->
             Row(
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth().background(scheme.onBackground)
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).maxWidth(window.contentMaxWidthDp).background(scheme.onBackground)
                     .padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -202,7 +304,7 @@ fun TabSwitcher(
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.maxWidth(window.contentMaxWidthDp).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MonoButton(stringResource(R.string.tab_new), onNewTab, Modifier.weight(1f))
             MonoButton(stringResource(R.string.tab_new_private), onNewPrivateTab, Modifier.weight(1f), inverted = true)
         }
@@ -211,8 +313,12 @@ fun TabSwitcher(
     optionsFor?.let { id ->
         tabs.firstOrNull { it.id == id }?.let { tab ->
             val entries = buildList {
+                add(MenuEntry(if (tab.pinned) R.string.tab_unpin else R.string.tab_pin) { onSetPinned(tab.id, !tab.pinned) })
+                if (tab.id in audible || tab.muted) {
+                    add(MenuEntry(if (tab.muted) R.string.tab_unmute else R.string.tab_mute) { onSetMuted(tab.id, !tab.muted) })
+                }
                 // Private tabs never sleep (their state cannot be saved), so the toggle is not offered.
-                if (!tab.isPrivate) {
+                if (!tab.isPrivate && !tab.pinned) {
                     add(MenuEntry(if (tab.neverSleep) R.string.tab_never_sleep_on else R.string.tab_never_sleep_off) { onSetNeverSleep(tab.id, !tab.neverSleep) })
                 }
                 workspaces.workspaces.filter { it.id != tab.workspaceId }.forEach { target ->
@@ -226,10 +332,23 @@ fun TabSwitcher(
         }
     }
 
+    confirmClosePinned?.let { id ->
+        tabs.firstOrNull { it.id == id }?.let { tab ->
+            ConfirmDialog(
+                stringResource(R.string.tab_close_pinned_title),
+                stringResource(R.string.tab_close_pinned_message, tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url).ifBlank { untitled } }),
+                stringResource(R.string.tab_close),
+                onConfirm = { close(tab) },
+                onDismiss = { confirmClosePinned = null },
+            )
+        } ?: run { confirmClosePinned = null }
+    }
+
     if (confirmCloseAll) {
+        val closable = tabs.count { !it.pinned }
         ConfirmDialog(
             stringResource(R.string.tabs_close_all),
-            stringResource(R.string.tabs_close_all_message, tabs.size),
+            stringResource(R.string.tabs_close_all_message, closable),
             stringResource(R.string.tabs_close_all_confirm),
             onConfirm = { onCloseAll(); undoTitle = null },
             onDismiss = { confirmCloseAll = false },
@@ -285,6 +404,9 @@ fun TabSwitcher(
 }
 
 private const val UNDO_MS = 4_000L
+/** Auto-scroll while dragging a card: within this distance of the grid's top / bottom edge, up to this speed. */
+private const val REORDER_EDGE_DP = 72
+private const val REORDER_SCROLL_DP_PER_S = 900
 private const val FILTER_MIN_TABS = 6
 private val WORD_BREAK = Regex("\\s+")
 
@@ -297,21 +419,27 @@ internal fun tabMatches(tab: Tab, query: String): Boolean {
 }
 
 /**
- * Swipe sideways to close: the row follows the finger; past [THRESHOLD] of its width it flies out and [onClose]
- * runs, otherwise it springs back. The uncovered strip shows [label].
+ * Swipe sideways to close: the row follows the finger; released past a quarter of its width (see [SwipeDismiss]) or
+ * flung sideways it flies out (in a time proportional to the distance left) and [onClose] runs, otherwise it springs
+ * back. A haptic tick marks the point where letting go closes. The uncovered strip shows [label].
  */
 @Composable
-private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, confirmFirst: Boolean = false, content: @Composable () -> Unit) {
+    val confirm by rememberUpdatedState(confirmFirst)
     val scheme = MaterialTheme.colorScheme
     val offset = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var width by remember { mutableIntStateOf(1) }
     val close by rememberUpdatedState(onClose)
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current.density
+    // Composition only sees which side is uncovered (it flips twice per gesture), not every drag step.
+    val side by remember { derivedStateOf { sign(offset.value) } }
     Box(modifier.fillMaxWidth().onSizeChanged { width = it.width.coerceAtLeast(1) }) {
-        if (offset.value != 0f) {
+        if (side != 0f) {
             Box(
                 Modifier.matchParentSize().background(scheme.surfaceVariant).padding(horizontal = 20.dp),
-                contentAlignment = if (offset.value > 0) Alignment.CenterStart else Alignment.CenterEnd,
+                contentAlignment = if (side > 0) Alignment.CenterStart else Alignment.CenterEnd,
             ) {
                 Text(label.uppercase(), color = scheme.onBackground, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             }
@@ -319,31 +447,52 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
         Box(
             Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }
                 .graphicsLayer { alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) * 0.6f }
-                .pointerInput(Unit) {
+                .pointerInput(density) {
+                    val tracker = VelocityTracker()
+                    var dragged = 0f
+                    var armed = false
                     detectHorizontalDragGestures(
+                        onDragStart = {
+                            tracker.resetTracking()
+                            dragged = offset.value
+                            armed = false
+                        },
                         onDragEnd = {
+                            val velocity = tracker.calculateVelocity().x
+                            val w = width.toFloat()
                             scope.launch {
-                                if (abs(offset.value) > width * THRESHOLD) {
-                                    offset.animateTo(if (offset.value > 0) width.toFloat() else -width.toFloat(), tween(150))
+                                val from = offset.value
+                                if (confirm && SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
+                                    // Protected (pinned): back in place, then the question.
+                                    offset.animateTo(0f, spring())
+                                    close()
+                                } else if (SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
+                                    // shouldDismiss only accepts a fling in the drag's own direction.
+                                    val target = if (from > 0) w else -w
+                                    offset.animateTo(target, tween(SwipeDismiss.flyOutMs(from, w, velocity), easing = LinearOutSlowInEasing))
                                     close()
                                     offset.snapTo(0f)
                                 } else {
-                                    offset.animateTo(0f, spring())
+                                    offset.animateTo(0f, spring(), initialVelocity = velocity)
                                 }
                             }
                         },
                         onDragCancel = { scope.launch { offset.animateTo(0f, spring()) } },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
-                            scope.launch { offset.snapTo(offset.value + delta) }
+                            // Tracked in the row's own travel, not in local coordinates (the row moves under the finger).
+                            dragged += delta
+                            tracker.addPosition(change.uptimeMillis, Offset(dragged, 0f))
+                            val nowArmed = SwipeDismiss.isArmed(dragged, width.toFloat(), density)
+                            if (nowArmed && !armed) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                            armed = nowArmed
+                            scope.launch { offset.snapTo(dragged) }
                         },
                     )
                 },
         ) { content() }
     }
 }
-
-private const val THRESHOLD = 0.4f
 
 /**
  * A tab in the grid: monogram + title + close on top, the page preview below (in colour; greyscale
@@ -353,13 +502,16 @@ private const val THRESHOLD = 0.4f
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabCard(
+    ratio: Float,
     tab: Tab,
     active: Boolean,
     thumbnail: ImageBitmap?,
     untitled: String,
+    audible: Boolean,
+    lifted: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     onClose: () -> Unit,
+    onToggleMute: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val bg = if (tab.isPrivate) scheme.onBackground else scheme.background
@@ -367,11 +519,12 @@ private fun TabCard(
     val key = TopSites.hostKey(tab.url)
     val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
     Column(
-        Modifier.fillMaxWidth().aspectRatio(0.72f).background(bg)
-            .border(if (active) 3.dp else 1.dp, if (active) scheme.onBackground else scheme.outline, RectangleShape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        Modifier.fillMaxWidth().aspectRatio(ratio).background(bg)
+            .border(if (active || lifted) 3.dp else 1.dp, if (active || lifted) scheme.onBackground else scheme.outline, RectangleShape)
+            // The long press (menu / drag to reorder) is handled by the grid item around the card.
+            .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
     ) {
-        Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(20.dp).border(1.dp, fg, RectangleShape), contentAlignment = Alignment.Center) {
                 Text(if (key != null) monogram(TopSites.label(key)) else "+", color = fg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
@@ -379,10 +532,30 @@ private fun TabCard(
                 tab.title.ifBlank { host.ifBlank { untitled } }, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
-            Box(
-                Modifier.size(40.dp).clickable(onClickLabel = stringResource(R.string.tab_close), onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.Close, stringResource(R.string.tab_close), tint = fg, modifier = Modifier.size(18.dp)) }
+            if (audible || tab.muted) {
+                // Sound: tap mutes / unmutes the tab.
+                val label = stringResource(if (tab.muted) R.string.tab_unmute else R.string.tab_mute)
+                Box(
+                    Modifier.size(36.dp).clickable(onClickLabel = label, onClick = onToggleMute),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (tab.muted) com.voluene.monobrowser.ui.browser.MenuIcons.VolumeOff else com.voluene.monobrowser.ui.browser.MenuIcons.VolumeUp,
+                        label, tint = fg, modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            if (tab.pinned) {
+                // Pinned: no close button (closing takes the menu, or a swipe with a question).
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    Icon(com.voluene.monobrowser.ui.browser.MenuIcons.Pin, stringResource(R.string.tab_pinned_badge), tint = fg, modifier = Modifier.size(16.dp))
+                }
+            } else {
+                Box(
+                    Modifier.size(40.dp).clickable(onClickLabel = stringResource(R.string.tab_close), onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Default.Close, stringResource(R.string.tab_close), tint = fg, modifier = Modifier.size(18.dp)) }
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -400,6 +573,7 @@ private fun TabCard(
                 }
             }
             val badges = buildList {
+                if (tab.pinned) add(stringResource(R.string.tab_pinned_badge))
                 if (tab.isPrivate) add(stringResource(R.string.tab_private_badge))
                 if (tab.desktopMode) add(stringResource(R.string.tab_desktop_badge))
                 if (tab.neverSleep) add(stringResource(R.string.tab_never_sleep_badge))

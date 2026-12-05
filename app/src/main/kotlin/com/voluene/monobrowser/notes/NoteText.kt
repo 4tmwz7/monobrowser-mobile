@@ -4,7 +4,7 @@ package com.voluene.monobrowser.notes
 object NoteText {
     const val MAX_CHARS = 200_000
     private const val MAX_TITLE = 80
-    private const val MAX_PREVIEW = 120
+    const val MAX_PREVIEW = 120
 
     private val LEADING_MARKUP = Regex("^\\s*(#{1,6}\\s+|>\\s*|[-*+]\\s+|\\d+[.)]\\s+)+")
 
@@ -16,8 +16,14 @@ object NoteText {
 
     /** The first content after the title line, flattened to one line. */
     fun preview(text: String): String {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        return lines.drop(1).joinToString(" ").take(MAX_PREVIEW)
+        // Stops once the preview is full (runs on every keystroke, notes can be long).
+        val out = StringBuilder()
+        for (line in text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.drop(1)) {
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(line)
+            if (out.length >= MAX_PREVIEW) break
+        }
+        return out.take(MAX_PREVIEW).toString()
     }
 
     /** Appends a link to a page as a list item, keeping the file tidy (single trailing newline). */
@@ -29,4 +35,54 @@ object NoteText {
     }
 
     fun clamp(text: String): String = if (text.length > MAX_CHARS) text.take(MAX_CHARS) else text
+
+    /**
+     * `#tags` in a note: `#` right after a space / line start / bracket, then a letter or digit, then letters, digits,
+     * `_`, `-` or `/` (`#work`, `#books/2026`). Headings (`# Title`), `#` in URLs (`page#part`), `&#38;` and text in
+     * code (fenced blocks and `inline code`) are not tags. Lower case, in order of appearance, without repeats. The
+     * file stays plain Markdown, so the desktop sees the same text.
+     */
+    fun tags(text: String): List<String> {
+        val result = LinkedHashSet<String>()
+        var fenced = false
+        for (line in text.lineSequence()) {
+            if (line.trimStart().startsWith("```")) { fenced = !fenced; continue }
+            if (fenced) continue
+            val plain = INLINE_CODE.replace(line, " ")
+            TAG.findAll(plain).forEach { m -> result.add(m.groupValues[1].trimEnd('/', '-').lowercase()) }
+            if (result.size >= MAX_TAGS) break
+        }
+        return result.filter { it.isNotEmpty() }.take(MAX_TAGS)
+    }
+
+    /** Folded text for search: lower case, accents removed (ł → l), whitespace collapsed. */
+    fun searchKey(text: String): String = fold(text)
+
+    /** Every word of [query] appears in the note (title or body; case and accents ignored). Blank matches all. */
+    fun matches(meta: NoteMeta, query: String): Boolean {
+        val words = fold(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return true
+        val haystack = meta.searchKey.ifEmpty { fold(meta.title + " " + meta.preview) }
+        return words.all { haystack.contains(it) }
+    }
+
+    /** Notes with [tag] (null = all), then [query]; the order of [notes] is kept. */
+    fun filter(notes: List<NoteMeta>, tag: String?, query: String): List<NoteMeta> =
+        notes.filter { (tag == null || tag in it.tags) && matches(it, query) }
+
+    /** Every tag of [notes] with its count, most used first (then by name). */
+    fun allTags(notes: List<NoteMeta>): List<Pair<String, Int>> =
+        notes.flatMap { it.tags }.groupingBy { it }.eachCount().toList().sortedWith(compareBy({ -it.second }, { it.first }))
+
+    private fun fold(text: String): String {
+        val lower = text.lowercase().replace('ł', 'l')
+        val decomposed = java.text.Normalizer.normalize(lower, java.text.Normalizer.Form.NFD)
+        return decomposed.replace(COMBINING, "").replace(WHITESPACE, " ").trim()
+    }
+
+    private const val MAX_TAGS = 50
+    private val TAG = Regex("(?:^|(?<=[\\s(\\[{,;]))#([\\p{L}\\p{N}][\\p{L}\\p{N}_/-]{0,49})")
+    private val INLINE_CODE = Regex("`[^`]*`")
+    private val COMBINING = Regex("\\p{M}+")
+    private val WHITESPACE = Regex("\\s+")
 }

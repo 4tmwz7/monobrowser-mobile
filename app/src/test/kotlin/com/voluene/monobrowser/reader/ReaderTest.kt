@@ -91,3 +91,18 @@ class ReaderTest {
         assertTrue(Reader.SCRIPT.contains("blocks.length > 2000"))
     }
 }
+
+class ReaderAnyPageTest {
+    @Test fun anyTextIsEnoughForReadAloud() {
+        val raw = "{\"title\":\"Shop\",\"site\":\"shop.com\",\"url\":\"https://shop.com/\",\"blocks\":[{\"t\":\"p\",\"x\":\"Cart\"},{\"t\":\"p\",\"x\":\"Price 10 zl\"}]}"
+        org.junit.Assert.assertNull(Reader.parse(raw)) // not an article
+        val any = Reader.parseAny(raw)!!
+        org.junit.Assert.assertEquals(listOf("Cart", "Price 10 zl"), any.blocks.map { it.text })
+    }
+
+    @Test fun noTextGivesNull() {
+        org.junit.Assert.assertNull(Reader.parseAny("{\"title\":\"x\",\"blocks\":[{\"t\":\"h\",\"x\":\"Only a heading\"}]}"))
+        org.junit.Assert.assertNull(Reader.parseAny("null"))
+        org.junit.Assert.assertNull(Reader.parseAny("garbage"))
+    }
+}

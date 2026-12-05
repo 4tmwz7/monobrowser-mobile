@@ -7,7 +7,11 @@ import kotlin.concurrent.write
 
 /** Raw JNI bindings to libmonoadblock.so (native/adblock). Prefer [NativeEngine]. */
 internal object NativeAdblock {
-    /** False when the library is missing (e.g. built with -Padblock.skipNative=true) or failed to load. */
+    /**
+     * False when the library is missing (e.g. built with -Padblock.skipNative=true) or failed to load. The first read
+     * loads the library (a few MB) and initialises Rust: only ever on the list manager's thread, never at app start
+     * on the main thread (see [failed] for a non-blocking check).
+     */
     val available: Boolean by lazy {
         try {
             System.loadLibrary("monoadblock")
@@ -15,9 +19,14 @@ internal object NativeAdblock {
             true
         } catch (t: Throwable) {
             Log.e(TAG, "native adblock engine unavailable", t)
+            failed = true
             false
         }
     }
+
+    /** Known to be unavailable (loading was tried and failed). Never blocks; false while loading is still pending. */
+    @Volatile var failed: Boolean = false
+        private set
 
     @JvmStatic external fun nativeInit()
 

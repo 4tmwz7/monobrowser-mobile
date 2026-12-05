@@ -13,6 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import com.voluene.monobrowser.ui.common.sideSafe
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -79,7 +86,7 @@ internal fun settingMatches(query: String, title: String, subtitle: String?): Bo
     return com.voluene.monobrowser.ui.palette.PaletteEngine.fold(query).split(' ').filter { it.isNotBlank() }.all { haystack.contains(it) }
 }
 
-internal enum class Page { Theme, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker }
+internal enum class Page { Theme, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup }
 
 internal const val WEBSITE = "https://monobrowser.vercel.app"
 
@@ -97,6 +104,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
     var query by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
+    var clearOnExitDialog by remember { mutableStateOf(false) }
     var syncSetup by remember { mutableStateOf(false) }
     var syncStop by remember { mutableStateOf(false) }
     val settings by manager.settings.collectAsState()
@@ -105,19 +113,63 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
         open = { page = it },
         showDialog = { dialog = it },
         showClearData = { clearDialog = true },
+        showClearOnExit = { clearOnExitDialog = true },
         showSyncSetup = { syncSetup = true },
         showSyncStop = { syncStop = true },
         names = rememberSettingsNames(),
     )
     val back = { page = null }
-    // The category list stays underneath, so a predictive back gesture on a category reveals it.
-    CategoriesPage(env, query, { query = it }, onClose, open = { category = it })
-    // Pages slide in from the side and back out (also after a predictive back gesture); a sub-page takes the back
-    // gesture from the category page below it.
-    com.voluene.monobrowser.ui.common.PushedPage(category, onBack = { category = null }, backEnabled = page == null) { shown ->
-        CategoryPage(shown, env) { category = null }
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
+    if (window.twoPaneSettings) {
+        // Tablets, unfolded landscape, DeX: the category list beside the open category (the first one at the start);
+        // sub-pages are pushed over the detail pane only.
+        val scheme = MaterialTheme.colorScheme
+        val shownCategory = category ?: SettingsStructure.categories.first()
+        // Each pane keeps clear of the cutout / side navigation bar on its own outer edge only: the list takes the
+        // start side, the detail the end side (siblings do not consume each other's insets).
+        val side = WindowInsets.sideSafe
+        Row(Modifier.fillMaxSize().background(scheme.background)) {
+            Box(Modifier.width(TWO_PANE_LIST_DP.dp).fillMaxHeight().consumeWindowInsets(side.only(WindowInsetsSides.End))) {
+                // Another category replaces whatever sub-page was open over the detail pane.
+                CategoriesPage(env, query, { query = it }, onClose, open = { category = it; page = null }, selected = shownCategory)
+            }
+            Box(Modifier.fillMaxHeight().width(1.dp).background(scheme.outline))
+            Box(Modifier.weight(1f).fillMaxHeight().consumeWindowInsets(side.only(WindowInsetsSides.Start))) {
+                androidx.compose.runtime.key(shownCategory) { CategoryPage(shownCategory, env, showClose = false) {} }
+                com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) }
+            }
+        }
+    } else {
+        // The category list stays underneath, so a predictive back gesture on a category reveals it.
+        CategoriesPage(env, query, { query = it }, onClose, open = { category = it })
+        // Pages slide in from the side and back out (also after a predictive back gesture); a sub-page takes the back
+        // gesture from the category page below it.
+        com.voluene.monobrowser.ui.common.PushedPage(category, onBack = { category = null }, backEnabled = page == null) { shown ->
+            CategoryPage(shown, env) { category = null }
+        }
+        com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) }
     }
-    com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown ->
+    // Dialogs are drawn last: over every page. `currentDialog` reads the LIVE dialog key: ChoiceDialog runs its
+    // selection and its dismissal in one handler, so a chain (engine -> custom address, new tab -> homepage)
+    // would otherwise see the key captured at composition time and close the dialog it just opened.
+    SettingsDialogs(env, dialog, { dialog }, { dialog = null })
+    if (clearDialog) ClearDataDialog(manager) { clearDialog = false }
+    if (clearOnExitDialog) ClearOnExitDialog(manager) { clearOnExitDialog = false }
+    if (syncSetup) SyncSetupDialog(manager) { syncSetup = false }
+    if (syncStop) {
+        ConfirmDialog(
+            stringResource(R.string.sync_stop), stringResource(R.string.sync_stop_message), stringResource(R.string.sync_stop_confirm),
+            onConfirm = manager::stopSync, onDismiss = { syncStop = false },
+        )
+    }
+}
+
+/** Width of the category list in the two-pane settings. */
+private const val TWO_PANE_LIST_DP = 360
+
+/** A sub-page of a setting (theme list, bar layout, ...). */
+@Composable
+private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit) {
         when (shown) {
             Page.Theme -> ThemePage(manager, back)
             Page.SiteThemes -> SiteThemesPage(manager, back)
@@ -131,23 +183,13 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
                 val data by manager.bookmarks.collectAsState()
                 com.voluene.monobrowser.ui.start.StartBookmarksPicker(data, manager::editBookmarks, back)
             }
+            Page.Userscripts -> UserscriptsPage(manager, back)
+            Page.FilterLists -> FilterListsPage(manager, back)
+            Page.Backup -> BackupPage(manager, back)
             Page.Tips -> SubPage(stringResource(R.string.tips_title), back) {
                 com.voluene.monobrowser.ui.onboarding.GestureTips(Modifier.padding(20.dp))
             }
         }
-    }
-    // Dialogs are drawn last: over every page. `currentDialog` reads the LIVE dialog key: ChoiceDialog runs its
-    // selection and its dismissal in one handler, so a chain (engine -> custom address, new tab -> homepage)
-    // would otherwise see the key captured at composition time and close the dialog it just opened.
-    SettingsDialogs(env, dialog, { dialog }, { dialog = null })
-    if (clearDialog) ClearDataDialog(manager) { clearDialog = false }
-    if (syncSetup) SyncSetupDialog(manager) { syncSetup = false }
-    if (syncStop) {
-        ConfirmDialog(
-            stringResource(R.string.sync_stop), stringResource(R.string.sync_stop_message), stringResource(R.string.sync_stop_confirm),
-            onConfirm = manager::stopSync, onDismiss = { syncStop = false },
-        )
-    }
 }
 
 // ---- building blocks ----
@@ -194,8 +236,8 @@ internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onCha
     SettingRow(title, subtitle, onClick = { onChange(!checked) }) { MonoSwitch(checked, onChange) }
 
 @Composable
-internal fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
-    ScreenScaffold(title, onBack) {
+internal fun SubPage(title: String, onBack: () -> Unit, showClose: Boolean = true, content: @Composable () -> Unit) {
+    ScreenScaffold(title, onBack, showClose = showClose) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) { content() }
     }
 }
@@ -249,7 +291,7 @@ private fun categoryIcon(category: SettingsCategory): ImageVector = when (catego
  * rows of EVERY category (each hit names its category; categories whose name matches are offered first).
  */
 @Composable
-private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) -> Unit, onClose: () -> Unit, open: (SettingsCategory) -> Unit) {
+private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) -> Unit, onClose: () -> Unit, open: (SettingsCategory) -> Unit, selected: SettingsCategory? = null) {
     val scheme = MaterialTheme.colorScheme
     ScreenScaffold(stringResource(R.string.settings_title), onClose) {
         com.voluene.monobrowser.ui.common.MonoTextField(
@@ -259,7 +301,7 @@ private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) ->
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             if (query.isBlank()) {
                 SettingsStructure.categories.forEach { category ->
-                    CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category)) { open(category) }
+                    CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category), selected = category == selected) { open(category) }
                 }
             } else {
                 androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query) {
@@ -280,10 +322,11 @@ private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) ->
 }
 
 @Composable
-private fun CategoryRow(title: String, summary: String, icon: ImageVector, onClick: () -> Unit) {
+private fun CategoryRow(title: String, summary: String, icon: ImageVector, selected: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().then(if (selected) Modifier.background(scheme.surfaceVariant) else Modifier)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = scheme.onBackground, modifier = Modifier.size(24.dp))
@@ -299,8 +342,8 @@ private fun CategoryRow(title: String, summary: String, icon: ImageVector, onCli
 
 /** Second level: the rows of one category. */
 @Composable
-private fun CategoryPage(category: SettingsCategory, env: SettingsEnv, onBack: () -> Unit) {
-    SubPage(categoryTitle(category), onBack) {
+private fun CategoryPage(category: SettingsCategory, env: SettingsEnv, showClose: Boolean = true, onBack: () -> Unit) {
+    SubPage(categoryTitle(category), onBack, showClose) {
         SettingsStructure.items(category).forEach { SettingItem(it, env) }
     }
 }
@@ -330,6 +373,11 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             zoom = settings.textZoom,
             onChange = { zoom -> update { it.copy(textZoom = zoom) } },
             onDismiss = dismiss,
+        )
+        "privateLockDelay" -> ChoiceDialog(
+            stringResource(R.string.settings_private_lock_delay),
+            AppSettings.PRIVATE_LOCK_DELAYS.map { it to privateLockDelayLabel(it) }, settings.privateLockDelaySec,
+            { c -> update { it.copy(privateLockDelaySec = c) } }, dismiss,
         )
         "mode" -> ChoiceDialog(stringResource(R.string.settings_mode), names.modes.toList(), settings.themeMode, { c -> update { it.copy(themeMode = c) } }, dismiss)
         "pageMode" -> ChoiceDialog(stringResource(R.string.settings_page_theme), names.modes.toList(), settings.pageThemeMode, { c -> update { it.copy(pageThemeMode = c) } }, dismiss)

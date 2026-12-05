@@ -16,6 +16,8 @@ data class PersistedTab(
     val workspaceId: String = WorkspaceOps.MAIN_ID,
     /** "Desktop site" was requested for this tab. */
     val desktopMode: Boolean = false,
+    /** Pinned tab (version 3; older files have none). */
+    val pinned: Boolean = false,
 )
 
 @Serializable
@@ -24,10 +26,12 @@ data class ClosedTab(val url: String, val title: String = "")
 /**
  * Tabs (in display order), the active tab, the recently-closed stack and the workspaces; stored as `session.json`.
  * Version 2 added workspaces: a version-1 file (no workspace fields) loads into the single main workspace.
+ * Version 3 added pinned tabs (`PersistedTab.pinned`, missing = false); the list order is the user's order, with the
+ * pinned tabs first (an older or hand-edited file is put in that order by [SessionCodec.sanitize]).
  */
 @Serializable
 data class SessionData(
-    val version: Int = 2,
+    val version: Int = SessionCodec.VERSION,
     val tabs: List<PersistedTab> = emptyList(),
     val activeTabId: Long = 0,
     val nextTabId: Long = 1,
@@ -39,6 +43,7 @@ data class SessionData(
 )
 
 object SessionCodec {
+    const val VERSION = 3
     const val MAX_TABS = 200
     const val MAX_RECENTLY_CLOSED = 25
     private const val MAX_URL_LENGTH = 4096
@@ -65,15 +70,17 @@ object SessionCodec {
         val workspaces = WorkspaceOps.normalize(data.workspaces)
         val known = workspaces.map { it.id }.toSet()
         val seen = HashSet<Long>()
-        val tabs = data.tabs
-            .filter { !it.isPrivate && it.id > 0 && isRestorableUrl(it.url) && seen.add(it.id) }
-            .take(MAX_TABS)
-            .map {
-                it.copy(
-                    title = it.title.take(MAX_TITLE_LENGTH),
-                    workspaceId = if (it.workspaceId in known) it.workspaceId else WorkspaceOps.MAIN_ID,
-                )
-            }
+        val tabs = com.voluene.monobrowser.browser.TabOrder.normalize(
+            data.tabs
+                .filter { !it.isPrivate && it.id > 0 && isRestorableUrl(it.url) && seen.add(it.id) }
+                .take(MAX_TABS)
+                .map {
+                    it.copy(
+                        title = it.title.take(MAX_TITLE_LENGTH),
+                        workspaceId = if (it.workspaceId in known) it.workspaceId else WorkspaceOps.MAIN_ID,
+                    )
+                },
+        ) { it.pinned }
         val closed = data.recentlyClosed
             .filter { it.url.isNotEmpty() && isRestorableUrl(it.url) }
             .take(MAX_RECENTLY_CLOSED)

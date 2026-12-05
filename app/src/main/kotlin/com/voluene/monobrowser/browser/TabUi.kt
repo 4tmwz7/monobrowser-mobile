@@ -27,6 +27,21 @@ interface TabUi {
     /** The error page's retry button. */
     fun retryFailedLoad(tabId: Long)
 
+    /** A button of the app's own pages ([ErrorPageHtml.isAppLink]) was tapped (or a page tried to open one). */
+    fun onAppLink(tabId: Long, url: String, hasGesture: Boolean)
+
+    /**
+     * HTTPS-Only: a main-frame http:// navigation (a link or a redirect). True when it was replaced (by its https://
+     * version, or by the warning page); false = load it as it is.
+     */
+    fun upgradeNavigation(tabId: Long, url: String, isRedirect: Boolean): Boolean
+
+    /**
+     * A rejected certificate for [url] ([mainFrame]: the page itself, as far as the client can tell). [decide] must be
+     * called once: true = proceed (only for a host + certificate the user accepted in this session).
+     */
+    fun onCertificateError(tabId: Long, url: String, problem: CertProblem, fingerprint: String?, mainFrame: Boolean, decide: (Boolean) -> Unit)
+
     /** HTML5 full screen (videos): show [view] over everything until [hideCustomView] or the user leaves it. */
     fun showCustomView(tabId: Long, view: android.view.View, callback: WebChromeClient.CustomViewCallback)
     fun hideCustomView()
@@ -42,4 +57,10 @@ interface TabUi {
 
     /** `window.close()` from a page. */
     fun closeWindow(tabId: Long)
+
+    /**
+     * The tab's renderer process is gone ([didCrash] false = killed by the system for memory). The WebView is
+     * unusable from now on and must be dropped; the app itself must survive (see MonoWebViewClient).
+     */
+    fun onRendererGone(tabId: Long, didCrash: Boolean)
 }

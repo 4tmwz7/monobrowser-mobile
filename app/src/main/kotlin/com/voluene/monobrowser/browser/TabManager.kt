@@ -76,6 +76,7 @@ import com.voluene.monobrowser.util.TranslateUrl
 import com.voluene.monobrowser.util.TrackingParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -85,9 +86,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+
+/** The WebView profile of private tabs (deleted when the private session ends). */
+const val PRIVATE_PROFILE_NAME = "private"
 
 /**
  * Tab list + live WebViews. At most [SleepPolicy.DEFAULT_MAX_LIVE] WebViews exist at once: the least recently
@@ -112,15 +120,56 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val readingList = ReadingList(File(app.filesDir, "reading"), viewModelScope)
 
     /** Markdown notes (`notes/<id>.md`). */
-    val notes = NotesRepository(NotesStore(File(app.filesDir, "notes")), viewModelScope)
+    val notes = NotesRepository(NotesStore(File(app.filesDir, "notes")), viewModelScope, loadInBackground = true)
 
     // adblock: adblock-rust engine (falls back to allow-all until ready)
-    val adBlocker: RustAdBlocker = Adblock.get(app, settingsFile.value.wifiOnlyListUpdates, settingsFile.value.adblockEnabled)
+    val adBlocker: RustAdBlocker = Adblock.get(app, settingsFile.value.wifiOnlyListUpdates, settingsFile.value.adblockEnabled, settingsFile.value.customFilterLists)
 
     /** Per-site page theme overrides (`adblock/site-themes.json`, next to the adblock exceptions). */
     val siteThemes = SiteThemes(File(File(app.filesDir, "adblock"), "site-themes.json"))
 
     val history = HistoryDb(app)
+
+    /** Blocked-request counters of normal tabs (process-wide, `block-stats.json`): today and total. */
+    val blockStats: com.voluene.monobrowser.adblock.BlockStats get() = monoApp.blockStats
+
+    /** "Reset statistics" in Settings. */
+    fun resetBlockStats() {
+        monoApp.blockStats.reset()
+        toast(R.string.settings_reset_stats_done) // the message bar would sit under the opaque Settings screen
+    }
+
+    /** Per-site zoom (`site-zoom.json`); read in the background (not needed for the first frame). */
+    private val siteZoomFile = StateFile(
+        File(app.filesDir, "site-zoom.json"), com.voluene.monobrowser.settings.SiteZoomData(),
+        com.voluene.monobrowser.settings.SiteZoom::decode, com.voluene.monobrowser.settings.SiteZoom::encode, viewModelScope,
+        loadInBackground = true,
+    )
+    val siteZoom: StateFlow<com.voluene.monobrowser.settings.SiteZoomData> = siteZoomFile.state
+    /** Private tabs: changes stay in memory (a copy of the stored zoom made at the first change), dropped with the private session. */
+    private var privateSiteZoom: com.voluene.monobrowser.settings.SiteZoomData? = null
+
+    /** HTTPS-Only "Continue on HTTP" hosts of this run (normal and private tabs apart); never on disk. */
+    private val httpsExceptions = HashSet<String>()
+    private val privateHttpsExceptions = HashSet<String>()
+    /** Tabs whose current load was upgraded to https: the http address it replaced. */
+    private val upgradedLoads = HashMap<Long, String>()
+    /** Certificates the user accepted ("Proceed anyway") in this run; never on disk. */
+    private val certExceptions = CertExceptions()
+    private val privateCertExceptions = CertExceptions()
+    /** The warning page a tab shows (certificate, HTTPS-Only): what its buttons act on. */
+    private sealed interface Interstitial {
+        val url: String
+        data class Cert(override val url: String, val host: String, val fingerprint: String?) : Interstitial
+        data class HttpsOnly(override val url: String, val httpUrl: String) : Interstitial
+    }
+    private val interstitials = HashMap<Long, Interstitial>()
+    /** The main-frame address each tab was last asked to load (tells a page's certificate error from a subresource's). */
+    private val lastMainRequest = HashMap<Long, String>()
+
+    private val _audible = MutableStateFlow<Set<Long>>(emptySet())
+    /** Tabs whose page plays sound right now (the tab switcher's speaker icon); separate from the tab list (changes often). */
+    val audibleTabs: StateFlow<Set<Long>> = _audible.asStateFlow()
     /** The start page's own copy of the chosen background image. */
     val startBackground = com.voluene.monobrowser.browser.StartBackgroundStore(File(app.filesDir, com.voluene.monobrowser.settings.StartBackground.FILE_NAME), File(app.cacheDir, "background-import"))
     /** Site icons for the start page tiles (`files/favicons`; never filled from private tabs). */
@@ -129,6 +178,17 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Process-wide self-updater (see [com.voluene.monobrowser.update.UpdateManager]). */
     val updater = (app as com.voluene.monobrowser.MonoApp).updater
     private val sessionStore = SessionStore(app.filesDir)
+    private val monoApp = app as com.voluene.monobrowser.MonoApp
+    /** The app-wide background lane for tab state blobs (ordered, outlives this ViewModel): writes, reads, prune. */
+    private val persist = monoApp.persistScope
+    /** The app-wide lane for `session.json` only: it never waits behind tab state blobs. */
+    private val sessionLane = monoApp.sessionScope
+
+    // Memory budget of this device (old 32-bit / low-RAM phones get fewer live WebViews and smaller previews).
+    private val lowRamDevice = (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+    private val maxHeapMb = Runtime.getRuntime().maxMemory() shr 20
+    private val maxLive = MemoryBudget.maxLiveWebViews(lowRamDevice, maxHeapMb, android.os.Process.is64Bit())
+    private val memoryConstrained = MemoryBudget.constrained(lowRamDevice, maxHeapMb)
 
     /** The Activity currently on screen (file chooser, runtime permissions); null while there is none. */
     var host: ActivityHost? = null
@@ -175,6 +235,157 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val _glance = MutableStateFlow<Tab?>(null)
     val glance: StateFlow<Tab?> = _glance.asStateFlow()
 
+    /** Private tabs are locked (biometrics / screen lock needed, see [PrivateLock]); the lock pane covers a private tab. */
+    private val _privateLocked = MutableStateFlow(false)
+    val privateLocked: StateFlow<Boolean> = _privateLocked.asStateFlow()
+
+    /** The tab in the floating video window over the browser (see [floating]). Before [privateOnScreen], which reads it. */
+    private val _floating = MutableStateFlow<Long?>(null)
+
+    /**
+     * A surface of the browser screen shows private tabs over a normal tab (tab switcher, palette, swipe preview; see
+     * [PrivateLock.surfaceShowsPrivate]). Set by the screen; feeds [privateOnScreen].
+     */
+    private val _privateSurface = MutableStateFlow(false)
+
+    fun setPrivateSurface(shown: Boolean) { _privateSurface.value = shown }
+
+    /** The window must be FLAG_SECURE (a private page or private tabs are on screen and the setting is on). */
+    val privateOnScreen: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
+        _tabs, _activeTabId, kotlinx.coroutines.flow.combine(_glance, _floating, ::Pair), _privateSurface, settingsFile.state,
+    ) { tabs, active, (glance, floating), surface, s ->
+        PrivateLock.secureWindow(
+            s.privateSecure, tabs.any { it.id == active && it.isPrivate }, glance?.isPrivate == true,
+            floatingPrivate = floating != null && tabs.any { it.id == floating && it.isPrivate },
+            surfacePrivate = surface,
+        )
+    }.distinctUntilChanged().stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
+
+    /**
+     * The lock pane is on screen (set by the browser screen): keys never reach the page below it (MainActivity swallows
+     * them, Back leaves the pane).
+     */
+    @Volatile var lockPaneShown = false
+        private set
+
+    fun onLockPaneShown(shown: Boolean) {
+        lockPaneShown = shown
+        // A private page that had the keyboard focus must not keep receiving typed text under the pane.
+        if (shown) privateIdsOnScreen().forEach { id -> webViews[id]?.let { runCatching { it.clearFocus() } } }
+    }
+
+    private fun privateIdsOnScreen(): List<Long> =
+        listOfNotNull(_activeTabId.value, _glance.value?.id, _floating.value).filter { tab(it)?.isPrivate == true }
+
+    /** Android 8-9 reported a screen lock but gave no screen to confirm it: the pane explains and offers the settings. */
+    private val _privateLockNoCredential = MutableStateFlow(false)
+    val privateLockNoCredential: StateFlow<Boolean> = _privateLockNoCredential.asStateFlow()
+
+    fun onNoScreenLockConfirm() { _privateLockNoCredential.value = true }
+
+    /** Elapsed-realtime when the app last went to the background (0 = in front / never). */
+    private var backgroundSince = 0L
+
+    /** A system unlock prompt is up: the app "leaving" for it (Android 8-9 confirm screen) must not lock again. */
+    private var authenticating = false
+
+    /** Asks for biometrics / the screen lock and unlocks private tabs on success. */
+    fun unlockPrivate() {
+        if (!_privateLocked.value || authenticating) return
+        val host = host ?: return
+        authenticating = true
+        host.authenticate(getApplication<Application>().getString(R.string.private_lock_prompt)) { ok ->
+            authenticating = false
+            if (ok) {
+                _privateLocked.value = false
+                _privateLockNoCredential.value = false
+                monoApp.readAloudIfStarted?.privateLocked = false
+            }
+        }
+    }
+
+    /** The Activity went away with a prompt up: no answer will come, a new prompt must be possible. */
+    fun onAuthenticationAbandoned() {
+        authenticating = false
+    }
+
+    /** Locks private tabs now; private videos on screen (floating window, picture in picture) stop playing. */
+    private fun lockPrivate() {
+        if (_privateLocked.value) return
+        _privateLocked.value = true
+        // A private article being read aloud stops too (and cannot be resumed from the lock screen meanwhile).
+        monoApp.readAloudIfStarted?.let { player ->
+            player.privateLocked = true
+            if (player.state.value.private) player.pause()
+        }
+        _floating.value?.let { id -> if (tab(id)?.isPrivate == true) pause(id) }
+        webMedia.state.value?.let { m -> if (tab(m.tabId)?.isPrivate == true) pause(m.tabId) }
+    }
+
+    /** The private session ended (last private tab and Glance closed): nothing left to lock. */
+    private fun privateSessionEnded() {
+        _privateLocked.value = false
+        _privateLockNoCredential.value = false
+        monoApp.readAloudIfStarted?.privateLocked = false
+    }
+
+    /** Since when the app is a picture-in-picture window (0 = it is not); the lock delay runs meanwhile. */
+    private var pipSince = 0L
+    private var pipCarry = 0L
+    private var pipEndedAt = 0L
+    private var pipLockJob: kotlinx.coroutines.Job? = null
+
+    private fun lockIfDue(since: Long) {
+        val s = settingsFile.value
+        val hasPrivate = _tabs.value.any { it.isPrivate } || _glance.value?.isPrivate == true
+        if (PrivateLock.shouldLock(s.privateLock, hasPrivate, since, SystemClock.elapsedRealtime(), s.privateLockDelaySec)) lockPrivate()
+    }
+
+    /**
+     * Picture in picture keeps the activity started (no onStop), so the lock delay is timed here: the window counts as
+     * time away, and private tabs lock while it is still up.
+     */
+    private fun pipLockClock(active: Boolean) {
+        pipLockJob?.cancel()
+        pipLockJob = null
+        val now = SystemClock.elapsedRealtime()
+        if (active) {
+            if (authenticating) return
+            pipSince = now
+            val s = settingsFile.value
+            if (!s.privateLock) return
+            val since = pipSince
+            pipLockJob = viewModelScope.launch {
+                delay(s.privateLockDelaySec * 1_000L)
+                lockIfDue(since)
+            }
+        } else if (pipSince > 0) {
+            lockIfDue(pipSince)
+            pipCarry = pipSince
+            pipEndedAt = now
+            pipSince = 0L
+        }
+    }
+
+    /** The user leaves the lock pane for normal tabs: the last active normal tab of the workspace, else a new tab. */
+    fun leaveLockedPrivate() {
+        val normal = WorkspaceTabs.inWorkspace(_tabs.value, _currentWorkspaceId.value).lastOrNull { !it.isPrivate }
+            ?: _tabs.value.lastOrNull { !it.isPrivate }
+        // A private video floating over normal tabs goes too (it would keep the lock on screen).
+        _floating.value?.let { id -> if (tab(id)?.isPrivate == true) closeFloating() }
+        if (normal != null) activate(normal.id) else newTab()
+    }
+
+    /**
+     * The private tab's UI kept here closes (the screen applies [PrivateLock.dismissPrivateScoped] and closes its own
+     * part): a private link menu, a private Glance, the find bar of the private tab that was left or locked.
+     */
+    fun dismissPrivateScoped() {
+        if (_linkMenu.value?.sourceIsPrivate == true) _linkMenu.value = null
+        if (_glance.value?.isPrivate == true) closeGlance()
+        if (tab(_activeTabId.value)?.isPrivate == true) closeFind()
+    }
+
     private val _linkMenu = MutableStateFlow<LinkMenuState?>(null)
     val linkMenu: StateFlow<LinkMenuState?> = _linkMenu.asStateFlow()
 
@@ -212,26 +423,38 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val webView = webViews[id]
         val tab = _tabs.value.firstOrNull { it.id == id }
         val activityHost = host
+        // Never from an HDR window (or right after it left HDR): the copy would be washed out (HdrPolicy).
+        if (HdrPolicy.skipScreenCopy(hdrWindow, SystemClock.elapsedRealtime(), hdrOffAt)) return then()
         if (webView == null || tab == null || activityHost == null || overlayOpen || !webView.isShown ||
             webView.width <= 0 || webView.height <= 0 || !UrlUtils.isHttpUrl(tab.url)
         ) return then()
+        // Several triggers fire for one gesture (bar touch, then the switch): a preview this fresh is reused.
+        val now = SystemClock.elapsedRealtime()
+        if (now - (capturedAt[id] ?: Long.MIN_VALUE / 2) < CAPTURE_FRESH_MS && _previews.value.containsKey(id)) return then()
         // The sharper preview drives the size (the swipe draws it at the page's size); the grid copy is scaled down.
         val width = previewWidth
         val height = (webView.height * width.toFloat() / webView.width).toInt().coerceIn(1, width * 2)
         // The top part of the page (the bitmap is shorter than the view when the view is very tall).
         val visibleHeight = (height * webView.width.toFloat() / width).toInt().coerceAtMost(webView.height)
-        val bitmap = runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return then()
+        // RGB_565 straight from the GPU copy (half the memory, no second full-size bitmap); ARGB only where the
+        // device's PixelCopy refused 565 once.
+        val config = if (pixelCopy565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val runtime = Runtime.getRuntime()
+        val bytes = width.toLong() * height * (if (config == Bitmap.Config.RGB_565) 2 else 4)
+        if (!MemoryBudget.canCapture(runtime.maxMemory(), runtime.totalMemory() - runtime.freeMemory(), bytes)) return then()
+        val bitmap = runCatching { Bitmap.createBitmap(width, height, config) }.getOrNull() ?: return then()
         val location = IntArray(2).also(webView::getLocationInWindow)
         val source = android.graphics.Rect(location[0], location[1], location[0] + webView.width, location[1] + visibleHeight)
         activityHost.copyFromScreen(source, bitmap) { ok ->
             then()
             if (!ok) {
+                if (config == Bitmap.Config.RGB_565) pixelCopy565 = false
                 bitmap.recycle()
                 return@copyFromScreen
             }
+            capturedAt[id] = now
             viewModelScope.launch {
-                // Half the memory: RGB_565 is plenty for previews (converted off the main thread).
-                val sharp = withContext(Dispatchers.Default) {
+                val sharp = if (bitmap.config == Bitmap.Config.RGB_565) bitmap else withContext(Dispatchers.Default) {
                     runCatching { bitmap.copy(Bitmap.Config.RGB_565, false).also { bitmap.recycle() } }.getOrDefault(bitmap)
                 }
                 val small = withContext(Dispatchers.Default) { runCatching { gridPreview(sharp) }.getOrDefault(sharp) }
@@ -257,7 +480,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Width of the sharper swipe preview: about half the screen, drawn at the page's width in the gesture. */
     private val previewWidth: Int
-        get() = (getApplication<Application>().resources.displayMetrics.widthPixels / 2).coerceIn(240, 720)
+        get() = MemoryBudget.previewWidth(getApplication<Application>().resources.displayMetrics.widthPixels, memoryConstrained)
+
+    /** When each tab's preview was last copied (elapsedRealtime), for [CAPTURE_FRESH_MS]. */
+    private val capturedAt = HashMap<Long, Long>()
+    /** PixelCopy into RGB_565 works on this device (it is tried first; one refusal switches to ARGB_8888). */
+    private var pixelCopy565 = true
 
     /** Set by the UI: a full-screen overlay covers the page, so it cannot be copied from the screen. */
     @Volatile var overlayOpen: Boolean = false
@@ -338,12 +566,25 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
     }
 
+    /** The window is in HDR colour mode (set by the Activity, main thread); see [HdrPolicy]. */
+    var hdrWindow = false
+        set(value) {
+            if (field && !value) hdrOffAt = SystemClock.elapsedRealtime()
+            field = value
+        }
+    private var hdrOffAt = Long.MIN_VALUE / 2
+
+    /**
+     * Hardware keyboard shortcuts (DeX, keyboard covers): the screen registers what they do while it is shown;
+     * returns true when the shortcut was used. Main thread only.
+     */
+    var shortcutHandler: ((Shortcut) -> Boolean)? = null
+
     /** The page element shown full screen (a video), with the WebView's callback to leave it. */
     class FullScreen(val tabId: Long, val view: android.view.View, val callback: WebChromeClient.CustomViewCallback)
 
     // Declared before init: opening the first tab already touches it.
-    // Declared before init (which opens the first tab and reads them).
-    private val _floating = MutableStateFlow<Long?>(null)
+    // Declared before init (which opens the first tab and reads them). (_floating: further up, privateOnScreen reads it.)
     /** The copy opened under the floating window (closed again on expand when it was not used for anything else). */
     private var floatingCopy: Long? = null
     private val _pictureInPicture = MutableStateFlow(false)
@@ -366,14 +607,60 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val s = settingsFile.value
         adBlocker.enabled = s.adblockEnabled
         adBlocker.wifiOnlyUpdates = s.wifiOnlyListUpdates
-        if (s.textZoom != before.textZoom) webViews.values.forEach { it.settings.textZoom = s.textZoom }
+        if (s.customFilterLists != before.customFilterLists) adBlocker.setCustomLists(s.customFilterLists)
+        if (s.textZoom != before.textZoom) webViews.keys.toList().forEach(::applyTextZoom)
     }
 
     /** Media playing in pages, shared with WebMediaService (notification, Now Bar, lock screen, watch). */
     private val webMedia = (app as com.voluene.monobrowser.MonoApp).webMedia
 
+    // --- Startup: the first frame comes before any WebView (declared before init, which opens the first tab) ---
+
+    private val _webViewsReady = MutableStateFlow(false)
+    /**
+     * False until the first frame is on screen ([onFirstFrame]). Creating the first WebView boots Chromium (100-400 ms
+     * on old phones), so until then tabs have no WebView and navigations wait in [deferredLoads].
+     */
+    val webViewsReady: StateFlow<Boolean> = _webViewsReady.asStateFlow()
+
+    /** URLs asked for before WebViews could be created; loaded when the tab's WebView is made. */
+    private val deferredLoads = HashMap<Long, String>()
+
+    /**
+     * Tab states captured and flattened on the main thread whose blob is still being written by [persist]; a tab woken
+     * meanwhile restores from here instead of the (older or missing) file. Bytes, not the Bundle: a Bundle is not
+     * thread-safe, so the writer and a restore never share one (each restore unflattens its own copy).
+     */
+    private val pendingStates = java.util.concurrent.ConcurrentHashMap<Long, ByteArray>()
+
+    /**
+     * Woken tabs whose saved state is still being read on [persist] (their WebView, to tell a superseded read). Their
+     * state on disk stays the one to keep: such a tab is not saved again until the restore has happened.
+     */
+    private val restoring = HashMap<Long, WebView>()
+
+    /** Tabs whose saved state must not be restored (their renderer died after it was written): they load their URL. */
+    private val staleStates = HashSet<Long>()
+
+    /**
+     * Safe start (the last launches never got going): no saved WebView state is restored by this manager. The app
+     * clears the flag once the launch has settled, so a manager created later in the process starts normally.
+     */
+    private val restoreDisabled = monoApp.safeStart
+
+    private val _webViewProblem = MutableStateFlow<WebViewProblem?>(null)
+    /**
+     * Non-null when the system WebView could not be created (missing, disabled, updating): the technical detail for the
+     * fallback screen. Pages cannot be shown until [retryWebView] succeeds.
+     */
+    val webViewProblem: StateFlow<WebViewProblem?> = _webViewProblem.asStateFlow()
+
+    /** Registered with the app for the Recents watcher; kept so [onCleared] unregisters exactly this instance. */
+    private val exitCleaner: () -> Boolean = { clearOnExit() }
+
     init {
         webMedia.control = this
+        monoApp.exitCleaner = exitCleaner
         ContextCompat.registerReceiver(
             app, downloadReceiver, android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
             ContextCompat.RECEIVER_EXPORTED, // sent by the system's download provider
@@ -383,7 +670,16 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             kotlinx.coroutines.flow.combine(settingsFile.state, siteThemes.state, siteThemes.privateState) { _, _, _ -> }
                 .collect { reapplyPageThemes() }
         }
-        val saved = sessionStore.load()
+        // Userscripts or their private-tab switch changed (also: loaded from disk): re-register on every live WebView.
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(monoApp.userscripts.scripts, settingsFile.state.map { it.userscriptsInPrivate }) { _, _ -> }
+                .drop(1).collect { reapplyUserscripts() }
+        }
+        // Reopened in the same process (Back closed the Activity): the newest session may still be on its way to disk.
+        val saved = monoApp.latestSession ?: sessionStore.load()
+        // The safe-start tab and message once per process, not again for every manager before the launch settles.
+        val announceSafeStart = restoreDisabled && !monoApp.safeStartAnnounced
+        if (announceSafeStart) monoApp.safeStartAnnounced = true
         if (saved != null) {
             _workspaces.value = saved.workspaces
             _currentWorkspaceId.value = saved.currentWorkspaceId
@@ -393,23 +689,75 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             nextId = saved.nextTabId
             val previous = saved.tabs.filter { it.url.isNotBlank() }.map { ClosedTab(it.url, it.title) }.reversed()
             _recentlyClosed.value = (previous + saved.recentlyClosed).take(SessionCodec.MAX_RECENTLY_CLOSED)
-            sessionStore.pruneTabStates(emptySet())
+            persist.launch { sessionStore.pruneTabStates(emptySet()) }
             newTab()
         } else if (saved != null && saved.tabs.isNotEmpty()) {
             nextId = saved.nextTabId
             _tabs.value = saved.tabs.map {
                 Tab(
                     id = it.id, title = it.title, url = it.url, neverSleep = it.neverSleep, sleeping = true,
-                    workspaceId = it.workspaceId, desktopMode = it.desktopMode,
+                    workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
                 )
             }
             _recentlyClosed.value = saved.recentlyClosed
             activeByWorkspace.putAll(saved.activeTabIdByWorkspace)
-            sessionStore.pruneTabStates(saved.tabs.map { it.id }.toSet())
-            if (saved.activeTabId != 0L) activate(saved.activeTabId) else newTab() // the current workspace has no tab
+            val keep = saved.tabs.map { it.id }.toSet()
+            persist.launch { sessionStore.pruneTabStates(keep) }
+            when {
+                // Safe start: the tabs stay in the list (asleep, they load their URL when tapped), a start page in front.
+                announceSafeStart -> newTab()
+                saved.activeTabId != 0L -> activate(saved.activeTabId)
+                else -> newTab() // the current workspace has no tab
+            }
         } else {
             newTab()
         }
+        if (announceSafeStart) showMessage(str(R.string.safe_start_message))
+        // The last run ended with a crash: offer the report once (it stays in Settings -> About). Not while the safe
+        // start message is up: the report stays unseen and is offered at the next launch.
+        if (!announceSafeStart) viewModelScope.launch {
+            val unseen = withContext(Dispatchers.IO) { com.voluene.monobrowser.util.CrashRecorder.takeUnseen(app) }
+            if (unseen) showMessage(str(R.string.crash_last_message), str(R.string.crash_report_action)) { shareCrashReport() }
+        }
+    }
+
+    /**
+     * The first frame is on screen: from now on WebViews may be created. Called by the Activity once per process (a
+     * second call does nothing); the active tab gets its WebView right away.
+     */
+    fun onFirstFrame() {
+        if (_webViewsReady.value) return
+        _webViewsReady.value = true
+        ensureLive(_activeTabId.value)?.onResume()
+        enforceSleepPolicy()
+    }
+
+    /** The user asked to try the system WebView again (fallback screen). */
+    fun retryWebView() {
+        _webViewProblem.value = null
+        ensureLive(_activeTabId.value)?.onResume()
+    }
+
+    /** The last crash report, if any (blocking file read: call from a background dispatcher). */
+    fun crashReport(): String? = com.voluene.monobrowser.util.CrashRecorder.lastReport(getApplication())
+
+    /** Shares the last crash report as text (the user picks the app: mail, messenger, notes, copy). */
+    fun shareCrashReport() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val report = withContext(Dispatchers.IO) { crashReport() } ?: return@launch
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_SUBJECT, str(R.string.crash_report_subject))
+                .putExtra(android.content.Intent.EXTRA_TEXT, report)
+            val chooser = android.content.Intent.createChooser(send, str(R.string.crash_report_action))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { app.startActivity(chooser) }
+        }
+    }
+
+    fun deleteCrashReport() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) { com.voluene.monobrowser.util.CrashRecorder.deleteReport(app) }
     }
 
     // --- Tab list ---
@@ -427,6 +775,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         /** No URL at all, not even the homepage (a window a page is about to load into). */
         blank: Boolean = false,
     ): Long {
+        // First private tab of a private session on a WebView without profiles: say that data is shared.
+        if (isPrivate && !privateProfilesSupported && _tabs.value.none { it.isPrivate } && _glance.value?.isPrivate != true) {
+            _privateWarning.value = true
+        }
         val workspace = workspaceId.takeIf { id -> _workspaces.value.any { it.id == id } } ?: WorkspaceOps.MAIN_ID
         val target = if (blank) null else url ?: settingsFile.value.newTabUrl
         if (background) {
@@ -512,12 +864,20 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _loadProgress.update { it - id }
         webMedia.clear(id)
         pendingBlocked.remove(id)
+        _blocked.update { it - id }
+        capturedAt.remove(id)
+        pendingStates.remove(id)
+        staleStates.remove(id)
+        deferredLoads.remove(id)
+        restoring.remove(id)
         webViews.remove(id)?.let { destroy(it, closing.isPrivate) }
         lastUsed.remove(id)
         activations.remove(id)
         activationUrls.remove(id)
         errorUrls.remove(id)
-        sessionStore.deleteTabState(id)
+        forgetPageState(id)
+        _audible.update { it - id }
+        persist.launch { sessionStore.deleteTabState(id) }
         val remaining = _tabs.value.filterNot { it.id == id }
         _tabs.value = remaining
         if (activeByWorkspace[closing.workspaceId] == id) activeByWorkspace.remove(closing.workspaceId)
@@ -551,19 +911,41 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             id = nextId++, url = last.tab.url, title = last.tab.title, workspaceId = workspace, sleeping = true,
             desktopMode = last.desktopMode,
         )
-        _tabs.update { list -> list.toMutableList().apply { add(last.index.coerceIn(0, size), tab) } }
+        _tabs.update { list -> TabOrder.normalize(list.toMutableList().apply { add(last.index.coerceIn(0, size), tab) }) }
         if (last.wasActive) activate(tab.id) else schedulePersist()
         return true
     }
 
-    /** Closes every tab of a workspace; it is left with one fresh blank tab. */
-    fun closeAllTabs(workspaceId: String = _currentWorkspaceId.value) {
-        val ids = WorkspaceTabs.inWorkspace(_tabs.value, workspaceId).map { it.id }
+    /**
+     * Closes every tab of a workspace except the pinned ones; a workspace left without tabs gets one fresh blank tab.
+     * [includePinned]: pinned tabs too ("Clear data on exit").
+     */
+    fun closeAllTabs(workspaceId: String = _currentWorkspaceId.value, includePinned: Boolean = false) {
+        val own = WorkspaceTabs.inWorkspace(_tabs.value, workspaceId)
+        val ids = own.filter { includePinned || !it.pinned }.map { it.id }
         if (ids.isEmpty()) return
+        if (ids.size < own.size) {
+            // Pinned tabs stay: the active one of them (or the first) is shown, no new tab is needed.
+            if (_activeTabId.value in ids) activate(own.first { it.id !in ids }.id)
+            ids.forEach(::closeTab)
+            lastClosed = null
+            return
+        }
         // A fresh tab first: closing the active tab would otherwise wake every neighbour in turn.
         if (_activeTabId.value in ids || _currentWorkspaceId.value == workspaceId) newTab(workspaceId = workspaceId)
         ids.forEach(::closeTab)
         lastClosed = null
+    }
+
+    /** "Open all in tabs" (a bookmark folder): background tabs in the current workspace, asleep until shown. */
+    fun openInBackground(urls: List<String>) {
+        val web = urls.filter(UrlUtils::isHttpUrl)
+        if (web.isEmpty()) return
+        val first = web.map { url -> newTab(url = url, background = true) }.first()
+        showMessage(
+            getApplication<Application>().resources.getQuantityString(R.plurals.tabs_opened_background, web.size, web.size),
+            str(R.string.message_switch),
+        ) { switchTo(first) }
     }
 
     /** Re-opens the most recently closed normal tab. Returns false when there is none. */
@@ -586,6 +968,88 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun setNeverSleep(id: Long, value: Boolean) {
         update(id) { it.copy(neverSleep = value) }
         schedulePersist()
+    }
+
+    // --- Pinned tabs and order ---
+
+    /** Pins / unpins a tab: pinned tabs come first in their workspace and are never put to sleep. */
+    fun setPinned(id: Long, pinned: Boolean) {
+        _tabs.update { TabOrder.setPinned(it, id, pinned) }
+        schedulePersist()
+    }
+
+    /** Drag to reorder in the tab switcher: [id] takes the place of [targetId] (same workspace, same pinned group). */
+    fun moveTab(id: Long, targetId: Long): Boolean {
+        val before = _tabs.value
+        val after = TabOrder.move(before, id, targetId)
+        if (after === before) return false
+        _tabs.value = after
+        schedulePersist()
+        return true
+    }
+
+    // --- Sound ---
+
+    /** Mutes / unmutes a tab (kept while the page changes, until unmuted or closed; not saved). */
+    fun setMuted(id: Long, muted: Boolean) {
+        update(id) { it.copy(muted = muted) }
+        webViews[id]?.let { applyMute(id, it, muted) }
+    }
+
+    /**
+     * WebViewCompat.setAudioMuted where the WebView supports it (the whole tab, whatever the page does); otherwise
+     * every media element of the page is muted by the media script (see WebMediaHub.SCRIPT, `__monoMute`), applied
+     * again to each new page ([onPageCommitVisible], [onPageFinished]).
+     */
+    private fun applyMute(tabId: Long, webView: WebView, muted: Boolean) {
+        if (WebViewSupport.has(WebViewFeature.MUTE_AUDIO)) {
+            val done = runCatching { WebViewCompat.setAudioMuted(webView, muted) }.isSuccess
+            if (done) return
+        }
+        syncMuteScript(tabId, webView, muted)
+        if (muted || webView.url != null) {
+            runCatching { webView.evaluateJavascript(com.voluene.monobrowser.media.WebMediaHub.muteCall(muted), null) }
+        }
+    }
+
+    /**
+     * Fallback mute with document-start scripts: every new page of a muted tab is muted from its start (after the media
+     * script, which is added first), not only once it has loaded.
+     */
+    private val muteScripts = HashMap<Long, Pair<WebView, androidx.webkit.ScriptHandler>>()
+
+    private fun syncMuteScript(tabId: Long, webView: WebView, muted: Boolean) {
+        val current = muteScripts[tabId]
+        if (current != null && (!muted || current.first !== webView)) {
+            muteScripts.remove(tabId)
+            if (current.first === webView) runCatching { current.second.remove() }
+        }
+        if (!muted || muteScripts[tabId] != null || !WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        runCatching {
+            WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.media.WebMediaHub.muteCall(true), setOf("*"))
+        }.getOrNull()?.let { muteScripts[tabId] = webView to it }
+    }
+
+    /** Without document-start scripts the media script is put in by hand (it ignores a second run), then the mute. */
+    private fun reapplyFallbackMute(tabId: Long) {
+        if (tab(tabId)?.muted != true || nativeMute) return
+        val webView = webViews[tabId] ?: return
+        if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { webView.evaluateJavascript(com.voluene.monobrowser.media.WebMediaHub.SCRIPT, null) }
+        }
+        applyMute(tabId, webView, true)
+    }
+
+    private val nativeMute: Boolean get() = WebViewSupport.has(WebViewFeature.MUTE_AUDIO)
+
+    /** Drops what a tab's page left behind (zoom tracking, warning pages, HTTPS-Only state). */
+    private fun forgetPageState(id: Long) {
+        pageZoom.remove(id)
+        zoomSaves.remove(id)?.let(mainHandler::removeCallbacks)
+        muteScripts.remove(id)
+        interstitials.remove(id)
+        upgradedLoads.remove(id)
+        lastMainRequest.remove(id)
     }
 
     private fun activate(id: Long) {
@@ -618,8 +1082,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun cleanUrl(url: String): String = if (settingsFile.value.stripTracking) TrackingParams.clean(url) else url
 
     fun navigate(id: Long, input: String) {
-        val url = UrlUtils.resolveInput(input, settingsFile.value.searchTemplate)?.let(::cleanUrl) ?: return
+        val resolved = UrlUtils.resolveInput(input, settingsFile.value.searchTemplate)?.let(::cleanUrl) ?: return
+        val upgraded = httpsUpgrade(id, resolved)
+        val url = upgraded ?: resolved
+        if (upgraded != null) upgradedLoads[id] = resolved else upgradedLoads.remove(id)
+        interstitials.remove(id)
+        lastMainRequest[id] = url
         errorUrls.remove(id)
+        if (tab(id)?.pageGone.let { it != null && it != PageGone.NONE }) {
+            // The page's renderer died: any navigation gets a new WebView for the new URL (nothing to restore).
+            update(id) { it.copy(pageGone = PageGone.NONE) }
+            staleStates.add(id)
+        }
+        restoring.remove(id) // a navigation wins over a saved state still being read
+        if (!_webViewsReady.value && webViews[id] == null) {
+            // Before the first frame (app start, a link from another app): loaded when the tab gets its WebView.
+            deferredLoads[id] = url
+            update(id) { it.copy(url = url) }
+            markActivation(id, url)
+            return
+        }
         val webView = ensureLive(id, restore = false)
         applyPageTheme(id, url) // before the load: the new page must start with the right colour scheme
         markActivation(id, url) // typed by the user: a short link that redirects to an app may ask
@@ -682,13 +1164,25 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun stop(id: Long) { webViews[id]?.stopLoading() }
 
     fun reload(id: Long) {
+        val gone = tab(id)
+        if (gone != null && gone.pageGone != PageGone.NONE) {
+            // The page's renderer died: a new WebView loads the page again (no saved state, it may be older).
+            update(id) { it.copy(pageGone = PageGone.NONE) }
+            staleStates.add(id)
+            ensureLive(id)?.onResume()
+            return
+        }
+        val webView = webViews[id] ?: return
+        // An error or warning page: its address again, through HTTPS-Only (a warning page names the http address).
         val failed = errorUrls.remove(id)
         if (failed != null) {
-            applyPageTheme(id, failed)
-            webViews[id]?.loadUrl(failed)
-        } else {
-            webViews[id]?.reload()
+            interstitials.remove(id)
+            loadMain(id, webView, failed)
+            return
         }
+        // An http page (HTTPS-Only turned on since it loaded): reloaded over https, never silently over http.
+        val current = webView.url
+        if (current != null && httpsUpgrade(id, current) != null) loadMain(id, webView, current) else webView.reload()
     }
 
     override fun retryFailedLoad(tabId: Long) = reload(tabId)
@@ -749,27 +1243,103 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     private fun ensureLive(id: Long, restore: Boolean = true): WebView? {
         webViews[id]?.let { return it }
+        // Not before the first frame, not while the system WebView is broken, not for a page whose renderer died.
+        if (!_webViewsReady.value || _webViewProblem.value != null) return null
         val tab = _tabs.value.firstOrNull { it.id == id } ?: return null
-        val webView = createWebView(tab)
+        if (tab.pageGone != PageGone.NONE) return null
+        val webView = createWebView(tab) ?: return null
         webViews[id] = webView
         update(id) { it.copy(sleeping = false) }
-        if (restore && !tab.isPrivate) {
-            val state = sessionStore.readTabState(id)?.let(WebViewState::toBundle)
-            val restored = state?.let { webView.restoreState(it) }
-            if (restored != null) {
-                onNavState(id, webView.url, webView.canGoBack(), webView.canGoForward())
-            } else if (tab.url.isNotBlank()) {
-                webView.loadUrl(tab.url)
+        val deferred = deferredLoads.remove(id)
+        val stale = staleStates.remove(id)
+        if (deferred != null) {
+            loadMain(id, webView, deferred)
+        } else if (restore && !tab.isPrivate) {
+            val fresh = if (stale || restoreDisabled) null else pendingStates[id]
+            when {
+                stale || restoreDisabled -> loadTabUrl(id, webView)
+                // Captured moments ago and still being written: restore from memory right away.
+                fresh != null -> if (restoreFrom(id, webView, fresh)) onRestored(id, webView) else loadTabUrl(id, webView)
+                // Only a tab that was asleep can have a state on disk; a new (blank / window.open) tab loads itself.
+                tab.sleeping && tab.url.isNotBlank() -> restoreFromDisk(id, webView)
+                else -> loadTabUrl(id, webView)
             }
+        } else if (restore && stale && tab.url.isNotBlank()) {
+            // A private tab whose renderer died (nothing saved to restore): load the page again.
+            loadMain(id, webView, tab.url)
         }
         return webView
+    }
+
+    /** A woken tab without a state to restore loads its URL. */
+    private fun loadTabUrl(id: Long, webView: WebView) {
+        val saved = tab(id)?.url?.takeIf { it.isNotBlank() } ?: return
+        loadMain(id, webView, saved)
+    }
+
+    /**
+     * Every main-frame load the app starts goes through here (WebView.loadUrl skips shouldOverrideUrlLoading, so
+     * nothing else would upgrade it): HTTPS-Only upgrades an http address, the request is remembered, and the page
+     * theme of the target applies before it starts.
+     */
+    private fun loadMain(id: Long, webView: WebView, url: String) {
+        val upgraded = httpsUpgrade(id, url)
+        if (upgraded != null) upgradedLoads[id] = url
+        val target = upgraded ?: url
+        lastMainRequest[id] = target
+        applyPageTheme(id, target)
+        webView.loadUrl(target)
+    }
+
+    /** [loadMain] in the tab's WebView; false when the tab has none. */
+    private fun loadMain(id: Long, url: String): Boolean {
+        val webView = webViews[id] ?: return false
+        loadMain(id, webView, url)
+        return true
+    }
+
+    private fun onRestored(id: Long, webView: WebView) =
+        onNavState(id, webView.url, webView.canGoBack(), webView.canGoForward())
+
+    /**
+     * Restores a sleeping tab's back/forward list from a flattened state (main thread: a fresh Bundle per restore). A
+     * blob the installed WebView rejects (written by another provider version, cut short by a kill) is deleted and the
+     * tab loads its URL instead: one bad blob must not make every launch crash on the same tab.
+     */
+    private fun restoreFrom(id: Long, webView: WebView, bytes: ByteArray): Boolean {
+        val bundle = WebViewState.toBundle(bytes)
+        if (bundle != null && WebViewState.restore(webView, bundle)) return true
+        android.util.Log.w(TAG, "discarding saved state of tab $id (rejected by the WebView)")
+        pendingStates.remove(id, bytes)
+        persist.launch { sessionStore.deleteTabState(id) }
+        return false
+    }
+
+    /**
+     * The state file is read on the blob lane (after any write still queued there, so it is never older than what was
+     * saved), then restored on the main thread; the tab shows as loading meanwhile. A navigation, sleep, close or
+     * renderer death in between supersedes the read.
+     */
+    private fun restoreFromDisk(id: Long, webView: WebView) {
+        restoring[id] = webView
+        update(id) { it.copy(progress = 0) }
+        viewModelScope.launch {
+            val bytes = persist.async { sessionStore.readTabState(id) }.await()
+            if (restoring[id] !== webView || webViews[id] !== webView) return@launch
+            restoring.remove(id)
+            update(id) { it.copy(progress = 100) } // the WebView's own callbacks report the load from here on
+            if (bytes != null && restoreFrom(id, webView, bytes)) onRestored(id, webView) else loadTabUrl(id, webView)
+        }
     }
 
     private fun sleep(id: Long) {
         val webView = webViews.remove(id) ?: return
         webMedia.clear(id)
+        _audible.update { it - id }
+        pageZoom.remove(id)
         val tab = _tabs.value.firstOrNull { it.id == id }
         if (tab != null && !tab.isPrivate) saveTabState(id, webView)
+        restoring.remove(id)
         cancelDialogsOf(id)
         destroy(webView, wasPrivate = false)
         update(id) { it.copy(sleeping = true, progress = 100) }
@@ -779,23 +1349,113 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val active = _activeTabId.value
         val live = webViews.keys.mapNotNull { id ->
             val tab = _tabs.value.firstOrNull { it.id == id } ?: return@mapNotNull null
-            LiveTab(id, lastUsed[id] ?: 0L, id == active, protected = tab.neverSleep || tab.isPrivate || id == _floating.value)
+            LiveTab(id, lastUsed[id] ?: 0L, id == active, protected = tab.neverSleep || tab.pinned || tab.isPrivate || id == _floating.value)
         }
-        SleepPolicy.pickVictims(live).forEach(::sleep)
+        SleepPolicy.pickVictims(live, maxLive).forEach(::sleep)
     }
 
+    /**
+     * `WebView.saveState` and flattening it run on the main thread (a WebView call, then a memory copy; the Bundle is
+     * never handed to another thread), the file write (no fsync, it is a cache) on the blob lane: a tab switch never
+     * waits for storage.
+     */
     private fun saveTabState(id: Long, webView: WebView) {
-        WebViewState.capture(webView)?.let { sessionStore.writeTabState(id, it) }
+        if (restoring[id] === webView) return // its saved state has not even been applied yet: keep it
+        val bytes = WebViewState.capture(webView)
+        staleStates.remove(id)
+        if (bytes == null) {
+            // Nothing could be saved: an older blob must not come back with an older page.
+            pendingStates.remove(id)
+            persist.launch { sessionStore.deleteTabState(id) }
+            return
+        }
+        pendingStates[id] = bytes
+        persist.launch {
+            sessionStore.writeTabState(id, bytes)
+            pendingStates.remove(id, bytes)
+        }
+    }
+
+    /**
+     * A tab's renderer process died ([MonoWebViewClient.onRenderProcessGone]). Its WebView is unusable: it is dropped
+     * here (the app must survive). A tab on screen shows "page closed, reload"; others just sleep and load their URL
+     * when shown again. Nothing is recreated automatically, so a renderer that keeps dying cannot loop.
+     */
+    override fun onRendererGone(tabId: Long, didCrash: Boolean) {
+        val webView = webViews.remove(tabId) ?: return
+        android.util.Log.w(TAG, "renderer of tab $tabId gone (crash=$didCrash)")
+        val inPictureInPicture = _pictureInPicture.value && (_floating.value == tabId || webMedia.state.value?.tabId == tabId)
+        webMedia.clear(tabId)
+        cancelDialogsOf(tabId)
+        if (_fullScreen.value?.tabId == tabId) _fullScreen.value = null
+        if (_floating.value == tabId) {
+            _floating.value = null
+            floatingCopy = null // the copy below stays an ordinary tab
+        }
+        if (floatingCopy == tabId) floatingCopy = null
+        if (inPictureInPicture) _pictureInPicture.value = false // nothing left to show in the floating window
+        _loadProgress.update { it - tabId }
+        _audible.update { it - tabId }
+        pageZoom.remove(tabId)
+        pendingBlocked.remove(tabId)
+        _blocked.update { it - tabId }
+        pendingStates.remove(tabId)
+        restoring.remove(tabId)
+        pageContexts.remove(webView)
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        runCatching { webView.destroy() }
+        if (_glance.value?.id == tabId) {
+            closeGlance()
+            return
+        }
+        // Whatever state was saved for it is older than the page it showed.
+        staleStates.add(tabId)
+        persist.launch { sessionStore.deleteTabState(tabId) }
+        val shown = tabId == _activeTabId.value
+        val gone = if (didCrash) PageGone.CRASHED else PageGone.KILLED
+        // No history any more: system Back must not be swallowed by a page that cannot go back (it closes / leaves).
+        update(tabId) {
+            it.copy(sleeping = true, progress = 100, canGoBack = false, canGoForward = false, pageGone = if (shown) gone else PageGone.NONE)
+        }
+    }
+
+    /**
+     * A new WebView for [tab], or null when the system WebView cannot be created (missing, disabled, being updated):
+     * [webViewProblem] then explains it on screen instead of the app crashing at every launch.
+     */
+    private fun createWebView(tab: Tab): WebView? {
+        val pageContext = PageThemeContext(getApplication())
+        val webView = try {
+            pageContext.dark = isPageDark(tab.isPrivate, tab.url)
+            MonoWebView(pageContext)
+        } catch (t: Throwable) {
+            android.util.Log.e(TAG, "WebView unavailable", t)
+            _webViewProblem.value = WebViewProblem(
+                missing = WebViewSupport.providerMissing(t),
+                detail = listOfNotNull(WebViewSupport.providerDescription(), t.toString()).joinToString("\n"),
+            )
+            return null
+        }
+        return try {
+            configureWebView(tab, webView, pageContext)
+            webView
+        } catch (t: Throwable) {
+            android.util.Log.e(TAG, "WebView setup failed", t)
+            pageContexts.remove(webView)
+            runCatching { webView.destroy() }
+            // The WebView itself was created: the provider is there, this is a failure to retry, not a missing app.
+            _webViewProblem.value = WebViewProblem(
+                missing = false, detail = listOfNotNull(WebViewSupport.providerDescription(), t.toString()).joinToString("\n"),
+            )
+            null
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(tab: Tab): WebView {
+    private fun configureWebView(tab: Tab, webView: MonoWebView, pageContext: PageThemeContext) {
         // Application context: the WebView outlives the Activity (config changes are handled manually).
         // Dialogs, file choosers and permission requests are routed through [TabUi] / [host] instead.
         // The page theme (prefers-color-scheme) comes from the theme of this context, not from the browser UI.
-        val pageContext = PageThemeContext(getApplication())
-        pageContext.dark = isPageDark(tab.isPrivate, tab.url)
-        val webView = MonoWebView(pageContext)
         pageContexts[webView] = pageContext
         webView.onUserTap = { markActivation(tab.id) }
         webView.keepPlayingInBackground = {
@@ -816,7 +1476,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            textZoom = settingsFile.value.textZoom
+            textZoom = siteTextZoom(tab.isPrivate, tab.url)
             // Pinch-to-zoom without the old on-screen +/- buttons.
             setSupportZoom(true)
             builtInZoomControls = true
@@ -830,12 +1490,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         applyPageTheme(webView, pageContext, pageContext.dark, force = true)
         // Renderers of tabs that are not on screen get a lower priority (the system may reclaim them first).
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
-        webView.webViewClient = MonoWebViewClient(tab.id, adBlocker, this, this)
+        webView.webViewClient = MonoWebViewClient(tab.id, adBlocker, this, this, if (tab.isPrivate) null else monoApp.blockStats)
         adBlocker.attach(webView) // adblock: cosmetic
         webView.webChromeClient = MonoWebChromeClient(tab.id, this, this)
         webView.addJavascriptInterface(BlobBridge(tab.id), BlobDownload.BRIDGE)
         webView.addJavascriptInterface(MediaBridge(tab.id), com.voluene.monobrowser.media.WebMediaHub.BRIDGE)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching { WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.media.WebMediaHub.SCRIPT, setOf("*")) }
         }
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -843,9 +1503,89 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
         webView.setOnLongClickListener { handleLongPress(tab.id, webView) }
+        webView.onSecondaryClick = { handleMouseLink(tab.id, webView, background = false) }
+        webView.onMiddleClick = { handleMouseLink(tab.id, webView, background = true) }
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
-        return webView
+        if (tab.muted) applyMute(tab.id, webView, true)
+        applyUserscripts(tab.isPrivate, webView)
     }
+
+    // --- Userscripts ---
+
+    val userscripts = monoApp.userscripts
+
+    /** Document-start registrations of userscripts per WebView (removed and re-added when the scripts change). */
+    private val userscriptHandlers = java.util.IdentityHashMap<WebView, List<androidx.webkit.ScriptHandler>>()
+
+    private fun userscriptsAllowed(isPrivate: Boolean) = !isPrivate || settingsFile.value.userscriptsInPrivate
+
+    /** (Re)registers the enabled userscripts on [webView]; they apply from its next page on. */
+    private fun applyUserscripts(isPrivate: Boolean, webView: WebView) {
+        userscriptHandlers.remove(webView)?.forEach { runCatching { it.remove() } }
+        if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT) || !userscriptsAllowed(isPrivate)) return
+        val handlers = userscripts.enabled().mapNotNull { (script, source) ->
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(script, source), setOf("*"))
+            }.getOrNull()
+        }
+        if (handlers.isNotEmpty()) userscriptHandlers[webView] = handlers
+    }
+
+    /**
+     * Without document-start scripts: every enabled script whose patterns match runs once the page has loaded (each
+     * script's wrapper still waits for its `@run-at`, and runs at most once per document).
+     */
+    private fun runFallbackUserscripts(tabId: Long, url: String) {
+        if (WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val isPrivate = tab(tabId)?.isPrivate ?: (_glance.value?.takeIf { it.id == tabId }?.isPrivate == true)
+        if (!userscriptsAllowed(isPrivate) || tabId in errorUrls) return
+        val webView = webViews[tabId] ?: return
+        userscripts.enabled().filter { (s, _) -> com.voluene.monobrowser.userscripts.MatchPattern.applies(s.meta, url) }.forEach { (s, source) ->
+            runCatching { webView.evaluateJavascript(com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(s, source), null) }
+        }
+    }
+
+    private fun reapplyUserscripts() {
+        webViews.forEach { (id, webView) ->
+            val isPrivate = tab(id)?.isPrivate ?: (_glance.value?.takeIf { it.id == id }?.isPrivate == true)
+            applyUserscripts(isPrivate, webView)
+        }
+    }
+
+    /** Adds a script from text (pasted or read from a file); false when it is not a userscript. */
+    fun addUserscript(source: String): Boolean {
+        val added = userscripts.add(source) != null
+        toast(if (added) R.string.userscript_added else R.string.userscript_invalid)
+        return added
+    }
+
+    /** Reads a `.user.js` picked with the system file picker (off the main thread), then adds it. */
+    fun addUserscriptFrom(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readNBytesCompat(com.voluene.monobrowser.userscripts.UserscriptParser.MAX_SOURCE_CHARS * 2 + 1)
+                        if (bytes.size > com.voluene.monobrowser.userscripts.UserscriptParser.MAX_SOURCE_CHARS * 2) null else String(bytes, Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (text == null) toast(R.string.userscript_invalid) else addUserscript(text)
+        }
+    }
+
+    fun setUserscriptEnabled(id: String, enabled: Boolean) = userscripts.setEnabled(id, enabled)
+
+    /** Saves the user's own adblock rules (off the main thread) and rebuilds the engine with them. */
+    fun saveUserRules(text: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { adBlocker.writeUserRules(text) }
+            toast(if (ok) R.string.adblock_rules_saved else R.string.adblock_rules_failed)
+        }
+    }
+
+    fun removeUserscript(id: String) = userscripts.remove(id)
 
     /** The WebView's own (mobile) user agent; never read from a WebView that may already be in desktop mode. */
     private val mobileUserAgent: String by lazy { WebSettings.getDefaultUserAgent(getApplication()) }
@@ -873,7 +1613,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     private val privateProfilesSupported: Boolean
-        get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        get() = WebViewSupport.has(WebViewFeature.MULTI_PROFILE)
 
     private fun destroy(webView: WebView, wasPrivate: Boolean) {
         if (wasPrivate && !privateProfilesSupported) {
@@ -882,28 +1622,256 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             webView.clearFormData()
         }
         pageContexts.remove(webView)
+        userscriptHandlers.remove(webView)
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
     }
 
     /** Called after the last private tab is closed. */
     private fun clearPrivateData() {
+        privateSessionEnded()
         siteThemes.clearPrivate()
+        privateSiteZoom = null
+        privateHttpsExceptions.clear()
+        privateCertExceptions.clear()
         if (privateProfilesSupported) {
             // Deleting a profile requires that no WebView uses it (all private WebViews are destroyed by now).
             runCatching { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE) }
         }
-        // else: TODO cookies/storage of the fallback cannot be cleared without touching normal tabs.
+        else if (settingsFile.value.privateClearShared) {
+            // No separate profile: private tabs shared the cookie jar and storage with normal tabs. The user chose to
+            // delete ALL of it when the private session ends (signs out of sites in normal tabs as well).
+            clearSharedWebData()
+        }
     }
 
+    /** All cookies and site storage of the shared (default) WebView profile. */
+    private fun clearSharedWebData() {
+        // Exit ends the process once this has flushed (MonoApp.endAfterExit waits for it).
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        monoApp.exitWaits.removeAll { it.isCompleted }
+        monoApp.exitWaits += done
+        runCatching {
+            CookieManager.getInstance().removeAllCookies {
+                runCatching { CookieManager.getInstance().flush() }
+                done.complete(Unit)
+            }
+        }.onFailure { done.complete(Unit) }
+        runCatching { WebStorage.getInstance().deleteAllData() }
+    }
+
+    /** Opening a private tab on a WebView without profiles: the user is told once per private session (see [privateWarning]). */
+    private val _privateWarning = MutableStateFlow(false)
+    val privateWarning: StateFlow<Boolean> = _privateWarning.asStateFlow()
+
+    fun dismissPrivateWarning() { _privateWarning.value = false }
+
+    /** Private tabs share cookies/storage with normal tabs (old WebView without MULTI_PROFILE). */
+    val privateTabsShareData: Boolean get() = !privateProfilesSupported
+
     override fun onCleared() {
+        cleared = true
+        if (com.voluene.monobrowser.BuildConfig.DEBUG) android.util.Log.d("MonoExit", "TabManager.onCleared")
         runCatching { getApplication<Application>().unregisterReceiver(downloadReceiver) }
         if (webMedia.control === this) webMedia.control = null
+        if (monoApp.exitCleaner === exitCleaner) monoApp.exitCleaner = null
         flush()
-        webViews.values.forEach { it.destroy() }
+        val privateIds = _tabs.value.filter { it.isPrivate }.map { it.id }.toSet() + listOfNotNull(_glance.value?.takeIf { it.isPrivate }?.id)
+        val hadPrivate = privateIds.isNotEmpty()
+        // Like closing a tab: detached from its parent first, then destroyed (a still-parented WebView left Chromium's
+        // memory callbacks half torn down; the process crashed in WebView's onTrimMemory ~1 s after Exit).
+        val live = webViews.toList()
         webViews.clear()
+        live.forEach { (id, webView) -> runCatching { destroy(webView, id in privateIds) } }
         pageContexts.clear()
+        // Private tabs are never kept: their cookies and storage go with them.
+        if (hadPrivate && privateProfilesSupported) runCatching { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE) }
+        if (hadPrivate && !privateProfilesSupported && settingsFile.value.privateClearShared) clearSharedWebData()
         history.close()
+    }
+
+    // --- Full backup (Settings → Sync and backup) ---
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    /**
+     * Writes a full backup to [uri] (picked with the system "create document" dialog): settings, workspaces and tabs
+     * (no WebView state), bookmarks, notes, site exceptions / themes / zoom, userscripts, adblock rules and lists, and
+     * the history when [includeHistory]. Private tabs and private-only state are never included. Snapshots are taken
+     * on the main thread, the reading and writing happens on IO.
+     */
+    fun exportBackup(uri: Uri, includeHistory: Boolean) {
+        if (_backupBusy.value) return
+        _backupBusy.value = true
+        val app = getApplication<Application>()
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull().orEmpty()
+        val settings = settingsFile.value
+        val session = snapshot()
+        val bookmarks = bookmarkFile.value
+        val zoom = siteZoomFile.value
+        val themes = siteThemes.state.value.mapValues { it.value.key }
+        val exceptions = adBlocker.exceptions.list()
+        val scripts = userscripts.export().map { (s, source) -> com.voluene.monobrowser.backup.BackupUserscript(source, s.enabled) }
+        val notesRepo = notes
+        val blocker = adBlocker
+        // Process-lived: leaving the screen (or the Activity going away) does not cut the file off half-written.
+        monoApp.backupScope.launch {
+            var tooLarge = false
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val visits = if (includeHistory) {
+                        // Its own connection: the manager's closes with it.
+                        com.voluene.monobrowser.data.HistoryDb(app).use { db ->
+                            db.search("", com.voluene.monobrowser.backup.BackupCodec.MAX_HISTORY)
+                                .map { com.voluene.monobrowser.backup.BackupVisit(it.url, it.title, it.visitedAt) }
+                        }
+                    } else null
+                    val file = com.voluene.monobrowser.backup.BackupFile(
+                        createdAt = System.currentTimeMillis(), appVersion = version,
+                        settings = com.voluene.monobrowser.backup.BackupCodec.exportSettings(settings),
+                        session = com.voluene.monobrowser.backup.BackupCodec.exportSession(session),
+                        bookmarks = com.voluene.monobrowser.backup.BackupCodec.exportBookmarks(bookmarks),
+                        history = visits,
+                        notes = notesRepo.snapshot(), // flushes pending edits first (here, on IO)
+                        adblockExceptions = exceptions,
+                        siteThemes = themes,
+                        siteZoom = com.voluene.monobrowser.backup.BackupCodec.exportSiteZoom(zoom),
+                        userscripts = scripts,
+                        adblockUserRules = blocker.readUserRules(),
+                    )
+                    // Never a file the import would refuse: too large = nothing written, the empty document removed.
+                    val bytes = com.voluene.monobrowser.backup.BackupCodec.encodeLimited(file)
+                    if (bytes == null) {
+                        tooLarge = true
+                        runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                        error("backup too large")
+                    }
+                    app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("no stream")
+                }.onFailure { android.util.Log.e(TAG, "backup export failed", it) }.isSuccess
+            }
+            _backupBusy.value = false
+            when {
+                ok -> toast(R.string.backup_exported)
+                tooLarge -> toast(R.string.backup_too_large, (com.voluene.monobrowser.backup.BackupCodec.MAX_FILE_BYTES / (1024 * 1024)).toInt())
+                else -> toast(R.string.backup_export_failed)
+            }
+        }
+    }
+
+    /**
+     * Restores a backup from [uri]. [replace]: each section in the file replaces what is here; otherwise it is merged
+     * (see [com.voluene.monobrowser.backup.BackupCodec]). Sections missing from the file are left alone. Nothing goes
+     * into private state: private tabs stay as they are, private overlays are untouched. Runs on a process-lived scope;
+     * the file is parsed and the stores are written on IO (one write per store).
+     */
+    fun importBackup(uri: Uri, replace: Boolean) {
+        if (_backupBusy.value) return
+        _backupBusy.value = true
+        val app = getApplication<Application>()
+        monoApp.backupScope.launch {
+            val read = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { com.voluene.monobrowser.backup.BackupCodec.read(it) }
+                }.getOrNull()
+            }
+            val content = (read as? com.voluene.monobrowser.backup.BackupRead.Ok)?.content
+            if (content == null) {
+                _backupBusy.value = false
+                return@launch toast(if (read is com.voluene.monobrowser.backup.BackupRead.TooNew) R.string.backup_too_new else R.string.backup_invalid)
+            }
+            val ok = runCatching { applyBackup(content, replace) }
+                .onFailure { android.util.Log.e(TAG, "backup import failed", it) }.isSuccess
+            _backupBusy.value = false
+            toast(if (ok) R.string.backup_imported else R.string.backup_import_failed)
+        }
+    }
+
+    /** onCleared ran: the tabs of this manager are gone (a backup finishing later skips them). */
+    @Volatile private var cleared = false
+
+    private suspend fun applyBackup(c: com.voluene.monobrowser.backup.BackupContent, replace: Boolean) {
+        val codec = com.voluene.monobrowser.backup.BackupCodec
+        val app = getApplication<Application>()
+        // Small state files: changed on main, written by their own background lanes.
+        c.settings?.let { incoming -> updateSettings { codec.importedSettings(it, incoming) } }
+        c.bookmarks?.let { incoming ->
+            bookmarkFile.update { ours ->
+                if (replace) incoming else com.voluene.monobrowser.data.BookmarkOps.importInto(ours, com.voluene.monobrowser.data.BookmarkOps.toPortable(incoming), System.currentTimeMillis()).data
+            }
+        }
+        if (!cleared) c.session?.let { restoreSessionFromBackup(it, replace) }
+        c.siteZoom?.let { incoming -> siteZoomFile.update { ours -> if (replace) incoming else ours.copy(sites = incoming.sites + ours.sites) } }
+        val notesRepo = notes
+        val themesStore = siteThemes
+        val blocker = adBlocker
+        val scriptStore = userscripts
+        withContext(Dispatchers.IO) {
+            c.siteThemes?.let { incoming ->
+                themesStore.importAll(incoming.mapNotNull { (host, key) -> com.voluene.monobrowser.settings.SiteTheme.fromKey(key)?.let { host to it } }.toMap(), replace)
+            }
+            c.adblockExceptions?.let { incoming -> blocker.exceptions.importAll(incoming, replace) }
+            c.userscripts?.let { incoming -> scriptStore.import(incoming.map { it.enabled to it.source }, replace) }
+            c.history?.let { incoming ->
+                com.voluene.monobrowser.data.HistoryDb(app).use { db ->
+                    if (replace) db.clear()
+                    val existing = if (replace) emptySet() else db.search("", codec.MAX_HISTORY).map { it.url to it.visitedAt }.toSet()
+                    db.insertVisits(codec.newVisits(existing, incoming).map { Triple(it.url, it.title, it.visitedAt) })
+                }
+            }
+            c.notes?.let { incoming ->
+                val ours = notesRepo.snapshot()
+                val next = if (replace) incoming else ours + codec.mergeNotes(ours, incoming) { com.voluene.monobrowser.notes.NotesStore(File(app.filesDir, "notes")).newId() }
+                notesRepo.applySynced(next.filterValues { it.isNotBlank() })
+            }
+            c.adblockUserRules?.let { theirs ->
+                blocker.writeUserRules(if (replace) theirs else codec.mergeRules(blocker.readUserRules(), theirs))
+            }
+        }
+    }
+
+    /** Workspaces and tabs from a backup: tabs arrive asleep (they load when shown); private tabs here are kept. */
+    private fun restoreSessionFromBackup(theirs: SessionData, replace: Boolean) {
+        val ours = _tabs.value.filterNot { it.isPrivate }.map { PersistedTab(it.id, it.url, it.title, false, it.neverSleep, it.workspaceId, it.desktopMode, it.pinned) }
+        // Replace: a blank tab keeps the screen while the old ones close (closing the active tab would wake its
+        // neighbours). Opened before the restored tabs get their ids (from nextId on), so no id is shared.
+        val keep: Long? = if (replace) newTab(workspaceId = WorkspaceOps.MAIN_ID, blank = true) else null
+        val (merged, added) = com.voluene.monobrowser.backup.BackupCodec.mergeSession(_workspaces.value, ours, theirs, nextId, replace)
+        val workspaces = WorkspaceOps.normalize(merged)
+        val known = workspaces.map { it.id }.toSet()
+        if (replace) {
+            _tabs.value.filter { !it.isPrivate && it.id != keep }.map { it.id }.forEach(::closeTab)
+            _workspaces.value = workspaces
+            // Private tabs of a workspace that is gone move to the main one.
+            _tabs.update { list -> list.map { if (it.workspaceId !in known) it.copy(workspaceId = WorkspaceOps.MAIN_ID) else it } }
+            activeByWorkspace.keys.retainAll(known)
+        } else {
+            _workspaces.value = workspaces
+        }
+        if (added.isNotEmpty()) {
+            nextId = maxOf(nextId, added.maxOf { it.id } + 1)
+            _tabs.update { list ->
+                TabOrder.normalize(list + added.map {
+                    Tab(id = it.id, title = it.title, url = it.url, neverSleep = it.neverSleep, sleeping = true, workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned)
+                }) { it.pinned }
+            }
+            // Replace: the restored main workspace's first tab takes over from the blank placeholder.
+            if (keep != null) {
+                val first = added.firstOrNull { it.workspaceId == WorkspaceOps.MAIN_ID } ?: added.first()
+                activate(first.id)
+                closeTab(keep)
+            }
+        }
+        if (replace) {
+            // A clean slate: the replaced tabs are not offered back as "recently closed".
+            lastClosed = null
+            _recentlyClosed.value = emptyList()
+        }
+        // The current workspace must be one that exists (the replaced list may not have it).
+        if (_currentWorkspaceId.value !in known) {
+            _currentWorkspaceId.value = tab(_activeTabId.value)?.workspaceId?.takeIf { it in known } ?: WorkspaceOps.MAIN_ID
+        }
+        schedulePersist()
     }
 
     // --- Sync (a file in the user's cloud: Google Drive, OneDrive ...) ---
@@ -970,13 +1938,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * The system is short of memory: drop the tab previews and put every tab that is not on screen to sleep (its
      * state is saved and it wakes when shown). Tabs marked "never sleep", private tabs and tabs playing media stay.
      */
+    /** `onTrimMemory`: what to give back depends on how bad it is (see [MemoryBudget.trimAction]). */
+    fun onTrimMemory(level: Int) {
+        when (MemoryBudget.trimAction(level)) {
+            MemoryBudget.Trim.NONE -> Unit
+            MemoryBudget.Trim.DROP_PREVIEWS -> {
+                _previews.value = emptyMap()
+                capturedAt.clear()
+            }
+            MemoryBudget.Trim.SLEEP_BACKGROUND -> onLowMemory()
+        }
+    }
+
     fun onLowMemory() {
+        capturedAt.clear()
         _thumbnails.value = emptyMap()
         _previews.value = emptyMap()
         val active = _activeTabId.value
         webViews.keys.toList().forEach { id ->
             val tab = _tabs.value.firstOrNull { it.id == id } ?: return@forEach
-            if (id == active || id == _floating.value || tab.neverSleep || tab.isPrivate) return@forEach
+            if (id == active || id == _floating.value || tab.neverSleep || tab.pinned || tab.isPrivate) return@forEach
             val webView = webViews[id] ?: return@forEach
             isPlayingMedia(webView) { playing -> if (!playing && id != _activeTabId.value) sleep(id) }
         }
@@ -1012,6 +1993,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         sync.sync(force = !visible)
         if (visible == appVisible) return
         appVisible = visible
+        if (!visible) {
+            if (!authenticating) backgroundSince = PrivateLock.awaySince(SystemClock.elapsedRealtime(), pipSince, pipCarry, pipEndedAt)
+        } else {
+            lockIfDue(backgroundSince)
+            backgroundSince = 0L
+        }
         val active = webViews[_activeTabId.value]
         guardPlayback(!visible || _pictureInPicture.value)
         if (visible) {
@@ -1027,7 +2014,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             isPlayingMedia(webView) { playing ->
                 anyPlaying = anyPlaying || playing
                 if (--pending == 0 && !appVisible && !anyPlaying) {
-                    active?.onPause()
+                    // The answer is asynchronous: the WebView may have been closed or destroyed (Exit) meanwhile.
+                    if (active != null && webViews.values.any { it === active }) active.onPause()
                     webViews.values.firstOrNull()?.pauseTimers()
                 }
             }
@@ -1041,7 +2029,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             .map {
                 PersistedTab(
                     it.id, errorUrls[it.id] ?: it.url, it.title, isPrivate = false, neverSleep = it.neverSleep,
-                    workspaceId = it.workspaceId, desktopMode = it.desktopMode,
+                    workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
                 )
             }
         // A private tab is not saved: fall back to the last normal tab of the same workspace, then to any normal one.
@@ -1062,17 +2050,29 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         persistJob?.cancel()
         persistJob = viewModelScope.launch {
             delay(PERSIST_DELAY_MS)
-            val data = snapshot()
-            withContext(Dispatchers.IO) { sessionStore.save(data) }
+            saveSession(snapshot())
         }
     }
 
-    /** Writes everything now (Activity stopped / ViewModel cleared): session file + WebView state of live tabs. */
+    /** Hands [data] to the session lane (and remembers it for a manager created later in this process). */
+    private fun saveSession(data: SessionData) {
+        monoApp.latestSession = data
+        sessionLane.launch { sessionStore.save(data) }
+    }
+
+    /**
+     * Saves everything now (Activity stopped / ViewModel cleared): the session and the WebView state of live tabs are
+     * captured here (cheap, in memory) and written by the background writer, which outlives this ViewModel. The process
+     * is not killed the moment `onStop` returns, so the main thread does not wait for storage (old phones' eMMC took
+     * 0.3-1 s here with an fsync per file).
+     */
     fun flush() {
         persistJob?.cancel()
+        // The session first and on its own lane: it never waits behind the tab state blobs.
+        saveSession(snapshot())
         _tabs.value.filter { !it.isPrivate }.forEach { tab -> webViews[tab.id]?.let { saveTabState(tab.id, it) } }
-        sessionStore.save(snapshot())
         notes.flush()
+        monoApp.blockStats.flush() // queued on the persist lane (the Exit drain waits for it)
     }
 
     // --- Events from WebViews (main thread, except onBlocked which may come from IO threads) ---
@@ -1085,25 +2085,46 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** A tab of the list or the glance (which has the same event plumbing but is not in the list). */
     private fun tab(id: Long): Tab? = _tabs.value.firstOrNull { it.id == id } ?: _glance.value?.takeIf { it.id == id }
 
-    override fun onNavigationRequest(tabId: Long, url: String) = applyPageTheme(tabId, url)
+    override fun onNavigationRequest(tabId: Long, url: String) {
+        lastMainRequest[tabId] = url
+        applyPageTheme(tabId, url)
+        applyTextZoom(tabId, url)
+    }
 
     override fun onPageStarted(tabId: Long, url: String) {
+        restoring.remove(tabId) // a load that started on its own wins over a saved state still being read
         applyPageTheme(tabId, url)
         if (errorUrls[tabId] != url) errorUrls.remove(tabId)
         pendingBlocked[tabId]?.set(0) // counts of the previous page
+        if (_blocked.value.containsKey(tabId)) _blocked.update { it - tabId }
         webMedia.clear(tabId) // a new page: the old one's media is gone
+        if (tabId in _audible.value) _audible.update { it - tabId }
+        applyTextZoom(tabId, url)
+        pageZoom[tabId] = PageZoom(url)
+        interstitials[tabId]?.let { if (it.url != url) interstitials.remove(tabId) }
+        // Left the upgraded site (or loaded something else): HTTPS-Only no longer watches this load.
+        upgradedLoads[tabId]?.let { http -> if (HttpsOnly.exceptionKey(http) != HttpsOnly.exceptionKey(url)) upgradedLoads.remove(tabId) }
+        val bypassed = certBypassedFor(tabId, url)
         val keepTitle = errorUrls[tabId] == url
         _loadProgress.update { it + (tabId to 0) }
-        update(tabId) { it.copy(url = url, title = if (keepTitle) it.title else "", blockedCount = 0, progress = 0, readerAvailable = false) }
+        update(tabId) {
+            it.copy(url = url, title = if (keepTitle) it.title else "", blockedCount = 0, progress = 0, readerAvailable = false, certBypassed = bypassed)
+        }
         if (tabId == _activeTabId.value) showBar()
     }
 
     override fun onPageFinished(tabId: Long, url: String) {
         update(tabId) { it.copy(url = url, progress = 100) }
-        // Without document-start scripts the media script goes in when the page has loaded.
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        // The upgraded page loaded over https: done.
+        if (tabId !in errorUrls && url.startsWith("https://", true)) upgradedLoads[tabId]?.let { if (HttpsOnly.exceptionKey(it) == HttpsOnly.exceptionKey(url)) upgradedLoads.remove(tabId) }
+        // Without document-start scripts the media script goes in when the page has loaded; the mute after it.
+        if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             webViews[tabId]?.let { runCatching { it.evaluateJavascript(com.voluene.monobrowser.media.WebMediaHub.SCRIPT, null) } }
         }
+        reapplyFallbackMute(tabId)
+        runFallbackUserscripts(tabId, url)
+        applyPageScale(tabId, url)
+        refreshCertBypassed(tabId, url)
         probeReader(tabId, url)
         val tab = tab(tabId)
         if (tab != null && !tab.isPrivate && tabId != _glance.value?.id && UrlUtils.isHttpUrl(url) && tabId !in errorUrls) {
@@ -1111,6 +2132,35 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             viewModelScope.launch(Dispatchers.IO) { runCatching { history.recordVisit(url, title) } }
         }
         schedulePersist()
+    }
+
+    /**
+     * Back / forward from the back-forward cache reports no page start: a warning or error page that is no longer shown
+     * loses its state here (its buttons must not work from another page), and "not secure" follows the page now shown.
+     */
+    override fun onHistoryUpdated(tabId: Long, url: String) {
+        if (url.startsWith("data:", ignoreCase = true)) return
+        if (errorUrls[tabId].let { it != null && it != url }) errorUrls.remove(tabId)
+        interstitials[tabId]?.let { if (it.url != url) interstitials.remove(tabId) }
+        refreshCertBypassed(tabId, url)
+    }
+
+    /**
+     * Not secure: the page is served with a certificate the user accepted on the warning page (a host that later shows
+     * a valid certificate is secure again), or it is the certificate warning page itself.
+     */
+    private fun certBypassedFor(tabId: Long, url: String): Boolean {
+        if (!url.startsWith("https://", ignoreCase = true)) return false
+        if ((interstitials[tabId] as? Interstitial.Cert)?.url == url) return true
+        val host = HostUtils.hostOfUrl(url)
+        val store = certStoreFor(tabId)
+        if (!store.hasHost(host)) return false
+        return store.isBypassed(host, certificateFingerprint(webViews[tabId]?.certificate))
+    }
+
+    private fun refreshCertBypassed(tabId: Long, url: String) {
+        val bypassed = certBypassedFor(tabId, url)
+        if (tab(tabId)?.let { it.certBypassed != bypassed } == true) update(tabId) { it.copy(certBypassed = bypassed) }
     }
 
     override fun onNavState(tabId: Long, url: String?, canGoBack: Boolean, canGoForward: Boolean) =
@@ -1154,6 +2204,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onPageCommitVisible(tabId: Long) {
         _pageVisible.tryEmit(tabId)
+        reapplyFallbackMute(tabId)
     }
 
     override fun onProgress(tabId: Long, progress: Int) {
@@ -1179,9 +2230,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val added = HashMap<Long, Int>()
         pendingBlocked.forEach { (id, counter) -> counter.getAndSet(0).takeIf { it > 0 }?.let { added[id] = it } }
         if (added.isEmpty()) return
-        _tabs.update { list -> list.map { t -> added[t.id]?.let { t.copy(blockedCount = t.blockedCount + it) } ?: t } }
-        _glance.update { g -> g?.let { added[it.id]?.let { n -> it.copy(blockedCount = it.blockedCount + n) } ?: it } }
+        _blocked.update { old -> HashMap(old).apply { added.forEach { (id, n) -> this[id] = (this[id] ?: 0) + n } } }
     }
+
+    // Kept out of the tab list (like the load progress): a flush 4x/s while a page loads must not recompose the whole
+    // screen, only the small badges that read it.
+    private val _blocked = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    /** Requests blocked on the page each tab shows. */
+    val blockedCounts: StateFlow<Map<Long, Int>> = _blocked.asStateFlow()
 
     override fun onScrolled(tabId: Long, dy: Int, scrollY: Int) {
         if (tabId != _activeTabId.value) return
@@ -1247,7 +2303,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         context.dark = dark
         webView.setBackgroundColor(if (dark) PAGE_BACKGROUND_DARK else PAGE_BACKGROUND_LIGHT)
         // The darkening flag can change without [dark] changing (the "darken pages" setting), so keep it in sync always.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        if (WebViewSupport.has(WebViewFeature.ALGORITHMIC_DARKENING)) {
             val darken = dark && settingsFile.value.darkenPages
             // Guarded: some WebView versions report the feature but throw UnsupportedOperationException.
             runCatching {
@@ -1339,7 +2395,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (closeTabs) {
             WorkspaceTabs.inWorkspace(_tabs.value, id).forEach { closeTab(it.id) }
         } else {
-            _tabs.update { WorkspaceTabs.moveAll(it, id) }
+            _tabs.update { TabOrder.normalize(WorkspaceTabs.moveAll(it, id)) }
         }
         activeByWorkspace.remove(id)
         _workspaces.value = remaining
@@ -1351,7 +2407,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val target = _workspaces.value.firstOrNull { it.id == workspaceId } ?: return
         if (tab.workspaceId == workspaceId) return
         val source = tab.workspaceId
-        _tabs.update { WorkspaceTabs.moveTab(it, tabId, workspaceId) }
+        _tabs.update { TabOrder.normalize(WorkspaceTabs.moveTab(it, tabId, workspaceId)) }
         if (activeByWorkspace[source] == tabId) activeByWorkspace.remove(source)
         if (_activeTabId.value == tabId) {
             // Stay in the source workspace: another of its tabs (or a new one) becomes active.
@@ -1364,10 +2420,16 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // --- Glance (link preview) and link menu ---
 
-    /** Long-press on a link in a page: runs the configured action. */
+    /**
+     * Long-press on a link or a picture in a page. A link runs the configured action (Glance or the link menu); a
+     * picture (also one inside a link) gets the image menu, which keeps the link's actions first.
+     */
     private fun handleLongPress(tabId: Long, webView: WebView): Boolean {
         val hit = webView.hitTestResult
-        if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return false
+        if (hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            return showImageMenu(tabId, webView, hit)
+        }
+        if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE) return false
         val fallback = hit.extra.takeIf { hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }
         // For image links `extra` is the image; the real link target comes from the focus node.
         val message = Handler(Looper.getMainLooper()) { msg ->
@@ -1376,6 +2438,57 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }.obtainMessage()
         webView.requestFocusNodeHref(message)
         return true
+    }
+
+    /** The image menu for a picture (its link, if any, is read from the focus node). False when there is no picture. */
+    private fun showImageMenu(tabId: Long, webView: WebView, hit: WebView.HitTestResult): Boolean {
+        val src = hit.extra?.trim()
+        if (hit.type == WebView.HitTestResult.IMAGE_TYPE) {
+            // content: / file: / javascript: pictures have nothing to offer.
+            if (src.isNullOrEmpty() || LinkActions.usableImage(src) == null) return false
+            _linkMenu.value = LinkMenuState("", tabId, tab(tabId)?.isPrivate == true, imageUrl = src)
+            return true
+        }
+        val message = Handler(Looper.getMainLooper()) { msg ->
+            if (webViews[tabId] === webView) {
+                val link = msg.data?.getString("url")?.trim().orEmpty()
+                val image = LinkActions.usableImage(msg.data?.getString("src")?.trim()?.takeIf { it.isNotEmpty() } ?: src)
+                if (image != null) {
+                    _linkMenu.value = LinkMenuState(link, tabId, tab(tabId)?.isPrivate == true, imageUrl = image)
+                } else if (link.isNotEmpty()) {
+                    onLinkLongPress(tabId, link)
+                }
+            }
+            true
+        }.obtainMessage()
+        webView.requestFocusNodeHref(message)
+        return true
+    }
+
+    /**
+     * Mouse on a link: the right button opens the link menu (desktop convention, whatever the long-press setting is),
+     * the middle button opens the link in a background tab. Nothing happens off a link. A right click on a picture
+     * opens the same image menu as a long-press.
+     */
+    private fun handleMouseLink(tabId: Long, webView: WebView, background: Boolean) {
+        // The tab (or Glance) may have been closed or its WebView replaced since the click.
+        if (webViews[tabId] !== webView) return
+        val hit = runCatching { webView.hitTestResult }.getOrNull() ?: return
+        if (!background && (hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
+            showImageMenu(tabId, webView, hit)
+            return
+        }
+        if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return
+        val fallback = hit.extra.takeIf { hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }
+        val message = Handler(Looper.getMainLooper()) { msg ->
+            val url = (msg.data?.getString("url") ?: fallback)?.trim()
+            if (!url.isNullOrEmpty()) {
+                if (background && UrlUtils.isHttpUrl(url)) openLink(url, tabId, background = true, forcePrivate = false)
+                else if (!background) _linkMenu.value = LinkMenuState(url, tabId, tab(tabId)?.isPrivate == true)
+            }
+            true
+        }.obtainMessage()
+        webView.requestFocusNodeHref(message)
     }
 
     fun onLinkLongPress(tabId: Long, url: String?) {
@@ -1397,8 +2510,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             LinkMenuAction.OPEN_PRIVATE -> openLink(state.url, state.sourceTabId, background = false, forcePrivate = true)
             LinkMenuAction.GLANCE -> openGlance(state.url, state.sourceTabId)
             LinkMenuAction.COPY -> copyToClipboard(state.url)
-            LinkMenuAction.SHARE -> Unit // needs an Activity context: handled by the UI
+            LinkMenuAction.SHARE, LinkMenuAction.SHARE_IMAGE -> Unit // needs an Activity context: handled by the UI
+            LinkMenuAction.SAVE_IMAGE -> state.imageUrl?.let { saveImage(state.sourceTabId, it) }
+            LinkMenuAction.OPEN_IMAGE_TAB -> state.imageUrl?.let { openLink(it, state.sourceTabId, background = false, forcePrivate = false) }
+            LinkMenuAction.OPEN_IMAGE_BACKGROUND -> state.imageUrl?.let { openLink(it, state.sourceTabId, background = true, forcePrivate = false) }
+            LinkMenuAction.COPY_IMAGE -> state.imageUrl?.let(::copyToClipboard)
         }
+    }
+
+    /**
+     * "Save image": a web image goes through the download pipeline (DownloadManager with the tab's cookies and referer,
+     * like a link download), a `data:` image is written to Downloads directly, a `blob:` one is read from the page.
+     */
+    private fun saveImage(tabId: Long, src: String) {
+        if (!LinkActions.isSavableImage(src)) return toast(R.string.download_failed)
+        val webView = webViews[tabId]
+        val mime = if (UrlUtils.isHttpUrl(src)) {
+            android.webkit.MimeTypeMap.getFileExtensionFromUrl(src)?.lowercase()
+                ?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        } else null
+        startDownload(tabId, src, webView?.settings?.userAgentString, null, mime)
     }
 
     /** New tab for a link; it lands in the workspace of the source tab and is private when the source is. */
@@ -1433,10 +2564,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         )
         _glance.value = glance
         markActivation(glance.id)
-        val webView = createWebView(glance) // same profile as the source tab, adblock attached like any tab
+        // Same profile as the source tab, adblock attached like any tab; nothing to show without a WebView.
+        val webView = createWebView(glance) ?: run { _glance.value = null; return }
         webViews[glance.id] = webView
-        applyPageTheme(glance.id, url)
-        webView.loadUrl(url)
+        loadMain(glance.id, webView, url)
     }
 
     /** The glance's WebView (null when none is open). */
@@ -1447,6 +2578,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _glance.value = null
         cancelDialogsOf(glance.id)
         webViews.remove(glance.id)?.let { destroy(it, glance.isPrivate) }
+        pendingBlocked.remove(glance.id)
+        _blocked.update { it - glance.id }
         errorUrls.remove(glance.id)
         activations.remove(glance.id)
         activationUrls.remove(glance.id)
@@ -1497,7 +2630,15 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val certificateIssuer: String?,
         val certificateValidUntil: Long?,
         val permissions: List<SitePermissionStore.Decision>,
-    )
+        /** Text size of this site (percent) and the default; the remembered pinch zoom factor, if any. */
+        val textZoom: Int = 100,
+        val defaultTextZoom: Int = 100,
+        val pageScale: Float? = null,
+        /** The page was opened past a certificate warning ("Proceed anyway"). */
+        val certBypassed: Boolean = false,
+    ) {
+        val hasSiteZoom: Boolean get() = textZoom != defaultTextZoom || pageScale != null
+    }
 
     fun siteInfo(tabId: Long): SiteInfo? {
         val tab = tab(tabId) ?: return null
@@ -1507,10 +2648,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         return SiteInfo(
             origin = origin,
             host = SitePermissionStore.hostOf(origin).removePrefix("www."),
-            secure = origin.startsWith("https://"),
+            secure = origin.startsWith("https://") && !tab.certBypassed,
             certificateIssuer = certificate?.issuedBy?.let { it.oName.ifBlank { it.cName } }?.ifBlank { null },
             certificateValidUntil = certificate?.validNotAfterDate?.time,
             permissions = storeFor(tabId).decisionsFor(origin),
+            textZoom = siteTextZoom(tab.isPrivate, url),
+            defaultTextZoom = settingsFile.value.textZoom,
+            pageScale = zoomFor(tab.isPrivate).let { com.voluene.monobrowser.settings.SiteZoom.lookup(it, url)?.pageScale },
+            certBypassed = tab.certBypassed,
         )
     }
 
@@ -1524,6 +2669,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val counts = runCatching { history.mostVisited(since) }.getOrDefault(emptyList())
         val pinned = settingsFile.value.pinnedSites.mapNotNull { p -> TopSites.hostKey(p.url)?.let { TopSite(p.url, p.title, it) } }
         return TopSites.merge(pinned, TopSites.pick(counts, settingsFile.value.hiddenTopSites.toSet(), limit))
+    }
+
+    /** Pages (distinct addresses) visited since local midnight (blocking IO: call from a background dispatcher). */
+    fun pagesVisitedToday(): Int {
+        val now = System.currentTimeMillis()
+        return runCatching { history.distinctPagesSince(com.voluene.monobrowser.adblock.BlockDays.startOfDay(now, java.time.ZoneId.systemDefault())) }.getOrDefault(0)
     }
 
     /** Removes a site from the start page (it comes back only after "Restore removed sites"). */
@@ -1556,8 +2707,45 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.evaluateJavascript(Reader.SCRIPT) { raw -> onResult(Reader.parse(raw)) }
     }
 
+    /**
+     * Read aloud for any page (menu): the article reader view would show, else the page's visible text, through the
+     * read-aloud player (media notification, lock screen, Now Bar). A private page's title never reaches the notification.
+     */
+    fun readAloudPage(tabId: Long) {
+        val webView = webViews[tabId]
+        val tab = tab(tabId)
+        if (webView == null || tab == null || !UrlUtils.isHttpUrl(tab.url) || tabId in errorUrls) return toast(R.string.read_aloud_unavailable)
+        fun speak(article: ReaderArticle) {
+            readAloud(tab, article, 0)
+            showMessage(str(R.string.read_aloud_started), str(R.string.read_aloud_stop)) { monoApp.readAloud.stop() }
+        }
+        runCatching {
+            webView.evaluateJavascript(Reader.SCRIPT) { raw ->
+                val article = Reader.parse(raw)
+                if (article != null) return@evaluateJavascript speak(article)
+                if (webViews[tabId] !== webView) return@evaluateJavascript
+                webView.evaluateJavascript(Reader.TEXT_SCRIPT) { text ->
+                    Reader.parseAny(text)?.let(::speak) ?: toast(R.string.read_aloud_unavailable)
+                }
+            }
+        }.onFailure { toast(R.string.read_aloud_unavailable) }
+    }
+
+    /**
+     * Every read-aloud start (menu, reader view): an article of a live private tab is marked private (title and site
+     * never reach the media notification, lock screen, Now Bar or watch; it does not play while private tabs are
+     * locked). [tab] null = a saved (offline) article, which is not private.
+     */
+    fun readAloud(tab: Tab?, article: ReaderArticle, from: Int) {
+        val player = monoApp.readAloud
+        player.privateLocked = _privateLocked.value
+        player.play(article, from, private = tab?.isPrivate == true)
+    }
+
     /** "Save for offline reading" without opening reader view. */
     fun saveForLater(tabId: Long, onShowList: () -> Unit) {
+        // Private tabs never write to disk.
+        if (tab(tabId)?.isPrivate != false) return
         extractArticle(tabId) { article ->
             if (article == null) {
                 toast(R.string.reader_unavailable)
@@ -1676,14 +2864,28 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     /** "Clear browsing data": history is wiped on a background thread, WebView data on the main thread. */
-    fun clearBrowsingData(history: Boolean, cookies: Boolean, cache: Boolean, siteStorage: Boolean) {
+    fun clearBrowsingData(history: Boolean, cookies: Boolean, cache: Boolean, siteStorage: Boolean, silent: Boolean = false) {
         if (history) viewModelScope.launch(Dispatchers.IO) {
             runCatching { this@TabManager.history.clear() }
             runCatching { favicons.clear() }
         }
+        clearWebData(cookies, cache, siteStorage)
+        if (!silent) toast(R.string.settings_clear_done)
+    }
+
+    /** Cookies, cache and site storage of normal tabs (main thread; the WebView APIs work asynchronously). */
+    private fun clearWebData(cookies: Boolean, cache: Boolean, siteStorage: Boolean) {
         if (cookies) {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            // Flushed once the removal is done (an explicit Exit ends the process only after that, see MonoApp.endAfterExit).
+            val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+            monoApp.exitWaits.removeAll { it.isCompleted }
+            monoApp.exitWaits += done
+            runCatching {
+                CookieManager.getInstance().removeAllCookies {
+                    runCatching { CookieManager.getInstance().flush() }
+                    done.complete(Unit)
+                }
+            }.onFailure { done.complete(Unit) }
         }
         if (cache) {
             val live = webViews.entries.firstOrNull { (id, _) -> tab(id)?.isPrivate == false }?.value
@@ -1699,7 +2901,55 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             WebViewDatabase.getInstance(getApplication()).clearHttpAuthUsernamePassword()
             webViews.values.forEach { it.clearFormData() }
         }
-        toast(R.string.settings_clear_done)
+    }
+
+    // --- Clear data on exit ---
+
+    /**
+     * Runs "Clear data on exit" (the user left on purpose: menu Exit, Back out of the only tab, app swiped away from
+     * Recents). Nothing blocks the main thread: history is wiped on the app's persist lane with its own database
+     * connection (this ViewModel is cleared right after an exit, which closes [history] and cancels its scope), cookies
+     * asynchronously, tab state files on the blob lane. The private session always ends: private tabs and the Glance
+     * are closed, which deletes the private profile (its cookies and storage). With "tabs" every tab (pinned too) is
+     * closed without entering "Recently closed"; workspaces stay (emptied; each gets a new tab when it is opened again,
+     * the main one has a blank tab now), and the empty session is handed to the session lane right away. Returns false
+     * when the setting is off.
+     */
+    fun clearOnExit(): Boolean {
+        val plan = com.voluene.monobrowser.settings.ClearOnExit.plan(settingsFile.value.clearOnExit)
+        if (!plan.any) return false
+        closeGlance()
+        if (plan.history) {
+            val app = getApplication<Application>()
+            val icons = favicons
+            monoApp.persistScope.launch {
+                runCatching { HistoryDb(app).use { it.clear() } }
+                runCatching { icons.clear() }
+            }
+        }
+        clearWebData(plan.cookies, plan.cache, plan.siteStorage)
+        if (plan.tabs) {
+            val fresh = newTab(workspaceId = WorkspaceOps.MAIN_ID, blank = true)
+            _tabs.value.map { it.id }.filter { it != fresh }.forEach(::closeTab)
+            lastClosed = null
+            _recentlyClosed.value = emptyList()
+            activeByWorkspace.clear()
+            activeByWorkspace[WorkspaceOps.MAIN_ID] = fresh
+            _thumbnails.value = emptyMap()
+            _previews.value = emptyMap()
+        } else {
+            // Private tabs never outlive the app; closing the last one deletes the private profile. A blank tab takes
+            // the place of an active private one (closing it would otherwise wake a neighbour or load the homepage).
+            val privateIds = _tabs.value.filter { it.isPrivate }.map { it.id }
+            if (privateIds.isNotEmpty()) {
+                if (_activeTabId.value in privateIds) newTab(workspaceId = _currentWorkspaceId.value, blank = true)
+                privateIds.forEach(::closeTab)
+                lastClosed = null
+            }
+        }
+        persistJob?.cancel()
+        saveSession(snapshot())
+        return true
     }
 
     // --- Page dialogs: permissions and JS alert/confirm/prompt ---
@@ -1787,8 +3037,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun cleanNavigation(tabId: Long, url: String): Boolean {
         val clean = cleanUrl(url)
         if (clean === url) return false
-        webViews[tabId]?.loadUrl(clean) ?: return false
-        return true
+        return loadMain(tabId, clean)
     }
 
     /** Per-tab user-activation windows (taps on the page, or the tab being opened by a user action). */
@@ -1823,7 +3072,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             ExternalDecision.ToastUnsupported -> toast(R.string.link_unsupported)
             ExternalDecision.ToastNoApp -> toast(R.string.link_no_app)
             ExternalDecision.OpenNow -> launchExternal(tabId, action)
-            is ExternalDecision.LoadFallback -> webViews[tabId]?.loadUrl(decision.url)
+            is ExternalDecision.LoadFallback -> loadMain(tabId, decision.url)
             is ExternalDecision.Ask -> askOpenInApp(tabId, action, decision)
         }
         return true
@@ -1832,7 +3081,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private fun launchExternal(tabId: Long, action: LinkAction): Boolean =
         when (val result = ExternalLauncher.launch(getApplication(), action)) {
             LaunchResult.Opened -> true
-            is LaunchResult.LoadFallback -> { webViews[tabId]?.loadUrl(result.url); false }
+            is LaunchResult.LoadFallback -> { loadMain(tabId, result.url); false }
             LaunchResult.Failed -> { toast(R.string.link_no_app); false }
         }
 
@@ -1869,7 +3118,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 stay = {
                     removeDialog(id)
                     val fallback = ask.stayUrl
-                    if (fallback != null) webViews[tabId]?.loadUrl(fallback) else if (hop) leaveHopPage(tabId)
+                    if (fallback != null) loadMain(tabId, fallback) else if (hop) leaveHopPage(tabId)
                 },
                 dismiss = { removeDialog(id) },
             )
@@ -1878,9 +3127,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun startDownload(tabId: Long, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         when {
-            url.startsWith("data:", ignoreCase = true) -> viewModelScope.launch {
-                val name = withContext(Dispatchers.IO) { downloads.saveDataUrl(url) }
-                if (name != null) toast(R.string.download_saved, name) else toast(R.string.download_failed)
+            url.startsWith("data:", ignoreCase = true) -> withStoragePermission {
+                viewModelScope.launch {
+                    val name = withContext(Dispatchers.IO) { downloads.saveDataUrl(url) }
+                    if (name != null) toast(R.string.download_saved, name) else toast(R.string.download_failed)
+                }
             }
             url.startsWith("blob:", ignoreCase = true) -> startBlobDownload(tabId, url, contentDisposition)
             UrlUtils.isHttpUrl(url) -> withStoragePermission { withNotificationPermission {
@@ -1948,7 +3199,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** The video that a floating window would show: playing, in the current tab. */
     fun pictureInPictureVideo(requirePlaying: Boolean = true): com.voluene.monobrowser.media.WebMediaState? =
         webMedia.state.value?.takeIf {
-            (it.playing || !requirePlaying) && it.isVideo && (it.tabId == _activeTabId.value || it.tabId == _floating.value)
+            (it.playing || !requirePlaying) && it.isVideo && (it.tabId == _activeTabId.value || it.tabId == _floating.value) &&
+                // A locked private tab never goes into the system window (also not by itself on the home gesture).
+                PrivateLock.mayFloat(_privateLocked.value, tab(it.tabId)?.isPrivate == true)
         }
 
     /** What plays in the pages (for the floating window's play button and shape). */
@@ -1966,7 +3219,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Moves the playing video of the current tab into the floating window. False when nothing plays here. */
     fun canFloatVideo(): Boolean =
-        webMedia.state.value?.let { it.playing && it.isVideo && it.tabId == _activeTabId.value && it.tabId != _floating.value } == true
+        webMedia.state.value?.let {
+            it.playing && it.isVideo && it.tabId == _activeTabId.value && it.tabId != _floating.value &&
+                PrivateLock.mayFloat(_privateLocked.value, tab(it.tabId)?.isPrivate == true)
+        } == true
 
     fun floatVideo(): Boolean {
         if (!canFloatVideo()) return false
@@ -2024,6 +3280,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun onPictureInPicture(active: Boolean) {
         if (_pictureInPicture.value == active) return
         _pictureInPicture.value = active
+        pipLockClock(active)
         guardPlayback(active || !appVisible)
         val tabId = webMedia.state.value?.tabId ?: _activeTabId.value
         // A page element already in full screen is shown as it is.
@@ -2074,6 +3331,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         artwork: String, positionMs: Long, durationMs: Long, at: Long, rate: Float, videoWidth: Int = 0, videoHeight: Int = 0,
     ) {
         val tab = tab(tabId) ?: return
+        // Speaker icon of the tab switcher: any tab that plays sound (not only the one the notification controls).
+        if (playing != (tabId in _audible.value)) _audible.update { if (playing) it + tabId else it - tabId }
         val current = webMedia.state.value
         // A page that pauses does not take over the controls from another one that plays.
         if (!playing && current?.tabId != tabId) return
@@ -2096,6 +3355,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     override fun play(tabId: Long) {
+        // Locked private tabs stay paused (notification / floating window buttons included).
+        if (_privateLocked.value && tab(tabId)?.isPrivate == true) return
         mainHandler.post { (webViews[tabId] as? MonoWebView)?.onPlayRequested() }
         mediaCommand(tabId, "window.__monoMediaPlay && window.__monoMediaPlay()")
     }
@@ -2142,7 +3403,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     private fun cookiesFor(tabId: Long, url: String): String? {
         val webView = webViews[tabId]
-        return if (webView != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        return if (webView != null && WebViewSupport.has(WebViewFeature.MULTI_PROFILE)) {
             WebViewCompat.getProfile(webView).cookieManager.getCookie(url)
         } else {
             CookieManager.getInstance().getCookie(url)
@@ -2151,6 +3412,15 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onLoadError(tabId: Long, failedUrl: String, kind: ErrorKind) {
         val webView = webViews[tabId] ?: return
+        // An upgraded load that failed (no TLS on the site, refused, timed out): HTTPS-Only asks instead. A name that
+        // does not resolve fails on http as well: that is the normal error page.
+        val http = upgradedLoads[tabId]
+        if (http != null && kind != ErrorKind.DNS && kind != ErrorKind.OFFLINE && HttpsOnly.exceptionKey(http) == HttpsOnly.exceptionKey(failedUrl)) {
+            upgradedLoads.remove(tabId)
+            // Posted: replacing the page from inside the error callback is not reliable.
+            webView.post { if (webViews[tabId] === webView) showHttpsOnlyWarning(tabId, failedUrl, http) }
+            return
+        }
         val context = getApplication<Application>()
         val host = UrlUtils.shortUrlLabel(failedUrl).substringBefore('/')
         val title = context.getString(kind.title)
@@ -2167,15 +3437,272 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.post { webViews[tabId]?.loadDataWithBaseURL(failedUrl, html, "text/html", "utf-8", failedUrl) }
     }
 
+    // --- HTTPS-Only, certificate warnings ---
+
+    private fun httpsExceptionsFor(tabId: Long) = if (tab(tabId)?.isPrivate == true) privateHttpsExceptions else httpsExceptions
+
+    private fun certStoreFor(tabId: Long) = if (tab(tabId)?.isPrivate == true) privateCertExceptions else certExceptions
+
+    /** The https address to load instead of [url] for [tabId] (HTTPS-Only on, an http page, no session exception). */
+    private fun httpsUpgrade(tabId: Long, url: String): String? =
+        if (settingsFile.value.httpsOnly) HttpsOnly.upgrade(url, httpsExceptionsFor(tabId)) else null
+
+    override fun upgradeNavigation(tabId: Long, url: String, isRedirect: Boolean): Boolean {
+        if (!settingsFile.value.httpsOnly || !url.startsWith("http://", ignoreCase = true)) return false
+        val webView = webViews[tabId] ?: return false
+        val pending = upgradedLoads[tabId]
+        // The https version sent us back to http (a site without https that redirects): no loop, ask the user.
+        if (isRedirect && pending != null && HttpsOnly.isDowngradeOf(url, "https://" + pending.substringAfter("://"))) {
+            upgradedLoads.remove(tabId)
+            webView.post { if (webViews[tabId] === webView) showHttpsOnlyWarning(tabId, url, url) }
+            return true
+        }
+        val upgraded = httpsUpgrade(tabId, url) ?: return false
+        upgradedLoads[tabId] = url
+        lastMainRequest[tabId] = upgraded
+        applyPageTheme(tabId, upgraded)
+        webView.loadUrl(upgraded)
+        return true
+    }
+
+    private fun showHttpsOnlyWarning(tabId: Long, shownUrl: String, httpUrl: String) {
+        val context = getApplication<Application>()
+        val host = HostUtils.hostOfUrl(httpUrl).orEmpty()
+        upgradedLoads.remove(tabId)
+        val html = ErrorPageHtml.interstitial(
+            title = context.getString(R.string.https_only_title),
+            paragraphs = listOf(context.getString(R.string.https_only_text, host), context.getString(R.string.https_only_risk)),
+            failedUrl = httpUrl,
+            primaryLabel = context.getString(R.string.interstitial_back),
+            primaryUrl = ErrorPageHtml.BACK_URL,
+            advancedLabel = null, advancedText = emptyList(),
+            secondaryLabel = context.getString(R.string.https_only_continue),
+            secondaryUrl = ErrorPageHtml.HTTP_CONTINUE_URL,
+            language = Locale.getDefault().language,
+        )
+        showWarningPage(tabId, httpUrl, context.getString(R.string.https_only_title), html, Interstitial.HttpsOnly(httpUrl, httpUrl))
+    }
+
+    override fun onCertificateError(tabId: Long, url: String, problem: CertProblem, fingerprint: String?, mainFrame: Boolean, decide: (Boolean) -> Unit) {
+        val host = HostUtils.hostOfUrl(url)
+        val webView = webViews[tabId]
+        val isMain = mainFrame || url == lastMainRequest[tabId] || (webView != null && url == webView.url)
+        if (certStoreFor(tabId).isAllowed(host, fingerprint)) {
+            decide(true)
+            if (isMain && tab(tabId)?.certBypassed == false) update(tabId) { it.copy(certBypassed = true) }
+            return
+        }
+        decide(false)
+        if (!isMain || webView == null || host == null) return
+        // Also for a page HTTPS-Only upgraded: the site does speak TLS, its certificate is what failed. Offering http
+        // here would be the downgrade an attacker wants; the certificate warning is the only door (host + certificate).
+        upgradedLoads.remove(tabId)
+        val context = getApplication<Application>()
+        val shownHost = host.removePrefix("www.")
+        val html = ErrorPageHtml.interstitial(
+            title = context.getString(R.string.cert_title),
+            paragraphs = listOf(context.getString(R.string.cert_text, shownHost), context.getString(problem.hint, shownHost)),
+            failedUrl = url,
+            primaryLabel = context.getString(R.string.interstitial_back),
+            primaryUrl = ErrorPageHtml.BACK_URL,
+            advancedLabel = context.getString(R.string.cert_advanced),
+            advancedText = listOf(context.getString(R.string.cert_advanced_text)),
+            secondaryLabel = if (fingerprint != null) context.getString(R.string.cert_proceed, shownHost) else null,
+            secondaryUrl = ErrorPageHtml.CERT_PROCEED_URL.takeIf { fingerprint != null },
+            language = Locale.getDefault().language,
+        )
+        // Posted: replacing the page from inside the error callback is not reliable.
+        webView.post {
+            if (webViews[tabId] === webView) showWarningPage(tabId, url, context.getString(R.string.cert_title), html, Interstitial.Cert(url, host, fingerprint))
+        }
+    }
+
+    private fun showWarningPage(tabId: Long, url: String, title: String, html: String, interstitial: Interstitial) {
+        val webView = webViews[tabId] ?: return
+        errorUrls[tabId] = url
+        interstitials[tabId] = interstitial
+        update(tabId) { it.copy(url = url, title = title, progress = 100, certBypassed = interstitial is Interstitial.Cert) }
+        webView.loadDataWithBaseURL(url, html, "text/html", "utf-8", url)
+    }
+
+    override fun onAppLink(tabId: Long, url: String, hasGesture: Boolean) {
+        if (url == ErrorPageHtml.RETRY_URL) return reload(tabId)
+        // Only a tap on the warning page the tab shows right now (a page cannot press these buttons for the user).
+        val shown = interstitials[tabId] ?: return
+        if (!hasGesture || errorUrls[tabId] != shown.url) return
+        // And the WebView really shows that page (not one reached by back / forward since).
+        val current = webViews[tabId]?.url
+        if (current != null && current != shown.url && !current.startsWith("data:", ignoreCase = true)) return
+        when (url) {
+            ErrorPageHtml.BACK_URL -> leaveWarningPage(tabId)
+            ErrorPageHtml.CERT_PROCEED_URL -> if (shown is Interstitial.Cert && shown.fingerprint != null) {
+                certStoreFor(tabId).allow(shown.host, shown.fingerprint)
+                interstitials.remove(tabId)
+                errorUrls.remove(tabId)
+                loadMain(tabId, shown.url)
+            }
+            ErrorPageHtml.HTTP_CONTINUE_URL -> if (shown is Interstitial.HttpsOnly) {
+                HttpsOnly.exceptionKey(shown.httpUrl)?.let { httpsExceptionsFor(tabId).add(it) }
+                interstitials.remove(tabId)
+                errorUrls.remove(tabId)
+                upgradedLoads.remove(tabId)
+                loadMain(tabId, shown.httpUrl)
+            }
+        }
+    }
+
+    /**
+     * "Go back" on a warning page: the previous page; for a tab a link opened, back to the tab it came from; otherwise the
+     * tab starts over empty (the start page) with a fresh WebView, so the warning does not stay in its history.
+     */
+    private fun leaveWarningPage(tabId: Long) {
+        interstitials.remove(tabId)
+        val webView = webViews[tabId] ?: return
+        val tab = _tabs.value.firstOrNull { it.id == tabId }
+        if (webView.canGoBack()) {
+            errorUrls.remove(tabId)
+            goBack(tabId)
+            return
+        }
+        if (tab == null) return closeGlance()
+        backTarget(tab)?.let { opener ->
+            closeTab(tabId)
+            switchTo(opener)
+            return
+        }
+        errorUrls.remove(tabId)
+        webViews.remove(tabId)?.let { destroy(it, tab.isPrivate) }
+        forgetPageState(tabId)
+        update(tabId) { it.copy(url = "", title = "", canGoBack = false, canGoForward = false, progress = 100, certBypassed = false) }
+        ensureLive(tabId)?.onResume()
+    }
+
+    // --- Per-site zoom ---
+
+    private fun zoomFor(isPrivate: Boolean): com.voluene.monobrowser.settings.SiteZoomData =
+        if (isPrivate) privateSiteZoom ?: siteZoomFile.value else siteZoomFile.value
+
+    private fun editZoom(isPrivate: Boolean, change: (com.voluene.monobrowser.settings.SiteZoomData) -> com.voluene.monobrowser.settings.SiteZoomData) {
+        if (isPrivate) privateSiteZoom = change(zoomFor(true)) else siteZoomFile.update(change)
+    }
+
+    /** Text size of [url]'s site for a normal or private tab (the site's own, else the default from the settings). */
+    private fun siteTextZoom(isPrivate: Boolean, url: String?): Int =
+        com.voluene.monobrowser.settings.SiteZoom.textZoom(zoomFor(isPrivate), url, settingsFile.value.textZoom)
+
+    /** Text size of the page a tab shows (menu, keyboard, the text size dialog). */
+    fun siteTextZoom(tabId: Long): Int {
+        val tab = tab(tabId) ?: return settingsFile.value.textZoom
+        return siteTextZoom(tab.isPrivate, errorUrls[tabId] ?: tab.url)
+    }
+
+    /** True when the tab shows a web page whose site can have its own zoom (otherwise zoom changes the default). */
+    fun hasSiteZoom(tabId: Long): Boolean = tab(tabId)?.let { com.voluene.monobrowser.settings.SiteZoom.key(errorUrls[tabId] ?: it.url) != null && UrlUtils.isHttpUrl(it.url) } == true
+
+    /** Sets the text size of the tab's site (remembered for the site; private tabs: until the private session ends). */
+    fun setSiteTextZoom(tabId: Long, zoom: Int) {
+        val tab = tab(tabId) ?: return
+        val url = errorUrls[tabId] ?: tab.url
+        if (!hasSiteZoom(tabId)) return updateSettings { it.copy(textZoom = zoom) }
+        editZoom(tab.isPrivate) { com.voluene.monobrowser.settings.SiteZoom.withText(it, url, zoom, settingsFile.value.textZoom) }
+        reapplyTextZoom(tab.isPrivate)
+    }
+
+    /** "Reset zoom" of the site information: text size and pinch zoom of the site go back to the defaults. */
+    fun resetSiteZoom(tabId: Long) {
+        val tab = tab(tabId) ?: return
+        val url = errorUrls[tabId] ?: tab.url
+        editZoom(tab.isPrivate) { com.voluene.monobrowser.settings.SiteZoom.reset(it, url) }
+        reapplyTextZoom(tab.isPrivate)
+        webViews[tabId]?.let { webView ->
+            val z = pageZoom[tabId]
+            if (z != null && z.base > 0f && z.current > 0f) runCatching { webView.zoomBy((z.base / z.current).coerceIn(0.02f, 50f)) }
+        }
+    }
+
+    /** Settings: forgets the zoom of every site. */
+    fun resetAllSiteZoom() {
+        siteZoomFile.update { com.voluene.monobrowser.settings.SiteZoomData() }
+        privateSiteZoom = null
+        webViews.keys.toList().forEach(::applyTextZoom)
+    }
+
+    private fun reapplyTextZoom(isPrivate: Boolean) {
+        webViews.keys.toList().filter { tab(it)?.isPrivate == isPrivate }.forEach(::applyTextZoom)
+    }
+
+    /** Sets the WebView's text size for the page it shows (or is about to show, [url]). */
+    private fun applyTextZoom(tabId: Long, url: String? = null) {
+        val webView = webViews[tabId] ?: return
+        val tab = tab(tabId) ?: return
+        val zoom = siteTextZoom(tab.isPrivate, url ?: errorUrls[tabId] ?: tab.url)
+        if (webView.settings.textZoom != zoom) webView.settings.textZoom = zoom
+    }
+
+    /**
+     * Pinch zoom of the page a tab shows: [base] is the page's own scale (followed until the user zooms or a remembered
+     * zoom is applied), [current] the latest one. The remembered factor is applied once per page when it has loaded.
+     */
+    private val pageZoom = HashMap<Long, PageZoom>()
+    private val zoomSaves = HashMap<Long, Runnable>()
+
+    override fun onScaleChanged(tabId: Long, oldScale: Float, scale: Float, userZoom: Boolean) {
+        val z = pageZoom[tabId] ?: return
+        if (!z.onScaleChanged(oldScale, scale, userZoom) || tabId in errorUrls) return
+        // Saved once the pinch has settled (a pinch reports many steps).
+        zoomSaves.remove(tabId)?.let(mainHandler::removeCallbacks)
+        val save = Runnable {
+            zoomSaves.remove(tabId)
+            val tab = tab(tabId) ?: return@Runnable
+            val now = pageZoom[tabId]?.takeIf { it === z } ?: return@Runnable
+            val factor = now.factor() ?: return@Runnable
+            editZoom(tab.isPrivate) { com.voluene.monobrowser.settings.SiteZoom.withScale(it, now.url, factor) }
+        }
+        zoomSaves[tabId] = save
+        mainHandler.postDelayed(save, ZOOM_SAVE_DELAY_MS)
+    }
+
+    @Suppress("DEPRECATION") // WebView.getScale: the only way to read the page's scale before any change is reported
+    private fun applyPageScale(tabId: Long, url: String) {
+        val z = pageZoom[tabId]?.takeIf { it.url == url || !it.applied } ?: return
+        if (z.applied || tabId in errorUrls) return
+        z.applied = true
+        val tab = tab(tabId) ?: return
+        val webView = webViews[tabId] ?: return
+        // The page's own scale, also when nothing is remembered yet: the first pinch on the site is saved against it.
+        z.initBase(runCatching { webView.scale }.getOrDefault(0f))
+        val factor = com.voluene.monobrowser.settings.SiteZoom.lookup(zoomFor(tab.isPrivate), url)?.pageScale ?: return
+        if (z.base <= 0f) return
+        z.freeze()
+        runCatching { webView.zoomBy(factor.coerceIn(0.02f, 50f)) }
+    }
+
+    /** Reads at most [limit] bytes (InputStream.readNBytes needs API 33). */
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (out.size() < limit) {
+            val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun toast(@StringRes res: Int, vararg args: Any) =
         Toast.makeText(getApplication(), getApplication<Application>().getString(res, *args), Toast.LENGTH_SHORT).show()
 
     private companion object {
-        const val PRIVATE_PROFILE = "private"
+        const val TAG = "MonoBrowser"
+        /** A page preview younger than this is reused instead of copied again. */
+        const val CAPTURE_FRESH_MS = 500L
+        const val PRIVATE_PROFILE = PRIVATE_PROFILE_NAME
         const val PERSIST_DELAY_MS = 1_000L
         const val TOP_SITES_WINDOW_MS = 90L * 24 * 60 * 60 * 1000
         const val THUMBNAIL_WIDTH = 300
         const val BLOCKED_FLUSH_MS = 250L
+        /** A pinch is remembered for the site this long after its last step. */
+        const val ZOOM_SAVE_DELAY_MS = 800L
         const val MAX_THUMBNAILS = 30
         /** Hard limit of the sharper page-swipe previews (memory only). */
         const val MAX_PAGE_PREVIEWS = 3

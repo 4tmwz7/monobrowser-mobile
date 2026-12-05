@@ -38,6 +38,11 @@ private class CreateDocumentWithType : androidx.activity.result.contract.Activit
 }
 
 class MainActivity : ComponentActivity(), ActivityHost {
+    private companion object {
+        /** How long after the first frame a launch counts as finished for the startup-loop guard. */
+        const val LAUNCH_SETTLED_MS = 5_000L
+    }
+
     private val tabManager: TabManager by viewModels()
 
     private var documentResult: ((Uri?) -> Unit)? = null
@@ -69,6 +74,79 @@ class MainActivity : ComponentActivity(), ActivityHost {
         callback?.invoke(uri)
     }
 
+    private var authResult: ((Boolean) -> Unit)? = null
+
+    /** Android 8-9: the screen lock's own confirm screen (BiometricPrompt with a device credential needs Android 10). */
+    private val confirmCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = authResult
+        authResult = null
+        callback?.invoke(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+
+    override fun authenticate(title: String, onResult: (Boolean) -> Unit) {
+        val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+        // No screen lock: there is nothing to prove (Settings says the lock needs one).
+        if (keyguard == null || !keyguard.isDeviceSecure) return onResult(true)
+        if (authResult != null) return // one prompt at a time
+        if (BuildConfig.DEBUG) android.util.Log.d("MonoLock", "authenticate (sdk ${Build.VERSION.SDK_INT}, resumed=${resumed.value})")
+        authResult = onResult
+        val finish = { ok: Boolean ->
+            val callback = authResult
+            authResult = null
+            callback?.invoke(ok)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val builder = android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            }
+            runCatching {
+                builder.build().authenticate(
+                    android.os.CancellationSignal(), mainExecutor,
+                    object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) { finish(true) }
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            if (BuildConfig.DEBUG) android.util.Log.d("MonoLock", "auth error $errorCode $errString")
+                            finish(false)
+                        }
+                    },
+                )
+            }.onFailure {
+                if (BuildConfig.DEBUG) android.util.Log.w("MonoLock", "prompt failed", it)
+                // The screen lock's own confirm screen still works where the prompt is refused.
+                @Suppress("DEPRECATION")
+                val intent = keyguard.createConfirmDeviceCredentialIntent(title, null)
+                if (intent == null) {
+                    tabManager.onNoScreenLockConfirm()
+                    finish(false)
+                } else {
+                    runCatching { confirmCredential.launch(intent) }.onFailure { finish(false) }
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val intent = keyguard.createConfirmDeviceCredentialIntent(title, null)
+            if (intent == null) {
+                // Fails closed: the device says it has a screen lock but offers nothing to confirm it with.
+                tabManager.onNoScreenLockConfirm()
+                finish(false)
+            } else {
+                runCatching { confirmCredential.launch(intent) }.onFailure { finish(false) }
+            }
+        }
+    }
+
+    override fun openScreenLockSettings() {
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
+            .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } }
+    }
+
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         val callback = permissionResult
         permissionResult = null
@@ -81,15 +159,44 @@ class MainActivity : ComponentActivity(), ActivityHost {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val app = application as MonoApp
+        if (!app.launchBegun) {
+            // Once per process, before anything risky: counts launches that never get going (StartupGuard).
+            app.launchBegun = true
+            app.safeStart = com.voluene.monobrowser.util.CrashRecorder.beginLaunch(this)
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         tabManager.host = this
+        // The window shows the theme's background from now on (API 26-30 have no splash: the starting window is the
+        // dark #0a0a0a of the 31+ splash, then this, instead of a white flash for dark themes).
+        val settings = tabManager.settings.value
+        val systemDark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        runCatching {
+            val background = com.voluene.monobrowser.settings.Themes.resolve(settings.themeId, settings.themeMode, systemDark).background
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor(background)))
+        }
         if (savedInstanceState == null) handleIntent(intent)
+        // The setting changed while the app is in front: start / stop the Recents watcher.
+        lifecycleScope.launch {
+            tabManager.settings.map { it.clearOnExit }.distinctUntilChanged().collect { plan ->
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) ExitWatchService.sync(this@MainActivity, plan)
+            }
+        }
+        // Private tab on screen + "Hide private tabs in Recents": no screenshots, recordings or Recents thumbnail.
+        lifecycleScope.launch {
+            tabManager.privateOnScreen.collect { secure ->
+                if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
         // Language changed in the settings: apply (Android 13+ recreates by itself, older versions need recreate()).
         lifecycleScope.launch {
             tabManager.settings.map { it.language }.distinctUntilChanged().collect { language ->
                 if (language == shownLanguage) return@collect
                 shownLanguage = language
+                LocaleHelper.remember(language) // recreate() reads it before settings.json is written
                 if (LocaleHelper.apply(this@MainActivity, language)) recreate()
             }
         }
@@ -98,17 +205,143 @@ class MainActivity : ComponentActivity(), ActivityHost {
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(
                 (application as MonoApp).webMedia.state, tabManager.settings.map { it.autoPictureInPicture to it.pipWholePage },
-                tabManager.activeTabId, tabManager.floating,
-            ) { _, options, _, _ ->
+                tabManager.activeTabId, tabManager.floating, tabManager.privateLocked,
+            ) { _, options, _, _, _ ->
                 // Only what the window depends on (position reports every few seconds change nothing here).
                 tabManager.pictureInPictureVideo(requirePlaying = false)
                     ?.let { listOf(it.playing, it.videoWidth, it.videoHeight, it.durationMs > 0, it.canNext || it.canPrevious) } to options
             }.distinctUntilChanged().collect { updatePictureInPicture() }
         }
+        // HDR only while a page element (video) is full screen on an HDR display, the app is in front and not in
+        // picture in picture (HdrPolicy). Switched on one frame after the full-screen layer is up, off at once.
+        if (BuildConfig.DEBUG) android.util.Log.i("MonoHdr", "display: " + com.voluene.monobrowser.browser.HdrDisplay.describe(this))
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(
+                tabManager.fullScreen.map { it != null }, tabManager.settings.map { it.hdrVideo },
+                tabManager.pictureInPicture, resumed, displayEpoch,
+            ) { fullScreen, enabled, pip, resumed, _ ->
+                com.voluene.monobrowser.browser.HdrPolicy.wantHdr(
+                    com.voluene.monobrowser.browser.HdrPolicy.State(
+                        Build.VERSION.SDK_INT, com.voluene.monobrowser.browser.HdrDisplay.supported(this@MainActivity),
+                        enabled, fullScreen, pip, resumed,
+                    ),
+                )
+            }.collect { want ->
+                // Every emission re-asserts the mode (setHdr is idempotent): after a display/configuration change the
+                // window may have lost HDR while the decision stayed "on". `hdrWanted` is set before the frame is
+                // posted, and the posted frame re-checks it (an "off" in between wins).
+                hdrWanted = want
+                if (want) window.decorView.postOnAnimation { if (hdrWanted) setHdr(true) } else setHdr(false)
+            }
+        }
         setContent {
             val settings by tabManager.settings.collectAsState()
             MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(tabManager) }
         }
+        whenFirstFrameDrawn(::onFirstFrame)
+    }
+
+    /** Runs [action] once, right after the window's first frame was drawn (not inside that frame). */
+    private fun whenFirstFrameDrawn(action: () -> Unit) {
+        val decor = window.decorView
+        var done = false
+        val listener = object : android.view.ViewTreeObserver.OnDrawListener {
+            override fun onDraw() {
+                if (done) return
+                done = true
+                val self = this
+                // Listeners cannot be removed while the tree is drawing; the action must not delay this frame either.
+                decor.post {
+                    decor.viewTreeObserver.takeIf { it.isAlive }?.removeOnDrawListener(self)
+                    if (!isDestroyed) action() // finished meanwhile: its ViewModel may be cleared already
+                }
+            }
+        }
+        decor.viewTreeObserver.addOnDrawListener(listener)
+    }
+
+    private fun onFirstFrame() {
+        // WebViews (Chromium start-up) only now, so the first frame is never waiting for them.
+        tabManager.onFirstFrame()
+        runCatching { reportFullyDrawn() }
+        val app = application as MonoApp
+        if (!app.launchFinished) {
+            app.launchFinished = true
+            com.voluene.monobrowser.util.CrashRecorder.firstFrame()
+            // The launch counts as finished once the first page had a few seconds to start too (WebView creation and
+            // the state restore come right after the first frame, and a native crash there must count as well; a
+            // crash up to StartupGuard.CRASH_WINDOW_MS after the first frame is counted by the crash recorder).
+            // A process-wide handler, not the window: the timer must fire even if this Activity is gone by then.
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                app.safeStart = false // a TabManager created later in this process starts normally
+                app.persistScope.launch { com.voluene.monobrowser.util.CrashRecorder.launchFinished(app) }
+            }, LAUNCH_SETTLED_MS)
+        }
+    }
+
+    // --- HDR (full-screen video) ---
+
+    private val resumed = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /**
+     * Bumped when the window may have moved to another display (DeX monitor, Fold cover/inner) and on every resume
+     * (a quick pause/resume can conflate `resumed` into no change): re-check and re-apply HDR.
+     */
+    private val displayEpoch = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private var hdrWanted = false
+
+    private fun setHdr(on: Boolean) {
+        if (Build.VERSION.SDK_INT < com.voluene.monobrowser.browser.HdrPolicy.MIN_SDK) return
+        val mode = if (on) android.content.pm.ActivityInfo.COLOR_MODE_HDR else android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
+        if (window.colorMode != mode) runCatching { window.colorMode = mode }
+        tabManager.hdrWindow = on && window.colorMode == android.content.pm.ActivityInfo.COLOR_MODE_HDR
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        displayEpoch.value++
+    }
+
+    // --- Hardware keyboard (DeX, keyboard covers) ---
+
+    /** Key code whose ACTION_DOWN was used as a shortcut: its ACTION_UP is swallowed too. */
+    private var shortcutKeyDown = -1
+
+    // Activity.dispatchKeyEvent is public platform API; lint flags it only because androidx marks ComponentActivity's
+    // own override @RestrictTo (false positive, the super call goes to the same public method).
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // The private lock pane is up: no key reaches the locked page (Escape = Back, system keys pass).
+        if (tabManager.lockPaneShown && !isInPictureInPictureMode && !event.isSystem) {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE && event.action == android.view.KeyEvent.ACTION_UP) {
+                onBackPressedDispatcher.onBackPressed()
+            }
+            return true
+        }
+        if (event.action == android.view.KeyEvent.ACTION_UP && event.keyCode == shortcutKeyDown) {
+            shortcutKeyDown = -1
+            return true
+        }
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && !isInPictureInPictureMode) {
+            val shortcut = com.voluene.monobrowser.browser.KeyShortcuts.match(
+                event.keyCode, event.isCtrlPressed, event.isShiftPressed,
+                alt = event.metaState and android.view.KeyEvent.META_ALT_LEFT_ON != 0, meta = event.isMetaPressed,
+                altAny = event.isAltPressed,
+            )
+            if (BuildConfig.DEBUG && (event.isCtrlPressed || event.isAltPressed || shortcut != null)) {
+                android.util.Log.d("MonoKeys", "key ${event.keyCode} meta=${Integer.toHexString(event.metaState)} repeat=${event.repeatCount} -> $shortcut")
+            }
+            // Auto-repeat of a non-repeating shortcut that was taken (Ctrl+W held): swallowed, it must not reach the page.
+            if (shortcut != null && event.repeatCount > 0 && event.keyCode == shortcutKeyDown &&
+                !com.voluene.monobrowser.browser.KeyShortcuts.repeats(shortcut.kind)
+            ) return true
+            if (shortcut != null && (event.repeatCount == 0 || com.voluene.monobrowser.browser.KeyShortcuts.repeats(shortcut.kind)) &&
+                tabManager.shortcutHandler?.invoke(shortcut) == true
+            ) {
+                shortcutKeyDown = event.keyCode
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // --- Picture in picture ---
@@ -186,6 +419,8 @@ class MainActivity : ComponentActivity(), ActivityHost {
         if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         if (tabManager.pictureInPictureVideo() == null) return false
         val params = pictureInPictureParams() ?: return false
+        hdrWanted = false // a frame posted for "on" must not switch it back
+        setHdr(false) // the system composes the floating window as SDR
         return runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
     }
 
@@ -219,22 +454,46 @@ class MainActivity : ComponentActivity(), ActivityHost {
     @Deprecated("Deprecated in Java")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // RUNNING_LOW while visible, or BACKGROUND and worse while in the background.
-        @Suppress("DEPRECATION")
-        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        ) tabManager.onLowMemory()
+        tabManager.onTrimMemory(level) // previews first, background WebViews when it gets serious (MemoryBudget)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        tabManager.onLowMemory()
     }
 
     override fun onStart() {
         super.onStart()
         tabManager.onAppVisible(true)
+        // "Clear data on exit": the Recents watcher runs while the setting is on (started while the app is in front).
+        ExitWatchService.sync(this, tabManager.settings.value.clearOnExit)
+    }
+
+    override fun exitApp() {
+        // From here on memory trims are not passed to WebView (see MonoApp.onTrimMemory: WebView 149 crash).
+        (application as MonoApp).beginExit()
+        tabManager.clearOnExit()
+        // Already cleared: the Recents watcher must not run again when the task is removed below.
+        ExitWatchService.stop(this)
+        // Off the Recents list as well: the user exited, there is nothing to come back to.
+        finishAndRemoveTask()
+        // Then the process ends once everything is written (see MonoApp.endAfterExit for why).
+        (application as MonoApp).endAfterExit()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed.value = true
+        displayEpoch.value++
         tabManager.updater.onAppResumed() // back from "Install unknown apps" settings -> continue the update
+    }
+
+    override fun onPause() {
+        super.onPause()
+        resumed.value = false
+        // Also before the system shrinks the app into picture in picture by itself (Android 12+ auto-enter).
+        hdrWanted = false
+        setHdr(false)
     }
 
     override fun onStop() {
@@ -252,6 +511,10 @@ class MainActivity : ComponentActivity(), ActivityHost {
         permissionResult = null
         documentResult?.invoke(null)
         documentResult = null
+        // An unlock prompt still up can no longer answer here: fail it (stays locked), so a new one can be asked.
+        authResult?.invoke(false)
+        authResult = null
+        tabManager.onAuthenticationAbandoned()
         super.onDestroy()
     }
 

@@ -1,6 +1,13 @@
 package com.voluene.monobrowser.ui.browser
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
+import com.voluene.monobrowser.ui.common.WindowClass
+import com.voluene.monobrowser.ui.common.maxWidth
+import com.voluene.monobrowser.ui.common.rememberWindowClass
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.draw.clip
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -74,9 +81,11 @@ fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String?
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
     val corners = rememberScreenAwareShape()
+    // A list menu is a narrow panel on wide windows (link menu, address menu, history steps).
+    val maxWidth = minOf(rememberWindowClass().sheetMaxWidthDp, LIST_SHEET_MAX_DP)
     Scrim(onDismiss) {
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(maxWidth)
                 .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
                 .clickable(enabled = false) {}.navigationBarsPadding(),
         ) {
@@ -92,7 +101,7 @@ fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String?
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                 Column(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled = entry.enabled) { onDismiss(); entry.onClick() }
+                        .clickable(enabled = entry.enabled) { onDismiss(); entry.onClick() }.pointerHoverIcon(PointerIcon.Hand)
                         .padding(horizontal = 20.dp, vertical = if (entry.subtitle != null) 10.dp else 16.dp),
                 ) {
                     Text(
@@ -110,6 +119,9 @@ fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String?
         }
     }
 }
+
+/** List menus (link / address / history) never get wider than this on big windows. */
+private const val LIST_SHEET_MAX_DP = 560
 
 /** A tile of the main menu grid. */
 data class MenuTile(
@@ -131,14 +143,23 @@ data class MenuInfo(val text: String, val toggleLabel: String? = null, val toggl
  * content so it fits a phone screen without scrolling; it only scrolls (last resort) on very small screens.
  */
 @Composable
-fun BrowserMenuGrid(tiles: List<MenuTile>, infos: List<MenuInfo>, onDismiss: () -> Unit, columns: Int = 4, primary: Int = 2 * columns - 1) {
+fun BrowserMenuGrid(
+    tiles: List<MenuTile>,
+    infos: List<MenuInfo>,
+    onDismiss: () -> Unit,
+    window: WindowClass = rememberWindowClass(),
+    // Phones: 4 columns; the unfolded Fold / tablets 5; DeX and large tablets 6 (the sheet itself is capped, so a
+    // tile is ~110-140 dp wide and never a 480 dp cell).
+    columns: Int = window.menuColumns,
+    primary: Int = 2 * columns - 1,
+) {
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
     val corners = rememberScreenAwareShape()
     Scrim(onDismiss) {
         val modal = this
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(window.sheetMaxWidthDp)
                 .then(corners.modifier).sheetMotion().clip(corners.shape).background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
                 .clickable(enabled = false) {}.navigationBarsPadding(),
         ) {
@@ -148,14 +169,15 @@ fun BrowserMenuGrid(tiles: List<MenuTile>, infos: List<MenuInfo>, onDismiss: () 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        info.text, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp,
+                        info.text, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f),
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     if (info.toggleLabel != null) {
+                        // At most half the row (large fonts): the counter beside it keeps whole words.
                         Text(
                             info.toggleLabel, color = scheme.onBackground.copy(alpha = if (info.toggleEnabled) 1f else 0.35f),
-                            fontSize = 13.sp, textAlign = TextAlign.Center,
-                            modifier = Modifier.border(1.dp, scheme.outline, RectangleShape)
+                            fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f), textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f, fill = false).border(1.dp, scheme.outline, RectangleShape)
                                 .clickable(enabled = info.toggleEnabled) { onDismiss(); info.onToggle() }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         )
@@ -193,7 +215,8 @@ private fun TileRows(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
     val scheme = MaterialTheme.colorScheme
     tiles.chunked(columns).forEachIndexed { rowIndex, row ->
         if (rowIndex > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
-        Row(Modifier.fillMaxWidth().height(80.dp)) {
+        // At least 80 dp; grows with a large system font instead of clipping the two-line labels.
+        Row(Modifier.fillMaxWidth().heightIn(min = 80.dp).height(IntrinsicSize.Min)) {
             for (i in 0 until columns) {
                 if (i > 0) Box(Modifier.fillMaxHeight().width(1.dp).background(scheme.outlineVariant))
                 val tile = row.getOrNull(i)
@@ -207,7 +230,7 @@ private fun TileRows(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
                         Modifier.weight(1f).fillMaxHeight().then(stagger)
                             .then(if (tile.active) Modifier.background(scheme.onBackground) else Modifier)
                             .clickable(enabled = tile.enabled) { if (!tile.keepOpen) onDismiss(); tile.onClick() }
-                            .padding(horizontal = 4.dp),
+                            .pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -216,8 +239,8 @@ private fun TileRows(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
                             modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = iconTurn(tile) },
                         )
                         Text(
-                            stringResource(tile.label), color = color, fontSize = 11.sp, textAlign = TextAlign.Center,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp, modifier = Modifier.padding(top = 6.dp),
+                            stringResource(tile.label), color = color, fontSize = com.voluene.monobrowser.ui.common.cappedSp(11f), textAlign = TextAlign.Center,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = com.voluene.monobrowser.ui.common.cappedSp(14f), modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                 }

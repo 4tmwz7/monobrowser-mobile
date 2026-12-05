@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.reader
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,7 +101,7 @@ fun ReaderScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().cutoutPadding()) {
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

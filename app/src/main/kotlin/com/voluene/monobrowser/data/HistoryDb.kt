@@ -35,6 +35,22 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.execSQL("DELETE FROM history WHERE _id <= (SELECT MAX(_id) FROM history) - $MAX_ROWS")
     }
 
+    /** Backup restore: inserts visits with their own times, in one transaction (no dedupe; see BackupCodec.newVisits). */
+    fun insertVisits(visits: List<Triple<String, String, Long>>) {
+        if (visits.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            visits.forEach { (url, title, at) ->
+                db.insert("history", null, ContentValues().apply { put("url", url); put("title", title); put("visited_at", at) })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        db.execSQL("DELETE FROM history WHERE _id NOT IN (SELECT _id FROM history ORDER BY visited_at DESC, _id DESC LIMIT $MAX_ROWS)")
+    }
+
     /** The title often arrives after the page finished; attach it to the newest visit of that URL. */
     fun updateTitle(url: String, title: String) {
         if (title.isEmpty()) return
@@ -83,6 +99,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             arrayOf(since.toString()),
         ).use { c ->
             buildList { while (c.moveToNext()) add(VisitCount(c.getString(0), c.getString(1).orEmpty(), c.getInt(2), c.getLong(3))) }
+        }
+
+    /** How many different pages were visited since [since] (the visited_at index makes this a short range scan). */
+    fun distinctPagesSince(since: Long): Int =
+        readableDatabase.rawQuery("SELECT COUNT(DISTINCT url) FROM history WHERE visited_at >= ?", arrayOf(since.toString())).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
         }
 
     /** The most recently visited pages, one entry per URL, newest first. */

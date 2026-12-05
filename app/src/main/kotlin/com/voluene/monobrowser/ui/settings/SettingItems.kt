@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxWidth
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.ListsState as State
 import com.voluene.monobrowser.browser.TabManager
@@ -38,6 +40,7 @@ internal class SettingsEnv(
     /** Opens one of the choice / text dialogs of [SettingsDialogs] by key. */
     val showDialog: (String) -> Unit,
     val showClearData: () -> Unit,
+    val showClearOnExit: () -> Unit,
     val showSyncSetup: () -> Unit,
     val showSyncStop: () -> Unit,
     val names: SettingsNames,
@@ -72,7 +75,7 @@ internal fun rememberSettingsNames(): SettingsNames {
             startup = mapOf(StartupMode.RESTORE to text(R.string.settings_startup_restore), StartupMode.NEWTAB to text(R.string.settings_startup_newtab)),
             newTab = mapOf(NewTabPage.BLANK to text(R.string.settings_newtab_blank), NewTabPage.HOMEPAGE to text(R.string.settings_newtab_homepage)),
             languages = mapOf(AppLanguage.SYSTEM to text(R.string.settings_language_system), AppLanguage.PL to "Polski", AppLanguage.EN to "English"),
-            toolbar = mapOf(ToolbarPosition.BOTTOM to text(R.string.settings_toolbar_bottom), ToolbarPosition.TOP to text(R.string.settings_toolbar_top)),
+            toolbar = mapOf(ToolbarPosition.AUTO to text(R.string.settings_toolbar_auto), ToolbarPosition.BOTTOM to text(R.string.settings_toolbar_bottom), ToolbarPosition.TOP to text(R.string.settings_toolbar_top)),
             links = mapOf(LinkLongPress.GLANCE to text(R.string.settings_link_glance), LinkLongPress.MENU to text(R.string.settings_link_menu)),
             modes = mapOf(ThemeMode.SYSTEM to text(R.string.settings_mode_system), ThemeMode.LIGHT to text(R.string.settings_mode_light), ThemeMode.DARK to text(R.string.settings_mode_dark)),
         )
@@ -102,6 +105,31 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.STARTUP -> SettingRow(stringResource(R.string.settings_startup), names.startup[settings.startupMode], onClick = { env.showDialog("startup") })
         SettingsItem.LANGUAGE -> SettingRow(stringResource(R.string.settings_language), names.languages[settings.language], onClick = { env.showDialog("language") })
+        SettingsItem.DEFAULT_BROWSER -> {
+            // Checked again whenever the screen comes back (the user may have changed it in the system settings).
+            val context = LocalContext.current
+            val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            // The role / PackageManager query is a binder call: made off the main thread, not during composition.
+            var resumes by remember { mutableStateOf(0) }
+            androidx.compose.runtime.DisposableEffect(lifecycle) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumes++
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
+            val isDefault by androidx.compose.runtime.produceState(initialValue = false, resumes) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.voluene.monobrowser.ui.onboarding.DefaultBrowser.isDefault(context)
+                }
+            }
+            val request = com.voluene.monobrowser.ui.onboarding.rememberDefaultBrowserRequest()
+            if (isDefault) {
+                SettingRow(stringResource(R.string.settings_default_browser), stringResource(R.string.settings_default_browser_done))
+            } else {
+                SettingRow(stringResource(R.string.settings_default_browser), stringResource(R.string.settings_default_browser_hint), onClick = request)
+            }
+        }
 
         // ---- Start page (the page rows only apply while a new tab shows the start page, not a home page) ----
         SettingsItem.NEWTAB_PAGE -> {
@@ -171,8 +199,30 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             SettingRow(stringResource(R.string.settings_site_themes), stringResource(R.string.settings_site_themes_count, siteThemes.size), onClick = { env.open(Page.SiteThemes) })
         }
         SettingsItem.TEXT_SIZE -> SettingRow(stringResource(R.string.settings_text_size), stringResource(R.string.text_size_value, settings.textZoom), onClick = { env.showDialog("textSize") })
+        SettingsItem.SITE_ZOOM -> {
+            val zoom by manager.siteZoom.collectAsState()
+            if (zoom.sites.isNotEmpty()) {
+                SettingRow(
+                    stringResource(R.string.settings_site_zoom_reset),
+                    androidx.compose.ui.res.pluralStringResource(R.plurals.settings_site_zoom_count, zoom.sites.size, zoom.sites.size),
+                    onClick = manager::resetAllSiteZoom,
+                )
+            } else {
+                SettingRow(stringResource(R.string.settings_site_zoom_reset), stringResource(R.string.settings_site_zoom_none), enabled = false)
+            }
+        }
         SettingsItem.PIP -> SwitchRow(stringResource(R.string.settings_pip), stringResource(R.string.settings_pip_hint), settings.autoPictureInPicture) { v -> env.update { it.copy(autoPictureInPicture = v) } }
         SettingsItem.PIP_PAGE -> SwitchRow(stringResource(R.string.settings_pip_page), stringResource(R.string.settings_pip_page_hint), settings.pipWholePage) { v -> env.update { it.copy(pipWholePage = v) } }
+        // Only where the screen can show HDR (the window's display; re-read when the app moves to another display).
+        // Asked once per configuration (a display query), not on every recomposition of the list.
+        SettingsItem.HDR_VIDEO -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val hdr = androidx.compose.runtime.remember(context, configuration) { com.voluene.monobrowser.browser.HdrDisplay.supported(context, configuration) }
+            if (hdr) {
+                SwitchRow(stringResource(R.string.settings_hdr_video), stringResource(R.string.settings_hdr_video_hint), settings.hdrVideo) { v -> env.update { it.copy(hdrVideo = v) } }
+            }
+        }
 
         // ---- Privacy and blocking ----
         SettingsItem.ADBLOCK -> SwitchRow(stringResource(R.string.settings_adblock), stringResource(R.string.settings_adblock_hint), settings.adblockEnabled) { v -> env.update { it.copy(adblockEnabled = v) } }
@@ -183,6 +233,20 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.PERMISSIONS -> SettingRow(stringResource(R.string.settings_permissions), stringResource(R.string.settings_permissions_hint), onClick = { env.open(Page.Permissions) })
         SettingsItem.STRIP_TRACKING -> SwitchRow(stringResource(R.string.settings_strip_tracking), stringResource(R.string.settings_strip_tracking_hint), settings.stripTracking) { v -> env.update { it.copy(stripTracking = v) } }
         SettingsItem.CLEAR_DATA -> SettingRow(stringResource(R.string.settings_clear_data), stringResource(R.string.settings_clear_data_hint), onClick = env.showClearData)
+        SettingsItem.RESET_STATS -> {
+            SettingRow(stringResource(R.string.settings_reset_stats), stringResource(R.string.settings_reset_stats_hint), onClick = { manager.resetBlockStats() })
+        }
+        SettingsItem.HTTPS_ONLY -> SwitchRow(stringResource(R.string.settings_https_only), stringResource(R.string.settings_https_only_hint), settings.httpsOnly) { v -> env.update { it.copy(httpsOnly = v) } }
+        SettingsItem.CLEAR_ON_EXIT -> {
+            val selection = com.voluene.monobrowser.settings.ClearOnExit.parse(settings.clearOnExit)
+            val labels = exitDataLabels()
+            SettingRow(
+                stringResource(R.string.settings_clear_on_exit),
+                if (selection.isEmpty()) stringResource(R.string.settings_clear_on_exit_off)
+                else com.voluene.monobrowser.settings.ExitData.entries.filter { it in selection }.joinToString(", ") { labels.getValue(it) },
+                onClick = env.showClearOnExit,
+            )
+        }
         SettingsItem.ADBLOCK_STATUS -> {
             val lists by manager.adBlocker.listsStatus.collectAsState()
             Section(stringResource(R.string.settings_section_adblock))
@@ -211,6 +275,34 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val lists by manager.adBlocker.listsStatus.collectAsState()
             SettingRow(stringResource(R.string.adblock_update_now), stringResource(R.string.adblock_update_now_hint), enabled = !lists.updating, onClick = manager.adBlocker::updateListsNow)
         }
+        SettingsItem.PRIVATE_LOCK -> {
+            Section(stringResource(R.string.settings_section_private))
+            val context = LocalContext.current
+            // Without a screen lock there is nothing to ask for: the switch is off and says why.
+            val secure = remember { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
+            SettingRow(
+                stringResource(R.string.settings_private_lock),
+                stringResource(if (secure) R.string.settings_private_lock_hint else R.string.settings_private_lock_no_screen_lock),
+                enabled = secure, onClick = { env.update { it.copy(privateLock = !it.privateLock) } },
+            ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.privateLock && secure, { v -> env.update { it.copy(privateLock = v) } }) }
+            if (settings.privateLock && secure) {
+                SettingRow(stringResource(R.string.settings_private_lock_delay), privateLockDelayLabel(settings.privateLockDelaySec), onClick = { env.showDialog("privateLockDelay") })
+            }
+        }
+        SettingsItem.PRIVATE_SECURE -> SwitchRow(stringResource(R.string.settings_private_secure), stringResource(R.string.settings_private_secure_hint), settings.privateSecure) { v -> env.update { it.copy(privateSecure = v) } }
+        SettingsItem.PRIVATE_CLEAR_SHARED -> if (manager.privateTabsShareData) {
+            SwitchRow(stringResource(R.string.settings_private_clear_shared), stringResource(R.string.settings_private_clear_shared_hint), settings.privateClearShared) { v -> env.update { it.copy(privateClearShared = v) } }
+        }
+        SettingsItem.ADBLOCK_CUSTOM -> SettingRow(
+            stringResource(R.string.adblock_custom),
+            stringResource(R.string.adblock_custom_summary, settings.customFilterLists.size),
+            onClick = { env.open(Page.FilterLists) },
+        )
+        SettingsItem.USERSCRIPTS -> {
+            val scripts by manager.userscripts.scripts.collectAsState()
+            SettingRow(stringResource(R.string.userscripts), stringResource(R.string.userscripts_summary, scripts.count { it.enabled }, scripts.size), onClick = { env.open(Page.Userscripts) })
+        }
+        SettingsItem.BACKUP -> SettingRow(stringResource(R.string.backup), stringResource(R.string.backup_hint), onClick = { env.open(Page.Backup) })
         SettingsItem.ADBLOCK_WIFI_ONLY -> SwitchRow(stringResource(R.string.adblock_wifi_only), stringResource(R.string.adblock_wifi_only_hint), settings.wifiOnlyListUpdates) { v -> env.update { it.copy(wifiOnlyListUpdates = v) } }
 
         // ---- Sync ----
@@ -248,6 +340,21 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
             SettingRow(stringResource(R.string.app_name), stringResource(R.string.about_version, version)) {
                 com.voluene.monobrowser.ui.common.AppLogo(size = 40.dp)
+            }
+        }
+        SettingsItem.CRASH_REPORT -> {
+            // Only when the app crashed since the report was last deleted (local file, nothing is sent anywhere).
+            var deleted by remember { mutableStateOf(false) }
+            val report by androidx.compose.runtime.produceState<String?>(null) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { manager.crashReport() }
+            }
+            if (report != null && !deleted) {
+                SettingRow(stringResource(R.string.crash_report_title), stringResource(R.string.crash_report_hint), onClick = manager::shareCrashReport) {
+                    MonoButton(stringResource(R.string.crash_report_delete), {
+                        manager.deleteCrashReport()
+                        deleted = true
+                    })
+                }
             }
         }
         SettingsItem.UPDATE_AUTO -> if (manager.updater.enabled) {
@@ -299,3 +406,48 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.WEBSITE -> SettingRow(stringResource(R.string.about_website), WEBSITE.removePrefix("https://"), onClick = { env.onOpenUrl(WEBSITE) })
     }
 }
+
+@Composable
+internal fun exitDataLabels(): Map<com.voluene.monobrowser.settings.ExitData, String> = mapOf(
+    com.voluene.monobrowser.settings.ExitData.HISTORY to stringResource(R.string.clear_history),
+    com.voluene.monobrowser.settings.ExitData.COOKIES to stringResource(R.string.clear_cookies),
+    com.voluene.monobrowser.settings.ExitData.CACHE to stringResource(R.string.clear_cache),
+    com.voluene.monobrowser.settings.ExitData.SITE_STORAGE to stringResource(R.string.clear_storage),
+    com.voluene.monobrowser.settings.ExitData.TABS to stringResource(R.string.clear_tabs),
+)
+
+/**
+ * "Clear data on exit": what goes, and when (the hint explains what counts as leaving the app). Drawn by the settings
+ * screen itself, not inside the list (a dialog inside a lazy list item would be measured without a height limit).
+ */
+@Composable
+internal fun ClearOnExitDialog(manager: TabManager, onDismiss: () -> Unit) {
+    val settings by manager.settings.collectAsState()
+    val labels = exitDataLabels()
+    val onToggle = { item: com.voluene.monobrowser.settings.ExitData ->
+        manager.updateSettings { it.copy(clearOnExit = com.voluene.monobrowser.settings.ClearOnExit.toggle(it.clearOnExit, item)) }
+    }
+    val scheme = androidx.compose.material3.MaterialTheme.colorScheme
+    val selection = com.voluene.monobrowser.settings.ClearOnExit.parse(settings.clearOnExit)
+    com.voluene.monobrowser.ui.common.MonoDialog(onDismiss) {
+        androidx.compose.material3.Text(
+            stringResource(R.string.settings_clear_on_exit), color = scheme.onBackground, fontSize = 18.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+        )
+        androidx.compose.material3.Text(stringResource(R.string.settings_clear_on_exit_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp)
+        com.voluene.monobrowser.settings.ExitData.entries.forEach { item ->
+            com.voluene.monobrowser.ui.common.MonoCheckbox(item in selection, labels.getValue(item), { onToggle(item) })
+        }
+        MonoButton(stringResource(R.string.dialog_ok), onDismiss, androidx.compose.ui.Modifier.fillMaxWidth(), inverted = true)
+    }
+}
+
+@Composable
+internal fun privateLockDelayLabel(seconds: Int): String = stringResource(
+    when (seconds) {
+        0 -> R.string.private_lock_delay_0
+        300 -> R.string.private_lock_delay_300
+        900 -> R.string.private_lock_delay_900
+        else -> R.string.private_lock_delay_60
+    },
+)

@@ -54,6 +54,20 @@ object BarLayout {
     fun add(items: List<BarItem>, item: BarItem): List<BarItem> =
         if (item in items || !canAdd(items)) items else sanitize(items + item)
 
+    /**
+     * The row as shown when at most [maxButtons] buttons fit beside the address (very large font on a narrow
+     * window): mandatory items stay, then the tab counter, then the user's other buttons in their order; the
+     * order on the bar is kept. The saved layout is not changed.
+     */
+    fun limit(items: List<BarItem>, maxButtons: Int): List<BarItem> {
+        val buttons = items.filter { it != BarItem.ADDRESS }
+        if (buttons.size <= maxButtons) return items
+        val priority = buttons.filter { it.mandatory } + buttons.filter { it == BarItem.TABS } +
+            buttons.filter { !it.mandatory && it != BarItem.TABS }
+        val kept = priority.take(maxOf(maxButtons, buttons.count { it.mandatory })).toSet()
+        return items.filter { it == BarItem.ADDRESS || it in kept }
+    }
+
     /** Moves the item at [index] by [delta] places (clamped to the row). */
     fun move(items: List<BarItem>, index: Int, delta: Int): List<BarItem> {
         if (index !in items.indices) return items

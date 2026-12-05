@@ -9,7 +9,7 @@ import org.junit.Test
 class AppSettingsTest {
     @Test fun defaults() {
         val s = AppSettings()
-        assertEquals(ToolbarPosition.BOTTOM, s.toolbarPosition)
+        assertEquals(ToolbarPosition.AUTO, s.toolbarPosition)
         assertEquals(SearchEngine.GOOGLE, s.searchEngine)
         assertTrue(s.adblockEnabled)
         assertFalse(s.wifiOnlyListUpdates)
@@ -30,6 +30,15 @@ class AppSettingsTest {
         assertEquals("https://home.example/", s.newTabUrl)
     }
 
+    @Test fun storedToolbarChoiceSurvivesTheNewDefault() {
+        // Settings files always carry the field (encodeDefaults), so an explicit BOTTOM from before AUTO existed stays.
+        assertEquals(ToolbarPosition.BOTTOM, SettingsCodec.decode("""{"toolbarPosition":"BOTTOM"}""")!!.toolbarPosition)
+        assertEquals(ToolbarPosition.TOP, SettingsCodec.decode("""{"toolbarPosition":"TOP"}""")!!.toolbarPosition)
+        assertEquals(ToolbarPosition.AUTO, SettingsCodec.decode("""{"onboardingDone":true}""")!!.toolbarPosition)
+        val bottom = AppSettings(toolbarPosition = ToolbarPosition.BOTTOM)
+        assertEquals(ToolbarPosition.BOTTOM, SettingsCodec.decode(SettingsCodec.encode(bottom))!!.toolbarPosition)
+    }
+
     @Test fun duckDuckGoTemplate() {
         assertEquals("https://duckduckgo.com/?q={query}", AppSettings(searchEngine = SearchEngine.DUCKDUCKGO).searchTemplate)
     }
@@ -37,7 +46,7 @@ class AppSettingsTest {
     @Test fun invalidJsonIsNull_unknownValuesFallBackToDefaults() {
         assertNull(SettingsCodec.decode("{oops"))
         val s = SettingsCodec.decode("""{"toolbarPosition":"LEFT","searchEngine":"ALTAVISTA","themeId":"nope","futureKey":1,"adblockEnabled":false}""")!!
-        assertEquals(ToolbarPosition.BOTTOM, s.toolbarPosition)
+        assertEquals(ToolbarPosition.AUTO, s.toolbarPosition)
         assertEquals(SearchEngine.GOOGLE, s.searchEngine)
         assertEquals(Themes.DEFAULT_ID, s.themeId)
         assertFalse(s.adblockEnabled)

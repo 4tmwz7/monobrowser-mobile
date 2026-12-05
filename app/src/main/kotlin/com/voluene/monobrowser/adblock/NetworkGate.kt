@@ -22,9 +22,11 @@ interface NetworkGate {
 }
 
 class AndroidNetworkGate(context: Context) : NetworkGate {
-    private val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    // Null on some stripped ROMs: then the updater just tries (status OK, default route).
+    private val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
     override fun status(wifiOnly: Boolean): NetStatus {
+        val cm = cm ?: return NetStatus.OK
         val network = cm.activeNetwork ?: return NetStatus.OFFLINE
         val caps = cm.getNetworkCapabilities(network) ?: return NetStatus.OFFLINE
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return NetStatus.OFFLINE
@@ -34,11 +36,12 @@ class AndroidNetworkGate(context: Context) : NetworkGate {
 
     override fun open(url: String): HttpURLConnection {
         val target = URL(url)
-        val connection = cm.activeNetwork?.openConnection(target) ?: target.openConnection()
+        val connection = cm?.activeNetwork?.openConnection(target) ?: target.openConnection()
         return connection as HttpURLConnection
     }
 
     override fun watch(onChange: () -> Unit): () -> Unit {
+        val cm = cm ?: return {}
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = onChange()
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = onChange()

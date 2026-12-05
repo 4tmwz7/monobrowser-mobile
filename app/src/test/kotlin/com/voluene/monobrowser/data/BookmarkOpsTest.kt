@@ -118,4 +118,16 @@ class BookmarkOpsTest {
         assertEquals(9L, fixed.nextId)
         assertNull(BookmarkCodec.decode("not json"))
     }
+
+    @Test fun openAllTakesTheFoldersOwnWebLinks() {
+        val (withFolder, folder) = BookmarkOps.addFolder(BookmarkData(), "News", null)
+        var data = withFolder
+        data = BookmarkOps.addBookmark(data, "https://a.example/", "A", folder, 1)
+        data = BookmarkOps.addBookmark(data, "https://b.example/", "B", folder, 2)
+        data = BookmarkOps.addBookmark(data, "https://top.example/", "Top", null, 3)
+        val (withSub, sub) = BookmarkOps.addFolder(data, "Sub", folder)
+        data = BookmarkOps.addBookmark(withSub, "https://deep.example/", "Deep", sub, 4)
+        assertEquals(listOf("https://a.example/", "https://b.example/"), BookmarkOps.openAllUrls(data, folder))
+        assertEquals(10, BookmarkOps.OPEN_ALL_CONFIRM_OVER)
+    }
 }

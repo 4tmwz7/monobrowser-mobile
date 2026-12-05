@@ -31,5 +31,8 @@ fun WebViewHost(webView: WebView?, onRefresh: () -> Unit, lineAtBottom: Boolean,
                 layout.addView(webView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
         },
+        // Detach the WebView when the host leaves the composition: a WebView must be out of the view tree before
+        // destroy() (TabManager.onCleared runs after the Activity's views are gone, see the Exit crash notes).
+        onRelease = { it.removeAllViews() },
     )
 }

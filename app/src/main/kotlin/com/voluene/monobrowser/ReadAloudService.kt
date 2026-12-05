@@ -20,7 +20,9 @@ class ReadAloudService : MediaPlaybackService() {
             if (s.articleUrl == null || s.finished) null
             else MediaInfo(
                 s.title.ifBlank { getString(R.string.reader_listen) }, s.site, s.speaking, rate = s.rate,
-                artwork = com.voluene.monobrowser.media.Artwork.monogram(this, s.site),
+                // A private tab's article: redacted everywhere (see MediaInfo.shownTitle), no site monogram either.
+                private = s.private,
+                artwork = if (s.private) null else com.voluene.monobrowser.media.Artwork.monogram(this, s.site),
             )
         object : MediaSource {
             override val info: Flow<MediaInfo?> = player.state.map(::info)

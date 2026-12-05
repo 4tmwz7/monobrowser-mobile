@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Android 8-11 have no system splash: the starting window is the dark #0a0a0a of the 12+ splash (values-v31),
+         not white; MainActivity.onCreate then switches the window to the chosen theme's background. -->
     <style name="Theme.MonoBrowser" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:windowBackground">#0a0a0a</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

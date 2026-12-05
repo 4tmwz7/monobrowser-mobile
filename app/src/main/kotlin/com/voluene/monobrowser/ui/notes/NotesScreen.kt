@@ -1,5 +1,8 @@
 package com.voluene.monobrowser.ui.notes
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
+
 import android.content.Intent
 import com.voluene.monobrowser.ui.common.PredictiveBackContainer
 import androidx.compose.foundation.background
@@ -51,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.notes.NoteMeta
 import com.voluene.monobrowser.notes.NotesRepository
+import com.voluene.monobrowser.notes.NoteText
+import androidx.compose.foundation.horizontalScroll
 import com.voluene.monobrowser.ui.common.ConfirmDialog
 import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.MonoButton
@@ -94,14 +99,39 @@ fun NotesScreen(
 @Composable
 private fun NotesList(repository: NotesRepository, onOpen: (String) -> Unit, onNew: () -> Unit, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val notes by repository.notes.collectAsState()
+    val all by repository.notes.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf<String?>(null) }
+    val tags = remember(all) { NoteText.allTags(all) }
+    // A tag that no note has any more is dropped from the filter.
+    if (tag != null && tags.none { it.first == tag }) tag = null
+    val notes = remember(all, tag, query) { NoteText.filter(all, tag, query) }
     ScreenScaffold(
         title = stringResource(R.string.notes_title),
         onClose = onClose,
         actions = { MonoButton(stringResource(R.string.notes_new), onNew, Modifier.padding(end = 8.dp), inverted = true) },
     ) {
-        if (notes.isEmpty()) {
+        if (all.isNotEmpty()) {
+            com.voluene.monobrowser.ui.common.MonoTextField(
+                query, { query = it }, stringResource(R.string.notes_search),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        if (tags.isNotEmpty()) {
+            // Tags (#word in a note): tap filters the list, tap again shows all.
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                tags.forEach { (name, count) ->
+                    MonoButton("#$name ($count)", { tag = if (tag == name) null else name }, inverted = tag == name, horizontalPadding = 10.dp)
+                }
+            }
+        }
+        if (all.isEmpty()) {
             Text(stringResource(R.string.notes_empty), color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(20.dp))
+        } else if (notes.isEmpty()) {
+            Text(stringResource(R.string.notes_no_match), color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(20.dp))
         } else {
             LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
                 items(notes, key = NoteMeta::id) { note ->
@@ -114,8 +144,9 @@ private fun NotesList(repository: NotesRepository, onOpen: (String) -> Unit, onN
                             Text(note.preview, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         Text(
-                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.modified)),
-                            color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 11.sp,
+                            (listOf(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.modified))) +
+                                note.tags.take(5).map { "#$it" }).joinToString("  "),
+                            color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                     HairLine()
@@ -135,8 +166,13 @@ private fun NoteEditor(repository: NotesRepository, id: String, onOpenUrl: (Stri
     val focus = remember { FocusRequester() }
     LaunchedEffect(id) { if (text.isBlank()) focus.requestFocus() }
 
-    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Wide windows: the editor is a centred reading column, not a line across the monitor.
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
+    Column(
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().imePadding().cutoutPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.maxWidth(window.contentMaxWidthDp).padding(end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.notes_back), tint = scheme.onBackground)
             }
@@ -147,7 +183,7 @@ private fun NoteEditor(repository: NotesRepository, id: String, onOpenUrl: (Stri
             MonoButton(stringResource(if (preview) R.string.notes_edit else R.string.notes_preview), { preview = !preview }, inverted = preview)
         }
         HairLine()
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Box(Modifier.weight(1f).maxWidth(window.readingMaxWidthDp).verticalScroll(rememberScrollState()).padding(16.dp)) {
             if (preview) {
                 MarkdownView(text, onLink = onOpenUrl)
             } else {
@@ -166,7 +202,7 @@ private fun NoteEditor(repository: NotesRepository, id: String, onOpenUrl: (Stri
             }
         }
         HairLine()
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.maxWidth(window.contentMaxWidthDp).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MonoButton(
                 stringResource(R.string.notes_share),
                 {

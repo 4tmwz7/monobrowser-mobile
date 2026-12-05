@@ -5,6 +5,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import com.voluene.monobrowser.ui.common.cutoutPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -34,8 +36,10 @@ fun FullScreenLayer(fullScreen: TabManager.FullScreen, onExit: () -> Unit) {
             fullScreen.view.keepScreenOn = false
         }
     }
+    // On black, kept out of a landscape display cutout (a wide video would otherwise run under the camera).
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+            .cutoutPadding(),
         factory = { ctx -> FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.BLACK) } },
         update = { frame ->
             if (frame.getChildAt(0) !== fullScreen.view) {

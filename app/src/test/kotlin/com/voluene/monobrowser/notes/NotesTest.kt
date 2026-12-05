@@ -123,6 +123,33 @@ class NotesRepositoryTest {
         assertEquals("# A edited", repository.read(a)) // pending edit is visible before it hits the disk
     }
 
+    @Test fun tagsAndSearchKeyFollowTheDebouncedWrite() = runTest {
+        val repository = repo(this)
+        val id = repository.create("# Title")
+        repository.save(id, "# Title\nZażółć #kot")
+        runCurrent()
+        // Per keystroke: title right away, tags / search key not yet.
+        assertEquals("Title", repository.notes.value.first().title)
+        assertEquals(emptyList<String>(), repository.notes.value.first().tags)
+        advanceTimeBy(501)
+        runCurrent()
+        assertEquals(listOf("kot"), repository.notes.value.first().tags)
+        assertTrue(repository.notes.value.first().searchKey.contains("zazolc"))
+        // An explicit flush (editor closed) updates them as well.
+        repository.save(id, "# Title\n#pies")
+        repository.flush()
+        runCurrent()
+        assertEquals(listOf("pies"), repository.notes.value.first().tags)
+    }
+
+    @Test fun previewStopsEarlyButMatchesTheFullJoin() {
+        val text = "# T\n" + (1..5_000).joinToString("\n") { "line $it" }
+        val full = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.drop(1).joinToString(" ").take(NoteText.MAX_PREVIEW)
+        assertEquals(full, NoteText.preview(text))
+        assertEquals("", NoteText.preview("# only"))
+        assertEquals("a b", NoteText.preview("# t\n\n a \nb"))
+    }
+
     @Test fun blankNotesAreDiscardedOthersKept() = runTest {
         val repository = repo(this)
         val blank = repository.create()
@@ -142,6 +169,60 @@ class NotesRepositoryTest {
         assertEquals("- [Site](https://s.example/)\n- [Other](https://o.example/)\n", repository.read(created))
     }
 
+    private fun backgroundRepo(scope: TestScope, clock: () -> Long = { 9_000_000 }) = NotesRepository(
+        NotesStore(File(temp.root, "notes")), scope, StandardTestDispatcher(scope.testScheduler),
+        debounceMs = 500, clock = clock, loadInBackground = true,
+    )
+
+    private fun noteOnDisk(id: String, text: String, modified: Long) {
+        File(temp.root, "notes").mkdirs()
+        File(temp.root, "notes/$id.md").apply { writeText(text); setLastModified(modified) }
+    }
+
+    @Test fun backgroundReadFillsTheListAfterStart() = runTest {
+        noteOnDisk("old", "# Old", 1_000_000)
+        noteOnDisk("new", "# New", 5_000_000)
+        val repository = backgroundRepo(this)
+        assertTrue(repository.notes.value.isEmpty()) // nothing read in the constructor
+        runCurrent()
+        assertEquals(listOf("new", "old"), repository.notes.value.map { it.id })
+    }
+
+    @Test fun noteDeletedBeforeTheBackgroundReadDoesNotComeBack() = runTest {
+        noteOnDisk("gone", "# Gone", 1_000_000)
+        noteOnDisk("kept", "# Kept", 2_000_000)
+        val repository = backgroundRepo(this)
+        repository.delete("gone")
+        runCurrent()
+        assertEquals(listOf("kept"), repository.notes.value.map { it.id })
+        assertFalse(File(temp.root, "notes/gone.md").exists())
+    }
+
+    @Test fun editsAndNewNotesBeforeTheBackgroundReadWin() = runTest {
+        noteOnDisk("a", "# A on disk", 1_000_000)
+        noteOnDisk("b", "# B", 2_000_000)
+        val repository = backgroundRepo(this)
+        repository.save("a", "# A edited")
+        val created = repository.create("# Fresh")
+        runCurrent()
+        val ids = repository.notes.value.map { it.id }
+        assertEquals(3, ids.size) // no duplicate of "a"
+        assertEquals(setOf("a", "b", created), ids.toSet())
+        assertEquals("A edited", repository.notes.value.first { it.id == "a" }.title)
+        assertEquals("b", ids.last()) // the untouched older note goes below the new and edited ones
+    }
+
+    @Test fun appendPageBeforeTheBackgroundReadUsesTheNewestNoteOnDisk() = runTest {
+        noteOnDisk("older", "# Older\n", 1_000_000)
+        noteOnDisk("newest", "# Links\n", 5_000_000)
+        val repository = backgroundRepo(this)
+        val id = repository.appendPage("Site", "https://s.example/")
+        assertEquals("newest", id)
+        assertEquals("# Links\n- [Site](https://s.example/)\n", repository.read(id))
+        runCurrent()
+        assertEquals(listOf("newest", "older"), repository.notes.value.map { it.id }) // no extra note
+    }
+
     @Test fun deleteRemovesFileAndPendingEdit() = runTest {
         val repository = repo(this)
         val id = repository.create("x")
@@ -150,5 +231,39 @@ class NotesRepositoryTest {
         repository.flush()
         assertFalse(File(temp.root, "notes/$id.md").exists())
         assertTrue(repository.notes.value.isEmpty())
+    }
+}
+
+class NoteTagsTest {
+    @Test fun tagsAreHashWordsButNotHeadingsUrlsOrCode() {
+        val text = """
+            # Heading is not a tag
+            Reading list #books #Books/2026 and #to-do, (#paren)
+            see https://example.com/page#section and C# and &#38;
+            `#inline` code
+            ```
+            #fenced
+            ```
+            #last
+        """.trimIndent()
+        assertEquals(listOf("books", "books/2026", "to-do", "paren", "last"), NoteText.tags(text))
+    }
+
+    @Test fun searchMatchesTitleAndBodyIgnoringCaseAndAccents() {
+        val meta = NoteMeta.of("a", "Zakupy\nmleko, chleb i żółty ser #dom", 0)
+        assertTrue(NoteText.matches(meta, "ZOLTY"))
+        assertTrue(NoteText.matches(meta, "zakupy chleb"))
+        assertFalse(NoteText.matches(meta, "chleb masło"))
+        assertTrue(NoteText.matches(meta, "  "))
+        assertEquals(listOf("dom"), meta.tags)
+    }
+
+    @Test fun filterByTagThenQueryKeepsOrder() {
+        val a = NoteMeta.of("a", "One #work", 3)
+        val b = NoteMeta.of("b", "Two #home", 2)
+        val c = NoteMeta.of("c", "Three #work report", 1)
+        assertEquals(listOf("a", "c"), NoteText.filter(listOf(a, b, c), "work", "").map { it.id })
+        assertEquals(listOf("c"), NoteText.filter(listOf(a, b, c), "work", "report").map { it.id })
+        assertEquals(listOf("work" to 2, "home" to 1), NoteText.allTags(listOf(a, b, c)))
     }
 }

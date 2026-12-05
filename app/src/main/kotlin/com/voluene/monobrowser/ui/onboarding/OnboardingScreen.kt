@@ -1,5 +1,8 @@
 package com.voluene.monobrowser.ui.onboarding
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
+
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Context
@@ -57,6 +60,18 @@ object OnboardingSteps {
     fun isLast(index: Int) = index >= COUNT - 1
 }
 
+/** Whether this app is the system's default browser (the browser role on API 29+, else who opens a web link). */
+object DefaultBrowser {
+    fun isDefault(context: android.content.Context): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = context.getSystemService(RoleManager::class.java)
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_BROWSER)) return@runCatching roles.isRoleHeld(RoleManager.ROLE_BROWSER)
+        }
+        val probe = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        context.packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == context.packageName
+    }.getOrDefault(false)
+}
+
 /**
  * Returns an action that asks Android to make this app the default browser: the ROLE_BROWSER request dialog on
  * API 29+ (needs `startActivityForResult`), otherwise (or when unavailable / already held) the default-apps settings.
@@ -94,8 +109,13 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
     BackHandler(enabled = step > 0) { step = OnboardingSteps.prev(step) }
     BackHandler(enabled = step == 0, onBack = onFinish)
 
-    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Wide windows: one centred column of readable width (the progress line stays full width).
+    val maxWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().contentMaxWidthDp
+    Column(
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().cutoutPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.maxWidth(maxWidth).padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.onboarding_step, step + 1, OnboardingSteps.COUNT),
                 color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
@@ -106,7 +126,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(scheme.outlineVariant)) {
             Box(Modifier.fillMaxWidth((step + 1) / OnboardingSteps.COUNT.toFloat()).height(2.dp).background(scheme.onBackground))
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).maxWidth(maxWidth).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (step) {
                 0 -> {
                     com.voluene.monobrowser.ui.common.AppLogo(size = 80.dp)
@@ -128,6 +148,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
                 2 -> {
                     Heading(R.string.onboarding_toolbar_heading)
                     Text(stringResource(R.string.onboarding_toolbar_text), color = scheme.onBackground, fontSize = 15.sp)
+                    Choice(stringResource(R.string.settings_toolbar_auto), stringResource(R.string.onboarding_toolbar_auto_hint), settings.toolbarPosition == ToolbarPosition.AUTO) { onChange { it.copy(toolbarPosition = ToolbarPosition.AUTO) } }
                     Choice(stringResource(R.string.settings_toolbar_bottom), stringResource(R.string.onboarding_toolbar_bottom_hint), settings.toolbarPosition == ToolbarPosition.BOTTOM) { onChange { it.copy(toolbarPosition = ToolbarPosition.BOTTOM) } }
                     Choice(stringResource(R.string.settings_toolbar_top), stringResource(R.string.onboarding_toolbar_top_hint), settings.toolbarPosition == ToolbarPosition.TOP) { onChange { it.copy(toolbarPosition = ToolbarPosition.TOP) } }
                 }
@@ -143,7 +164,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.maxWidth(maxWidth).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MonoButton(stringResource(R.string.onboarding_back), { step = OnboardingSteps.prev(step) }, Modifier.weight(1f), enabled = step > 0)
             MonoButton(
                 stringResource(if (OnboardingSteps.isLast(step)) R.string.onboarding_start else R.string.onboarding_next),

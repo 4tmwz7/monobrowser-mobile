@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Locking private tabs (BiometricPrompt with the screen lock as an alternative); a normal permission. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Site permissions: requested at runtime only after the user allows a site's prompt. -->
@@ -61,13 +63,22 @@
         <meta-data
             android:name="com.samsung.android.support.ongoing_activity"
             android:value="true" />
+        <!-- Samsung DeX / Fold: the app handles density and display changes itself (configChanges), so moving it between
+             the phone screen, the cover screen and a DeX monitor must not restart the process (tabs, page state). -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+        <meta-data
+            android:name="com.samsung.android.multidisplay.keep_process_alive"
+            android:value="true" />
 
         <!-- Cleartext is allowed because a browser must open http:// pages (the address bar prefers https). -->
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|colorMode"
             android:exported="true"
+            android:resizeableActivity="true"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
@@ -108,6 +119,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+            <!-- Free-form windows (DeX, desktop mode): opens as a browser-sized window; split screen / pop-up view down
+                 to 240 dp each way still work (the UI adapts, see ui/common/WindowClass). -->
+            <layout
+                android:defaultWidth="1024dp"
+                android:defaultHeight="720dp"
+                android:gravity="center"
+                android:minWidth="240dp"
+                android:minHeight="240dp" />
         </activity>
 
         <receiver android:name=".update.InstallReceiver" android:exported="false" />
@@ -123,6 +142,12 @@
             android:name=".WebMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- "Clear data on exit" when the app is swiped away from Recents (onTaskRemoved); not a foreground service. -->
+        <service
+            android:name=".ExitWatchService"
+            android:exported="false"
+            android:stopWithTask="false" />
 
         <service
             android:name=".download.DownloadProgressService"

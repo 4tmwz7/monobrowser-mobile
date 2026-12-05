@@ -1,5 +1,9 @@
 package com.voluene.monobrowser.ui.palette
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -106,15 +110,17 @@ fun PaletteScreen(
     val refine: (String) -> Unit = { text -> field = TextFieldValue("$text ", TextRange(text.length + 1)) }
     val rows = remember(results, toolbarTop) { buildRows(results, headersAfterItems = !toolbarTop) }
 
+    // Wide windows (DeX, tablets): a centred command palette of readable width over the page, not a 1900 dp strip.
+    val maxWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().contentMaxWidthDp
     val input: @Composable () -> Unit = {
         Row(
-            Modifier.fillMaxWidth().background(scheme.background).padding(horizontal = 4.dp, vertical = 6.dp),
+            Modifier.maxWidth(maxWidth).background(scheme.background).padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onDismiss) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_close), tint = scheme.onBackground)
             }
-            Box(Modifier.weight(1f).height(44.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BasicTextField(
                     value = field,
                     onValueChange = { field = it },
@@ -139,7 +145,7 @@ fun PaletteScreen(
     }
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
-        LazyColumn(modifier.fillMaxWidth(), reverseLayout = !toolbarTop) {
+        LazyColumn(modifier.maxWidth(maxWidth), reverseLayout = !toolbarTop) {
             items(rows, key = { row ->
                 when (row) { is PaletteRow.Header -> "h-${row.section}"; is PaletteRow.Item -> "i-${row.index}" }
             }) { row ->
@@ -158,15 +164,17 @@ fun PaletteScreen(
     Column(
         Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f))
             .clickable(interactionSource = outside, indication = null, onClick = onDismiss)
-            .then(if (toolbarTop) Modifier.statusBarsPadding() else Modifier.statusBarsPadding().navigationBarsPadding().imePadding()),
+            .then(if (toolbarTop) Modifier.statusBarsPadding() else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())
+            .cutoutPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (toolbarTop) {
             input()
-            Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+            Box(Modifier.maxWidth(maxWidth).height(1.dp).background(scheme.outline))
             list(Modifier.weight(1f).navigationBarsPadding().imePadding())
         } else {
             list(Modifier.weight(1f))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+            Box(Modifier.maxWidth(maxWidth).height(1.dp).background(scheme.outline))
             input()
         }
     }

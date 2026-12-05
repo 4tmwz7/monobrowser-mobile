@@ -80,6 +80,19 @@ class SiteThemes(private val file: File?) {
         return true
     }
 
+    /**
+     * A backup import: [incoming] (host -> theme, valid hosts) replaces every stored entry ([replace]) or adds the hosts
+     * that have none yet. One file write; callable off the main thread.
+     */
+    fun importAll(incoming: Map<String, SiteTheme>, replace: Boolean) {
+        val valid = incoming.filterKeys { HostUtils.normalizeHost(it) == it }
+        synchronized(lock) {
+            persisted = if (replace) valid else valid.filterKeys { it !in persisted } + persisted
+            save()
+            publish()
+        }
+    }
+
     /** Drops the overlay of private tabs. */
     fun clearPrivate() {
         synchronized(lock) {

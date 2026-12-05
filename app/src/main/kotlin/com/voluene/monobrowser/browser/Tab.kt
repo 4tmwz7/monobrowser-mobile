@@ -27,8 +27,25 @@ data class Tab(
     val openerId: Long? = null,
     /** The loaded page looks like an article (reader view is offered in the address bar). */
     val readerAvailable: Boolean = false,
+    /** The page's renderer process died while the tab was on screen: it waits for the user's reload. */
+    val pageGone: PageGone = PageGone.NONE,
+    /** Pinned: listed first in its workspace, not closed by a swipe, never put to sleep. Persisted. */
+    val pinned: Boolean = false,
+    /** Sound of the tab is muted (until unmuted or the tab closes; not persisted). */
+    val muted: Boolean = false,
+    /** The page shows although its certificate was rejected (the user chose "Proceed anyway"): the address bar says "Not secure". */
+    val certBypassed: Boolean = false,
 ) {
     val isLoading: Boolean get() = progress in 0..99
+}
+
+/** Why a tab's page is gone (see `TabManager.onRendererGone`). */
+enum class PageGone {
+    NONE,
+    /** The system killed the renderer to free memory. */
+    KILLED,
+    /** The renderer crashed (a bad page or a WebView bug). */
+    CRASHED,
 }
 
 /** Find-in-page state of the active tab (1-based [active], 0 when there is no match). */

@@ -109,6 +109,20 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                                         Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
                                     }
                                 }, inverted = true)
+                                MonoButton(stringResource(R.string.download_share), {
+                                    scope.launch {
+                                        val title = context.getString(R.string.download_share)
+                                        val intent = withContext(Dispatchers.IO) { runCatching { downloads.shareIntent(item.id, title) }.getOrNull() }
+                                        try {
+                                            if (intent == null) throw ActivityNotFoundException()
+                                            context.startActivity(intent)
+                                        } catch (_: ActivityNotFoundException) {
+                                            Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
+                                        } catch (_: SecurityException) {
+                                            Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                })
                                 MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
                             }
                             else -> MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })

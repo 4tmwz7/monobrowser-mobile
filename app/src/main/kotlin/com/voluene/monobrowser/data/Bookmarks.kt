@@ -56,6 +56,13 @@ object BookmarkOps {
 
     fun childBookmarks(data: BookmarkData, folder: Long?): List<Bookmark> = data.bookmarks.filter { it.folderId == folder }
 
+    /** More tabs than this from "Open all in tabs" asks first. */
+    const val OPEN_ALL_CONFIRM_OVER = 10
+
+    /** "Open all in tabs" of a folder: its own web bookmarks (not the subfolders'), in the folder's order, no duplicates. */
+    fun openAllUrls(data: BookmarkData, folder: Long): List<String> =
+        childBookmarks(data, folder).map { it.url }.filter { com.voluene.monobrowser.util.UrlUtils.isHttpUrl(it) }.distinct()
+
     /** Names from the top level down to [folderId] (empty for the top level). */
     fun path(data: BookmarkData, folderId: Long?): List<String> {
         val names = ArrayList<String>()

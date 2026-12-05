@@ -30,6 +30,15 @@ import com.voluene.monobrowser.settings.BarLayout
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,26 +98,42 @@ import com.voluene.monobrowser.util.AddressDisplay
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import kotlin.math.roundToInt
+import androidx.compose.ui.zIndex
 
 /**
- * Collapses to zero height when [visible] is false (the page grows into the freed space, animated).
- * [fromTop]: the bar slides up out of view (top toolbar) instead of being cut off at the bottom.
+ * Slides the bar out of view when [visible] is false and back in when it is true ([fromTop]: up for a top toolbar,
+ * else down). The slide is a graphics-layer translation over the page; the page's size changes only once per
+ * transition (when hiding starts, when showing ends) instead of every frame: resizing the WebView each frame meant a
+ * full Chromium re-layout per frame (11-26 of them per hide), exactly while the user scrolls.
  */
 @Composable
 fun CollapsingBar(visible: Boolean, modifier: Modifier = Modifier, fromTop: Boolean = false, content: @Composable () -> Unit) {
-    val fraction by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(180),
-        label = "bar",
-    )
+    val shown = remember { androidx.compose.animation.core.Animatable(if (visible) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(visible) {
+        shown.animateTo(if (visible) 1f else 0f, androidx.compose.animation.core.tween(BAR_SLIDE_MS))
+    }
+    // Layout only sees whether the bar has fully arrived (flips once per transition); the slide is read while drawing.
+    val settled by remember { androidx.compose.runtime.derivedStateOf { shown.value >= 1f } }
     Box(
-        modifier.clipToBounds().layout { measurable, constraints ->
+        // Above the page (it slides over it); the screen keeps the top status strip above this.
+        modifier.zIndex(1f).layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
-            val height = (placeable.height * fraction).roundToInt()
-            layout(placeable.width, height) { placeable.placeRelative(0, if (fromTop) height - placeable.height else 0) }
+            val height = if (visible && settled) placeable.height else 0
+            layout(placeable.width, height) {
+                // A zero-height slot: the bottom bar is drawn upwards from it, the top bar downwards, over the page.
+                placeable.placeWithLayer(0, if (fromTop) 0 else height - placeable.height) {
+                    translationY = (1f - shown.value) * placeable.height * (if (fromTop) -1f else 1f)
+                }
+            }
         },
     ) { content() }
 }
+
+/** The tab is blank (nothing loaded, no history): the browser shows the start page instead of a page. */
+internal fun Tab.showsStartPage(): Boolean = !canGoBack && !isLoading && (url.isBlank() || UrlUtils.isAboutBlankUrl(url))
+
+/** Slide of the address bar when it hides or comes back (time based: the same at 60 and 144 Hz). */
+private const val BAR_SLIDE_MS = 180
 
 /**
  * The address bar: a row of the elements chosen in the settings ([items], see `BarLayout`; by default back, forward,
@@ -164,6 +189,8 @@ internal fun AddressBar(
     neighbourBookmarked: (Tab) -> Boolean = { false },
     /** Shown when the page is an article: opens reader view. */
     onReader: (() -> Unit)? = null,
+    /** Requests blocked on a tab's page; read only by the small counter badge (it changes many times per load). */
+    blockedCount: (Tab) -> Int = { it.blockedCount },
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -181,13 +208,19 @@ internal fun AddressBar(
     // the real bar will: nothing jumps when the swiped-to bar takes over. While the bar moves (a drag, the settle
     // animation after a release) the measurement is frozen: boundsInWindow rides with the translated bar, so a
     // measurement taken mid-gesture would change the radii and insets every frame and the content would "swim".
-    val chrome = rememberBarChrome(frozen = { swipe.busy || swipe.dragging || swipe.shownOffset(currentTabId.value) != 0f })
+    // Derived: layout-time readers see a flag that flips twice per gesture, not every drag step.
+    val moving = remember(swipe) {
+        androidx.compose.runtime.derivedStateOf { swipe.busy || swipe.dragging || swipe.shownOffset(currentTabId.value) != 0f }
+    }
+    val chrome = rememberBarChrome(frozen = { moving.value })
     val calls = BarCalls(
         onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
-        onBookmarks, onToggleBookmark, onShare, onReader,
+        onBookmarks, onToggleBookmark, onShare, onReader, blockedCount,
     )
-    // Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses).
-    val insets = if (toolbarTop) Modifier else Modifier.navigationBarsPadding().imePadding()
+    // Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses); a navigation bar at the
+    // side (landscape, 3-button) still keeps the row clear. Bottom: navigation bar on any side + keyboard.
+    val insets = if (toolbarTop) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+        else Modifier.navigationBarsPadding().imePadding()
     // The whole bar follows the finger; the neighbour's bar waits beside it (one gap away) and slides in.
     Box(
         Modifier.fillMaxWidth().clipToBounds().onSizeChanged { swipe.width = it.width.toFloat() }
@@ -276,7 +309,7 @@ internal fun AddressBar(
                 bg = if (neighbour.isPrivate) scheme.onBackground else scheme.background,
                 fg = if (neighbour.isPrivate) scheme.background else scheme.onBackground,
                 fullAddress = fullAddress, bookmarked = shown != null && neighbourBookmarked(shown), interactive = false,
-                chrome = chrome, calls = BarCalls(onReader = {}),
+                chrome = chrome, calls = BarCalls(onReader = {}, blockedCount = blockedCount),
                 progress = { loadProgress(neighbour) }, newTabHint = shown == null, insets = insets,
                 modifier = Modifier.matchParentSize()
                     .graphicsLayer { translationX = BarSwipe.neighbourX(swipe.shownOffset(tab.id), swipe.width, gapPx) }
@@ -306,6 +339,7 @@ internal class BarCalls(
     val onToggleBookmark: () -> Unit = {},
     val onShare: () -> Unit = {},
     val onReader: (() -> Unit)? = null,
+    val blockedCount: (Tab) -> Int = { it.blockedCount },
 )
 
 /** Shapes and corner insets that depend on where the bar sits on the screen; measured by the real bar, shared with copies. */
@@ -353,28 +387,36 @@ private fun BarBody(
             },
         )
     }
-    Column(modifier.background(bg).then(insets)) {
+    // Wide windows (DeX, tablets, unfolded landscape): the row is a centred band of readable width, the bar's
+    // background stays full width. The row keeps clear of a landscape display cutout.
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
+    val rowMax = window.barMaxWidthDp
+    // Very large font on a narrow window: fewer buttons, so the address stays readable.
+    val shownItems = remember(items, window.barMaxButtons) { BarLayout.limit(items, window.barMaxButtons) }
+    Column(modifier.background(bg).then(insets).cutoutPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (!toolbarTop) line()
         // On phones with rounded screen corners the outermost buttons move in just enough to stay clear of the curve.
+        // At least 48 dp high; grows with a large system font instead of clipping the address.
         Row(
-            Modifier.fillMaxWidth().height(48.dp).then(
+            Modifier.maxWidth(rowMax).heightIn(min = 48.dp).then(
                 if (interactive) Modifier.cornerSafeHorizontalPadding(fromBottom = !toolbarTop, shared = chrome.insets, frozen = chrome.frozen)
                 else Modifier.cornerInsetsPadding(chrome.insets),
             ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items.forEachIndexed { index, item ->
+            shownItems.forEachIndexed { index, item ->
                 when (item) {
                     BarItem.BACK -> BarButton(Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, interactive, onLongClick = { calls.onHistory(false) }, onClick = calls.onBack)
                     BarItem.FORWARD -> BarButton(Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, interactive, onLongClick = { calls.onHistory(true) }, onClick = calls.onForward)
                     BarItem.ADDRESS -> AddressField(
                         tab, fg, fullAddress, interactive, chrome.field, newTabHint, calls,
-                        Modifier.weight(1f).padding(start = if (index == 0) 8.dp else 0.dp, end = if (index == items.lastIndex) 8.dp else 0.dp),
+                        Modifier.weight(1f).padding(start = if (index == 0) 8.dp else 0.dp, end = if (index == shownItems.lastIndex) 8.dp else 0.dp),
                     )
+                    // A blank tab has nothing to reload: the button stays, greyed out like back / forward without history.
                     BarItem.RELOAD -> BarButton(
                         if (tab.isLoading) Icons.Default.Close else Icons.Default.Refresh,
                         if (tab.isLoading) R.string.action_stop else R.string.action_reload,
-                        true, fg, interactive, onClick = calls.onReloadOrStop,
+                        !tab.showsStartPage(), fg, interactive, onClick = calls.onReloadOrStop,
                     )
                     BarItem.MENU -> BarButton(Icons.Default.MoreVert, R.string.action_menu, true, fg, interactive, onClick = calls.onMenu)
                     BarItem.TABS -> {
@@ -382,7 +424,8 @@ private fun BarBody(
                         // Follows the curve of the screen when it sits right in a corner.
                         val counterCorners = chrome.counter
                         Box(
-                            Modifier.padding(horizontal = 6.dp).size(32.dp)
+                            // 32 dp square; with a large font it widens / grows instead of the number spilling out.
+                            Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp)
                                 .then(if (interactive) counterCorners.modifier else Modifier).clip(counterCorners.shape)
                                 .border(1.dp, fg, counterCorners.shape)
                                 .then(
@@ -395,7 +438,7 @@ private fun BarBody(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(tabCount.toString(), color = fg, fontSize = 14.sp)
+                            Text(tabCount.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
                         }
                     }
                     BarItem.NEW_TAB -> BarButton(Icons.Default.Add, R.string.tab_new, true, fg, interactive, onClick = calls.onNewTab)
@@ -432,7 +475,7 @@ private fun AddressField(
     val shown = if (UrlUtils.isAboutBlankUrl(tab.url)) "" else UrlUtils.displayUrl(tab.url)
     val searchLabel = stringResource(R.string.address_hint)
     Row(
-        modifier.height(36.dp).then(if (interactive) fieldCorners.modifier else Modifier).clip(fieldCorners.shape).border(1.dp, fg, fieldCorners.shape)
+        modifier.heightIn(min = 36.dp).then(if (interactive) fieldCorners.modifier else Modifier).clip(fieldCorners.shape).border(1.dp, fg, fieldCorners.shape)
             .then(
                 if (interactive) Modifier.combinedClickable(
                     onClickLabel = searchLabel,
@@ -443,7 +486,8 @@ private fun AddressField(
             ).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val display = AddressDisplay.of(tab.url)
+        // A page shown past a certificate warning is "Not secure" even over https.
+        val display = AddressDisplay.of(tab.url).let { if (tab.certBypassed && it.secure == true) it.copy(secure = false) else it }
         if (display.secure != null) {
             // Lock (https) or warning (http): opens the site information sheet.
             val siteLabel = stringResource(if (display.secure) R.string.site_secure else R.string.site_not_secure)
@@ -458,23 +502,31 @@ private fun AddressField(
                 )
             }
         }
+        if (tab.certBypassed) {
+            // Certificate warning passed: said in words, not only by the icon.
+            Text(
+                stringResource(R.string.site_not_secure_short), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f),
+                lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(12f), fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        }
         if (display.secure != null && !fullAddress) {
             // Modern browsers show the site; the full address is one tap away (the palette).
             Text(
-                display.host, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                display.host, color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
         } else if (newTabHint) {
             // Clear about what the swipe will do.
             Text(
-                "+  " + stringResource(R.string.tab_new), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                "+  " + stringResource(R.string.tab_new), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
         } else {
             Text(
                 shown.ifEmpty { searchLabel },
                 color = fg.copy(alpha = if (shown.isEmpty()) 0.5f else 1f),
-                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -487,15 +539,20 @@ private fun AddressField(
                 contentAlignment = Alignment.Center,
             ) { Icon(MenuIcons.Article, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp)) }
         }
-        if (tab.blockedCount > 0) {
-            // Blocked-requests counter of this page.
-            val description = stringResource(R.string.tab_blocked_count, tab.blockedCount)
-            Box(
-                Modifier.padding(start = 6.dp).border(1.dp, fg, RectangleShape)
-                    .semantics { contentDescription = description }.padding(horizontal = 4.dp),
-            ) { Text(tab.blockedCount.toString(), color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-        }
+        BlockedBadge(tab, fg, calls.blockedCount)
     }
+}
+
+/** Blocked-requests counter of the page: its own recomposition scope, so a new count redraws only this badge. */
+@Composable
+private fun BlockedBadge(tab: Tab, fg: Color, count: (Tab) -> Int) {
+    val blocked = count(tab)
+    if (blocked <= 0) return
+    val description = stringResource(R.string.tab_blocked_count, blocked)
+    Box(
+        Modifier.padding(start = 6.dp).border(1.dp, fg, RectangleShape)
+            .semantics { contentDescription = description }.padding(horizontal = 4.dp),
+    ) { Text(blocked.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(11f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(11f), fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
 @Composable

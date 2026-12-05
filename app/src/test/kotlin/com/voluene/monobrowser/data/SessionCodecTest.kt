@@ -108,7 +108,7 @@ class SessionCodecTest {
     @Test fun versionOneFileWithoutWorkspacesLoadsIntoMainWorkspace() {
         val text = """{"version":1,"tabs":[{"id":1,"url":"https://a.example/","title":"A"},{"id":2,"url":"https://b.example/"}],"activeTabId":2,"nextTabId":3}"""
         val decoded = SessionCodec.decode(text)!!
-        assertEquals(2, decoded.version)
+        assertEquals(SessionCodec.VERSION, decoded.version) // read as the current version (3: pinned tabs)
         assertEquals(listOf(WorkspaceOps.MAIN_ID), decoded.workspaces.map { it.id })
         assertEquals(WorkspaceOps.MAIN_ID, decoded.currentWorkspaceId)
         assertEquals(listOf(WorkspaceOps.MAIN_ID, WorkspaceOps.MAIN_ID), decoded.tabs.map { it.workspaceId })

@@ -4,7 +4,10 @@ import com.voluene.monobrowser.util.writeBytesAtomically
 import com.voluene.monobrowser.util.writeTextAtomically
 import java.io.File
 
-/** Files in the app's private storage: `session.json` and one WebView state blob per tab (`tabstate/<id>.bin`). */
+/**
+ * Files in the app's private storage: `session.json` and one WebView state blob per tab (`tabstate/<id>.bin`).
+ * Blocking IO: TabManager calls it on its background writer (MonoApp.persistScope), except the small reads at startup.
+ */
 class SessionStore(private val dir: File) {
     private val sessionFile = File(dir, "session.json")
     private val stateDir = File(dir, "tabstate")
@@ -19,7 +22,8 @@ class SessionStore(private val dir: File) {
     fun readTabState(id: Long): ByteArray? = runCatching { File(stateDir, "$id.bin").readBytes() }.getOrNull()
 
     fun writeTabState(id: Long, bytes: ByteArray) {
-        runCatching { writeBytesAtomically(File(stateDir, "$id.bin"), bytes) }
+        // A cache: a lost blob only means the tab reloads its URL, so no fsync (session.json keeps it).
+        runCatching { writeBytesAtomically(File(stateDir, "$id.bin"), bytes, sync = false) }
     }
 
     fun deleteTabState(id: Long) {

@@ -7,13 +7,17 @@ import java.io.IOException
  * Atomic write (port of the desktop `writeJsonAtomically`): the data goes to a sibling temp file first and is
  * then renamed over the target, so a crash mid-write never leaves a truncated file behind.
  */
-fun writeBytesAtomically(target: File, bytes: ByteArray) {
+/**
+ * [sync] = false skips the fsync: for caches whose loss is harmless (tab state blobs), where an fsync per file costs
+ * tens of milliseconds on cheap eMMC storage.
+ */
+fun writeBytesAtomically(target: File, bytes: ByteArray, sync: Boolean = true) {
     target.parentFile?.mkdirs()
     val temp = File(target.parentFile, "${target.name}.tmp")
     try {
         temp.outputStream().use { out ->
             out.write(bytes)
-            out.fd.sync()
+            if (sync) out.fd.sync()
         }
         if (!temp.renameTo(target)) {
             // renameTo can refuse to overwrite on some filesystems.

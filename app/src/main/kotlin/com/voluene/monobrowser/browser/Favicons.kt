@@ -8,6 +8,9 @@ import com.voluene.monobrowser.util.writeBytesAtomically
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -56,8 +59,17 @@ class FaviconStore(private val dir: File) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 64
     }
     private val _version = MutableStateFlow(0)
-    /** Bumped when an icon was saved or the cache was cleared (tiles reload). */
+    /** Bumped when the cache was cleared (every tile reloads). */
     val version: StateFlow<Int> = _version.asStateFlow()
+
+    /** Saves per icon file: a new icon reloads only its own tile, not every tile of the start page. */
+    private val _saved = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Changes when the icon of [host] is saved again. */
+    fun savedVersion(host: String): kotlinx.coroutines.flow.Flow<Int> {
+        val name = FaviconPolicy.fileName(host)
+        return _saved.map { it[name] ?: 0 }.distinctUntilChanged()
+    }
 
     /** True when the icon of [host] was saved recently (or [host] cannot be stored): nothing to do. Cheap (one stat). */
     fun isFresh(host: String): Boolean {
@@ -85,7 +97,7 @@ class FaviconStore(private val dir: File) {
         }
         synchronized(memory) { memory.remove(name) }
         prune()
-        _version.value++
+        _saved.update { it + (name to (it[name] ?: 0) + 1) }
     }
 
     /** The icon if it is already in memory (no disk access, safe on the main thread). */

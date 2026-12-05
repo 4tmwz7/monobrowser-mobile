@@ -63,7 +63,7 @@ class SyncTest {
         )
 
         lateinit var manager: TabManager
-        manager = TabManager(app)
+        manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
         manager.editBookmarks { BookmarkOps.addBookmark(it, "https://phone.example/", "From the phone") }
         manager.updateSettings { it.copy(syncUri = Uri.fromFile(file).toString()) }
 

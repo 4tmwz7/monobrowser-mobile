@@ -24,6 +24,8 @@ data class ListsStatus(
     val listsTotal: Int = 0,
     val error: String? = null,
     val failures: Int = 0,
+    /** Custom list URLs whose last download failed (shown next to the list in the settings). */
+    val customFailed: Set<String> = emptySet(),
 ) {
     val updating: Boolean get() = state == ListsState.LOADING
 }
@@ -42,12 +44,16 @@ data class ListsStatus(
  *  - short timeouts, bounded round duration, every list logs its outcome (tag [NativeAdblock.TAG]),
  *  - "Wi-Fi only" refuses metered connections ([wifiOnly]); an explicit [updateNow] ignores that switch.
  *
- * Files under [dir]: `lists/<id>.txt` (raw lists) and `engine-v<N>.bin` (serialized engine, its mtime is
- * the "last built" timestamp, like on desktop).
+ * Files under [dir]: `lists/<id>.txt` (raw lists, custom ones `custom-<hash>.txt`), `user-rules.txt` (the user's own
+ * rules) and `engine-v<N>[-<set>].bin` (serialized engine, its mtime is the "last built" timestamp, like on desktop;
+ * `<set>` = hash of the custom lists and rules, see [FilterLists.setKey]). Custom lists follow the same download,
+ * backoff and Wi-Fi-only rules, except that a failing custom list is not retried with the backoff (only on the next
+ * full round, "Update now" or a change of the set) and never keeps the cache from being written.
  */
 internal class FilterListManager(
     private val dir: File,
-    private val lists: List<FilterList> = FilterLists.ALL,
+    private val builtIn: List<FilterList> = FilterLists.ALL,
+    customUrls: List<String> = emptyList(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val gate: NetworkGate,
     private val onEngine: (NativeEngine) -> Unit,
@@ -60,6 +66,18 @@ internal class FilterListManager(
 
     /** Refuse metered networks for automatic updates (set from the settings). */
     @Volatile var wifiOnly: Boolean = false
+
+    /** Built-in lists plus the user's own ([FilterLists.custom]); replaced on the list thread only. */
+    @Volatile private var lists: List<FilterList> = builtIn + FilterLists.custom(customUrls)
+
+    /** Custom lists whose download failed: retried on a full round, [updateNow] or a change of the set (not with backoff). */
+    private val customFailed = LinkedHashSet<String>()
+
+    /** The set of lists or the user rules changed: rebuild the engine from what is on disk (list thread). */
+    private var rebuildNext = false
+
+    /** Hash of the custom list ids and the user rules: part of the cache file name (list thread). */
+    private var setKey: String? = null
 
     private val _status = MutableStateFlow(ListsStatus(listsTotal = lists.size))
     val status: StateFlow<ListsStatus> = _status.asStateFlow()
@@ -79,20 +97,67 @@ internal class FilterListManager(
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "adblock-lists").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
-    private val cacheFile get() = File(dir, "engine-v${FilterLists.SET_VERSION}.bin")
+    /** Without custom lists and rules the name stays `engine-v<N>.bin` (the cache of earlier versions stays valid). */
+    private val cacheFile get() = cacheFileFor(key())
+
+    private fun cacheFileFor(key: String) =
+        File(dir, if (key == "base") "engine-v${FilterLists.SET_VERSION}.bin" else "engine-v${FilterLists.SET_VERSION}-$key.bin")
     private val listsDir get() = File(dir, "lists")
+
+    /** The user's own rules (Settings → Ad blocking → My rules), compiled together with the lists. */
+    val userRulesFile get() = File(dir, USER_RULES_FILE)
+
+    private fun key(): String = setKey ?: FilterLists.setKey(lists, userRulesFile.takeIf { it.isFile }?.readText().orEmpty()).also { setKey = it }
+
+    private fun isCustom(list: FilterList) = list.id.startsWith(FilterLists.CUSTOM_PREFIX)
+
+    /** Files the engine is built from: every list on disk plus the user rules. */
+    private fun engineFiles(): List<File> =
+        lists.map { File(listsDir, "${it.id}.txt") }.filter { it.isFile && it.length() > 0 } +
+            listOfNotNull(userRulesFile.takeIf { it.isFile && it.length() > 0 })
+
+    /** All built-in lists are on disk (custom ones are optional: a broken URL never blocks the cache or causes retries). */
+    private fun builtInComplete(): Boolean = builtIn.all { File(listsDir, "${it.id}.txt").let { f -> f.isFile && f.length() > 0 } }
+
+    /** Settings changed the custom lists: new ones are downloaded, removed ones deleted, then the engine is rebuilt. */
+    fun setCustomLists(urls: List<String>) {
+        scheduler.execute {
+            val next = builtIn + FilterLists.custom(urls)
+            if (next == lists) return@execute
+            val removed = lists.filter { isCustom(it) && it !in next }
+            lists = next
+            removed.forEach { File(listsDir, "${it.id}.txt").delete(); File(listsDir, "${it.id}.txt.tmp").delete() }
+            customFailed.clear() // a change of the set retries the broken ones too
+            next.filter { isCustom(it) && !File(listsDir, "${it.id}.txt").isFile }.forEach { pending.add(it.id) }
+            changedSet()
+        }
+    }
+
+    /** The user rules file was rewritten (see [userRulesFile]): rebuild the engine. */
+    fun userRulesChanged() = scheduler.execute { changedSet() }
+
+    private fun changedSet() {
+        val old = cacheFile
+        setKey = null
+        if (old.name != cacheFile.name) old.delete()
+        rebuildNext = true
+        publishStatus()
+        requestRun(force = false)
+    }
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
-        if (!NativeAdblock.available) {
-            state = ListsState.ERROR
-            lastError = "native library missing"
-            publishStatus()
-            return
+        // Loading the native library (a few MB, plus Rust init) happens here on the list thread, not on the main
+        // thread at app start. Until an engine exists every request is allowed (RustAdBlocker.shouldBlock).
+        scheduler.execute {
+            if (!NativeAdblock.available) {
+                nativeMissing()
+                return@execute
+            }
+            Log.i(NativeAdblock.TAG, "native engine loaded, starting list manager")
+            stopWatching = gate.watch { onConnectivityChanged() }
+            requestRun(force = false)
         }
-        Log.i(NativeAdblock.TAG, "native engine loaded, starting list manager")
-        stopWatching = gate.watch { onConnectivityChanged() }
-        requestRun(force = false)
     }
 
     /** User pressed "update now": runs a full round as soon as possible (ignores staleness and Wi-Fi-only). */
@@ -112,7 +177,24 @@ internal class FilterListManager(
         requestRun(force = false)
     }
 
+    /**
+     * No native engine on this device (library missing or failed to load): nothing to download or build, no retries.
+     * The status says so for good; every entry point ([updateNow], [settingsChanged], connectivity) ends here.
+     */
+    private fun nativeMissing() {
+        nextRun?.cancel(false)
+        nextRun = null
+        state = ListsState.ERROR
+        lastError = NATIVE_MISSING
+        publishStatus()
+    }
+
     private fun requestRun(force: Boolean) {
+        // Known to be missing (never blocks: the library itself is only loaded on the list thread).
+        if (NativeAdblock.failed) {
+            if (state != ListsState.ERROR || lastError != NATIVE_MISSING) scheduler.execute { nativeMissing() }
+            return
+        }
         if (force) forceNext = true
         if (!queued.compareAndSet(false, true)) return
         scheduler.execute { runRound() }
@@ -130,10 +212,18 @@ internal class FilterListManager(
         queued.set(false)
         val force = forceNext
         forceNext = false
+        // Loads the library on first use (this thread); without it a round would download every list for nothing and
+        // then fail in the JNI call, again and again with the backoff.
+        if (!NativeAdblock.available) return nativeMissing()
         try {
             if (!cacheLoaded) {
                 cacheLoaded = true
                 loadCache()
+            }
+            if (rebuildNext && pending.isEmpty()) {
+                // Only lists were removed or the user rules changed: no download needed.
+                rebuildNext = false
+                rebuildFromDisk()
             }
             val aged = RefreshPolicy.isStale(lastBuilt(), clock())
             val wantFull = force || (pending.isEmpty() && (aged || !hasEngine))
@@ -196,8 +286,22 @@ internal class FilterListManager(
      * disk instead of waiting for the network. Not saved as the cache, so the lists still count as stale and the next
      * round downloads them and writes a fresh cache.
      */
+    private fun rebuildFromDisk() {
+        val files = engineFiles()
+        if (files.isEmpty()) return
+        state = ListsState.LOADING
+        publishStatus()
+        val engine = NativeEngine.fromFiles(files.map { it.absolutePath }) ?: return
+        // Saved only with every built-in list present, so a partial set still counts as stale.
+        if (builtInComplete()) {
+            if (!engine.save(cacheFile.absolutePath)) Log.w(NativeAdblock.TAG, "cache save failed")
+        }
+        publish(engine)
+        Log.i(NativeAdblock.TAG, "engine rebuilt from ${files.size} files (set changed)")
+    }
+
     private fun buildFromDisk() {
-        val files = lists.map { File(listsDir, "${it.id}.txt") }.filter { it.isFile && it.length() > 0 }
+        val files = engineFiles()
         if (files.isEmpty()) return
         state = ListsState.LOADING
         publishStatus()
@@ -213,6 +317,7 @@ internal class FilterListManager(
         lastError = null
         publishStatus()
         val toFetch = if (fullRound) lists else lists.filter { it.id in pending }
+        if (fullRound) customFailed.clear()
         Log.i(NativeAdblock.TAG, "refreshing ${toFetch.size}/${lists.size} lists (full=$fullRound, failures so far=$failures)")
         listsDir.mkdirs()
         val t0 = clock()
@@ -229,8 +334,10 @@ internal class FilterListManager(
         val failedIds = toFetch.filterIndexed { i, _ -> !results[i] }.map { it.id }
         val downloaded = results.count { it }
         pending.clear()
-        pending.addAll(failedIds)
-        val files = lists.map { File(listsDir, "${it.id}.txt") }.filter { it.isFile && it.length() > 0 }
+        // A custom list that fails is not retried with the backoff (a wrong URL would retry for ever).
+        failedIds.forEach { id -> if (id.startsWith(FilterLists.CUSTOM_PREFIX)) customFailed.add(id) else pending.add(id) }
+        rebuildNext = false
+        val files = engineFiles()
         Log.i(NativeAdblock.TAG, "lists: downloaded $downloaded/${toFetch.size} in ${clock() - t0} ms, failed=$failedIds, on disk ${files.size}")
         if (downloaded == 0 && toFetch.isNotEmpty() && (hasEngine || files.isEmpty())) {
             lastError = if (files.isEmpty()) "no lists available (network?)" else "offline"
@@ -250,13 +357,14 @@ internal class FilterListManager(
                 return false
             }
             Log.i(NativeAdblock.TAG, "engine built from ${files.size} lists in ${clock() - b0} ms")
-            if (pending.isEmpty() && files.size == lists.size) {
+            if (pending.isEmpty() && builtInComplete()) {
                 if (!engine.save(cacheFile.absolutePath)) Log.w(NativeAdblock.TAG, "cache save failed")
             }
             publish(engine)
         }
-        val complete = pending.isEmpty() && files.size == lists.size
+        val complete = pending.isEmpty() && builtInComplete()
         if (!complete) lastError = "missing lists: ${pending.joinToString()}"
+        else if (customFailed.isNotEmpty()) lastError = "custom lists failed: ${customFailed.size}"
         return complete
     }
 
@@ -267,8 +375,10 @@ internal class FilterListManager(
     }
 
     private fun publishStatus() {
-        val onDisk = lists.count { File(listsDir, "${it.id}.txt").let { f -> f.isFile && f.length() > 0 } }
-        _status.value = ListsStatus(state, lastBuilt(), onDisk, lists.size, lastError, failures)
+        val current = lists
+        val onDisk = current.count { File(listsDir, "${it.id}.txt").let { f -> f.isFile && f.length() > 0 } }
+        val failedUrls = current.filter { it.id in customFailed }.map { it.url }.toSet()
+        _status.value = ListsStatus(state, lastBuilt(), onDisk, current.size, lastError, failures, failedUrls)
     }
 
     private fun download(list: FilterList, target: File): Boolean {
@@ -283,15 +393,14 @@ internal class FilterListManager(
                 try {
                     if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
                     val tmp = File(target.parentFile, target.name + ".tmp")
-                    conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    // Reject empty bodies and HTML error pages.
-                    val head = tmp.inputStream().use { s -> ByteArray(16).let { b -> String(b, 0, s.read(b).coerceAtLeast(0)) } }
-                    if (tmp.length() == 0L || head.trimStart().startsWith("<")) {
-                        tmp.delete()
-                        throw IOException("bad body")
-                    }
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
+                    try {
+                        conn.inputStream.use { input -> tmp.outputStream().use { copyCapped(input, it) } }
+                        // Reject empty bodies and HTML error pages.
+                        val head = tmp.inputStream().use { s -> ByteArray(16).let { b -> String(b, 0, s.read(b).coerceAtLeast(0)) } }
+                        if (tmp.length() == 0L || head.trimStart().startsWith("<")) throw IOException("bad body")
+                        if (!tmp.renameTo(target)) tmp.copyTo(target, overwrite = true)
+                    } finally {
+                        // A failed (too large, cut off, bad) download leaves nothing behind; after a rename it is gone already.
                         tmp.delete()
                     }
                     Log.d(NativeAdblock.TAG, "list ${list.id} ok: ${target.length()} bytes in ${clock() - t0} ms")
@@ -313,9 +422,27 @@ internal class FilterListManager(
         return false
     }
 
-    private companion object {
-        const val MAX_ATTEMPTS = 3
+    /** Copies at most [MAX_LIST_BYTES] (a custom URL pointing at something huge must not fill the storage). */
+    private fun copyCapped(input: java.io.InputStream, output: java.io.OutputStream) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return
+            total += n
+            if (total > MAX_LIST_BYTES) throw IOException("list larger than ${MAX_LIST_BYTES / 1_000_000} MB")
+            output.write(buffer, 0, n)
+        }
+    }
+
+    companion object {
+        const val USER_RULES_FILE = "user-rules.txt"
+        /** User rules are typed by hand; this is plenty and keeps the engine build fast. */
+        const val MAX_USER_RULES_CHARS = 200_000
+        private const val MAX_LIST_BYTES = 30_000_000L
+        private const val MAX_ATTEMPTS = 3
+        private const val NATIVE_MISSING = "native library missing"
         /** A whole round never blocks longer than this (the old code could hang ~100 s without any log line). */
-        const val ROUND_TIMEOUT_S = 120L
+        private const val ROUND_TIMEOUT_S = 120L
     }
 }

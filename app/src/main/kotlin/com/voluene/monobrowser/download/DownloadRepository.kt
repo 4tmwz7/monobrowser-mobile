@@ -35,7 +35,8 @@ data class DownloadItem(
 /** Hands downloads to the system [DownloadManager] and remembers which ones this app started. */
 class DownloadRepository(context: Context) {
     private val context = context.applicationContext
-    private val manager = this.context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    // Null when the Downloads system app is disabled (debloated ROMs): downloads then fail with a toast, not a crash.
+    private val manager = this.context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
     private val idsFile = File(this.context.filesDir, "downloads.json")
 
     /** Enqueues an http(s) download; returns (id, file name). */
@@ -54,7 +55,7 @@ class DownloadRepository(context: Context) {
         if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
         if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
         if (!referer.isNullOrBlank()) request.addRequestHeader("Referer", referer)
-        val id = manager.enqueue(request)
+        val id = (manager ?: throw IllegalStateException("DownloadManager unavailable")).enqueue(request)
         writeIds(listOf(id) + readIds())
         return id to fileName
     }
@@ -92,6 +93,7 @@ class DownloadRepository(context: Context) {
         val ids = readIds()
         if (ids.isEmpty()) return emptyList()
         val byId = HashMap<Long, DownloadItem>()
+        val manager = manager ?: return emptyList()
         manager.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { c ->
             val idCol = c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
             val titleCol = c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
@@ -122,7 +124,7 @@ class DownloadRepository(context: Context) {
 
     /** Cancels a running download (the system removes the partial file) and drops it from the list. */
     fun cancel(id: Long) {
-        manager.remove(id)
+        manager?.remove(id)
         forget(id)
     }
 
@@ -136,11 +138,47 @@ class DownloadRepository(context: Context) {
 
     /** Intent that opens a finished download, or null when the file is gone. */
     fun openIntent(id: Long): Intent? {
+        val manager = manager ?: return null
         val uri = manager.getUriForDownloadedFile(id) ?: return null
         val mime = manager.getMimeTypeForDownloadedFile(id)
         return Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime ?: "*/*")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /**
+     * Share sheet for a finished download (blocking query: call off the main thread), or null when the file is gone. The
+     * file goes as the system download provider's content:// URI with a read grant and the stored MIME type, so the
+     * receiving app reads it without any storage permission.
+     */
+    fun shareIntent(id: Long, chooserTitle: String): Intent? {
+        val manager = manager ?: return null
+        // Android 10+: the file's MediaStore.Downloads entry (ours, readable by us), which other apps can read through
+        // the grant; the download provider's own URI may refuse readers other than the app that downloaded it.
+        val uri = mediaStoreUri(manager, id) ?: manager.getUriForDownloadedFile(id) ?: return null
+        val mime = manager.getMimeTypeForDownloadedFile(id)?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // ClipData carries the grant through the chooser to the app that is picked.
+        send.clipData = android.content.ClipData.newRawUri(null, uri)
+        return Intent.createChooser(send, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    /** The MediaStore URI DownloadManager recorded for [id] (API 29+), when this app can open it; else null. */
+    private fun mediaStoreUri(manager: DownloadManager, id: Long): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val raw = runCatching {
+            manager.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                val col = c.getColumnIndex(DownloadManager.COLUMN_MEDIAPROVIDER_URI)
+                if (col >= 0 && c.moveToFirst()) c.getString(col) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val uri = runCatching { Uri.parse(raw) }.getOrNull()?.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY } ?: return null
+        // Only a URI this app can read can be granted on.
+        val readable = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true }.getOrDefault(false)
+        return uri.takeIf { readable }
     }
 
     private fun readIds(): List<Long> = runCatching {

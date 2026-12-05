@@ -89,6 +89,18 @@ class AdblockExceptions(private val file: File?) {
         return true
     }
 
+    /**
+     * A backup import: [incoming] replaces the list ([replace]) or is added to it. One file write; callable off the
+     * main thread.
+     */
+    fun importAll(incoming: Collection<String>, replace: Boolean) {
+        val valid = incoming.mapNotNull { HostUtils.normalizeHost(it) }.toSet()
+        synchronized(lock) {
+            hosts = if (replace) valid else hosts + valid
+            save()
+        }
+    }
+
     /** Flips the exception; returns true when the host is excepted afterwards, null when invalid. */
     fun toggle(hostOrUrl: String): Boolean? {
         val host = HostUtils.normalizeHost(hostOrUrl) ?: return null

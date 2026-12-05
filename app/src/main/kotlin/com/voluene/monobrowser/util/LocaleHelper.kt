@@ -16,10 +16,20 @@ import java.util.Locale
  * language (`attachBaseContext`) and recreate the Activity on change.
  */
 object LocaleHelper {
-    /** Language saved in `settings.json`, read synchronously (tiny file) because it is needed before any UI. */
-    fun savedLanguage(context: Context): AppLanguage =
-        runCatching { SettingsCodec.decode(File(context.filesDir, "settings.json").readText())?.language }.getOrNull()
-            ?: AppLanguage.SYSTEM
+    @Volatile private var cached: AppLanguage? = null
+
+    /**
+     * Language saved in `settings.json`, read synchronously (tiny file) because it is needed before any UI. Read once per
+     * process (the Application and every Activity ask for it before their first frame); [remember] keeps it current.
+     */
+    fun savedLanguage(context: Context): AppLanguage = cached
+        ?: (runCatching { SettingsCodec.decode(File(context.filesDir, "settings.json").readText())?.language }.getOrNull()
+            ?: AppLanguage.SYSTEM).also { cached = it }
+
+    /** The user picked [language]: the next [savedLanguage] / [wrap] must not wait for settings.json to be written. */
+    fun remember(language: AppLanguage) {
+        cached = language
+    }
 
     /** Pre-33 fallback; on 33+ the platform already applies the app locale, so [base] is returned unchanged. */
     fun wrap(base: Context): Context {

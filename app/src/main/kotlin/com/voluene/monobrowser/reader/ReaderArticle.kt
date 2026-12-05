@@ -67,7 +67,22 @@ object Reader {
             if (element is JsonPrimitive && element.isString) element.jsonPrimitive.content else text
         }.getOrNull() ?: return null
         val article = runCatching { json.decodeFromString(RawArticle.serializer(), payload) }.getOrNull() ?: return null
-        return clean(article)
+        return clean(article, strict = true)
+    }
+
+    /**
+     * Read aloud on any page: like [parse], but any amount of text is enough (the [TEXT_SCRIPT] fallback gives the
+     * page's visible text as paragraphs when it is not an article). Null when there is no text at all.
+     */
+    fun parseAny(raw: String?): ReaderArticle? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty() || text == "null") return null
+        val payload = runCatching {
+            val element = json.parseToJsonElement(text)
+            if (element is JsonPrimitive && element.isString) element.jsonPrimitive.content else text
+        }.getOrNull() ?: return null
+        val article = runCatching { json.decodeFromString(RawArticle.serializer(), payload) }.getOrNull() ?: return null
+        return clean(article, strict = false)
     }
 
     private fun kindOf(tag: String): BlockKind = when (tag) {
@@ -80,7 +95,7 @@ object Reader {
 
     private fun normalize(text: String) = text.replace(Regex("[\\t\\x0B\\f\\r ]+"), " ").replace(Regex(" *\\n *"), "\n").trim()
 
-    private fun clean(raw: RawArticle): ReaderArticle? {
+    private fun clean(raw: RawArticle, strict: Boolean): ReaderArticle? {
         val title = normalize(raw.title).replace('\n', ' ')
         val blocks = ArrayList<ReaderBlock>()
         for (block in raw.blocks.take(MAX_BLOCKS)) {
@@ -97,7 +112,8 @@ object Reader {
         while (blocks.lastOrNull()?.kind == BlockKind.HEADING) blocks.removeAt(blocks.lastIndex)
         val bodyText = blocks.filter { it.kind != BlockKind.HEADING }.sumOf { it.text.length }
         val paragraphs = blocks.count { it.kind == BlockKind.PARAGRAPH }
-        if (bodyText < MIN_TEXT || paragraphs < 2) return null
+        if (strict && (bodyText < MIN_TEXT || paragraphs < 2)) return null
+        if (!strict && blocks.none { it.kind != BlockKind.HEADING && it.kind != BlockKind.CODE }) return null
         return ReaderArticle(
             title = title,
             site = normalize(raw.site).replace('\n', ' '),
@@ -115,6 +131,31 @@ object Reader {
     const val PROBE_SCRIPT: String =
         "(function(){var n=0,c=0,ps=document.getElementsByTagName('p');for(var i=0;i<ps.length&&i<400;i++){" +
             "var l=(ps[i].textContent||'').length;if(l>=80){n+=l;c++}}return c>=3&&n>=1200})()"
+
+    /**
+     * The page's visible text, one block per line of `innerText` (navigation and all): what read aloud speaks on a page
+     * that is not an article. Evaluates to the same JSON as [SCRIPT] (see [parseAny]).
+     */
+    val TEXT_SCRIPT: String = """
+        (function () {
+          function meta(sel) { var m = document.querySelector(sel); return m && m.content ? m.content : ''; }
+          var body = document.body;
+          var lines = body ? String(body.innerText || '').split(/\n+/) : [];
+          var blocks = [];
+          for (var i = 0; i < lines.length && blocks.length < $MAX_BLOCKS; i++) {
+            var x = lines[i].replace(/[ \t\u00a0]+/g, ' ').trim();
+            if (x.length > 1) blocks.push({ t: 'p', x: x });
+          }
+          return JSON.stringify({
+            title: meta('meta[property="og:title"]') || document.title || '',
+            site: location.hostname.replace(/^www\./, ''),
+            byline: '',
+            lang: document.documentElement.lang || '',
+            url: location.href,
+            blocks: blocks
+          });
+        })()
+    """.trimIndent()
 
     /** Extraction script; evaluates to a JSON string (see [parse]). */
     val SCRIPT: String = """

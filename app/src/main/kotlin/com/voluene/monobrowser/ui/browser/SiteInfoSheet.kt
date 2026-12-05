@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.browser
 
+import com.voluene.monobrowser.ui.common.cutoutPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import com.voluene.monobrowser.ui.common.maxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -60,13 +62,16 @@ fun SiteInfoSheet(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
+    /** Forget this site's text size and pinch zoom. */
+    onResetZoom: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onBackground
     val corners = rememberScreenAwareShape()
+    val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     Scrim(onDismiss) {
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            Modifier.align(Alignment.BottomCenter).cutoutPadding().maxWidth(minOf(window.sheetMaxWidthDp, 560))
                 .then(corners.modifier).sheetMotion().clip(corners.shape)
                 .background(scheme.background, corners.shape).border(1.dp, scheme.outline, corners.shape)
                 .clickable(enabled = false) {}.navigationBarsPadding(),
@@ -79,7 +84,13 @@ fun SiteInfoSheet(
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(stringResource(if (info.secure) R.string.site_secure else R.string.site_not_secure), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            stringResource(if (info.secure) R.string.site_secure_hint else R.string.site_not_secure_hint),
+                            stringResource(
+                                when {
+                                    info.secure -> R.string.site_secure_hint
+                                    info.certBypassed -> R.string.site_cert_bypassed_hint
+                                    else -> R.string.site_not_secure_hint
+                                },
+                            ),
                             color = fg.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp,
                         )
                         val issuer = info.certificateIssuer
@@ -100,6 +111,21 @@ fun SiteInfoSheet(
                     onToggle = onToggleAdblock,
                 )
                 ToggleRow(stringResource(R.string.menu_desktop_site), null, desktopMode, true, onToggleDesktop)
+                // Zoom remembered for this site (text size, pinch zoom); Reset brings back the defaults.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.site_zoom), color = fg, fontSize = 15.sp)
+                        val parts = buildList {
+                            add(stringResource(R.string.text_size_value, info.textZoom))
+                            info.pageScale?.let { add(stringResource(R.string.site_zoom_pinch, kotlin.math.round(it * 100).toInt())) }
+                        }
+                        Text(
+                            if (info.hasSiteZoom) parts.joinToString("  ·  ") else stringResource(R.string.site_zoom_default),
+                            color = fg.copy(alpha = 0.6f), fontSize = 13.sp,
+                        )
+                    }
+                    if (info.hasSiteZoom) MonoButton(stringResource(R.string.site_zoom_reset), onResetZoom)
+                }
 
                 Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                 Text(stringResource(R.string.site_permissions).uppercase(), color = fg.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)

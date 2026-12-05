@@ -9,7 +9,7 @@ enum class SettingsCategory { GENERAL, START_PAGE, APPEARANCE, TABS_GESTURES, PA
  */
 enum class SettingsItem {
     // General
-    SEARCH_ENGINE, SEARCH_SUGGESTIONS, STARTUP, LANGUAGE,
+    SEARCH_ENGINE, SEARCH_SUGGESTIONS, STARTUP, LANGUAGE, DEFAULT_BROWSER,
 
     // Start page
     NEWTAB_PAGE, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND, NEWTAB_FOCUS,
@@ -21,17 +21,18 @@ enum class SettingsItem {
     LINK_LONG_PRESS, GESTURE_TIPS,
 
     // Pages
-    PAGE_THEME, DARKEN_PAGES, SITE_THEMES, TEXT_SIZE, PIP, PIP_PAGE,
+    PAGE_THEME, DARKEN_PAGES, SITE_THEMES, TEXT_SIZE, SITE_ZOOM, PIP, PIP_PAGE, HDR_VIDEO, USERSCRIPTS,
 
     // Privacy and blocking
     ADBLOCK, EXCEPTIONS, ADBLOCK_STATUS, ADBLOCK_LISTS, ADBLOCK_LAST_UPDATE, ADBLOCK_UPDATE_NOW, ADBLOCK_WIFI_ONLY,
-    PERMISSIONS, STRIP_TRACKING, CLEAR_DATA,
+    PERMISSIONS, STRIP_TRACKING, HTTPS_ONLY, CLEAR_DATA, RESET_STATS, CLEAR_ON_EXIT,
+    PRIVATE_LOCK, PRIVATE_SECURE, PRIVATE_CLEAR_SHARED, ADBLOCK_CUSTOM,
 
     // Sync
-    SYNC_SETUP, SYNC_FILE, SYNC_NOW, SYNC_WHAT, SYNC_STOP,
+    BACKUP, SYNC_SETUP, SYNC_FILE, SYNC_NOW, SYNC_WHAT, SYNC_STOP,
 
     // About and updates
-    ABOUT_APP, UPDATE_AUTO, UPDATE_CURRENT, UPDATE_LATEST, UPDATE_LAST_CHECK, UPDATE_CHECK_NOW, UPDATE_INSTALL, UPDATE_NOTES,
+    ABOUT_APP, CRASH_REPORT, UPDATE_AUTO, UPDATE_CURRENT, UPDATE_LATEST, UPDATE_LAST_CHECK, UPDATE_CHECK_NOW, UPDATE_INSTALL, UPDATE_NOTES,
     LICENSES, WEBSITE,
 }
 
@@ -40,6 +41,7 @@ object SettingsStructure {
     private val layout: List<Pair<SettingsCategory, List<SettingsItem>>> = listOf(
         SettingsCategory.GENERAL to listOf(
             SettingsItem.SEARCH_ENGINE, SettingsItem.SEARCH_SUGGESTIONS, SettingsItem.STARTUP, SettingsItem.LANGUAGE,
+            SettingsItem.DEFAULT_BROWSER,
         ),
         SettingsCategory.START_PAGE to listOf(
             SettingsItem.NEWTAB_PAGE, SettingsItem.TOP_SITES, SettingsItem.START_BOOKMARKS, SettingsItem.FAVICONS,
@@ -52,18 +54,20 @@ object SettingsStructure {
         SettingsCategory.TABS_GESTURES to listOf(SettingsItem.LINK_LONG_PRESS, SettingsItem.GESTURE_TIPS),
         SettingsCategory.PAGES to listOf(
             SettingsItem.PAGE_THEME, SettingsItem.DARKEN_PAGES, SettingsItem.SITE_THEMES, SettingsItem.TEXT_SIZE,
-            SettingsItem.PIP, SettingsItem.PIP_PAGE,
+            SettingsItem.SITE_ZOOM, SettingsItem.PIP, SettingsItem.PIP_PAGE, SettingsItem.HDR_VIDEO, SettingsItem.USERSCRIPTS,
         ),
         SettingsCategory.PRIVACY to listOf(
             SettingsItem.ADBLOCK, SettingsItem.EXCEPTIONS, SettingsItem.PERMISSIONS, SettingsItem.STRIP_TRACKING,
-            SettingsItem.CLEAR_DATA, SettingsItem.ADBLOCK_STATUS, SettingsItem.ADBLOCK_LISTS, SettingsItem.ADBLOCK_LAST_UPDATE,
+            SettingsItem.HTTPS_ONLY, SettingsItem.CLEAR_DATA, SettingsItem.RESET_STATS, SettingsItem.CLEAR_ON_EXIT,
+            SettingsItem.PRIVATE_LOCK, SettingsItem.PRIVATE_SECURE, SettingsItem.PRIVATE_CLEAR_SHARED,
+            SettingsItem.ADBLOCK_STATUS, SettingsItem.ADBLOCK_LISTS, SettingsItem.ADBLOCK_CUSTOM, SettingsItem.ADBLOCK_LAST_UPDATE,
             SettingsItem.ADBLOCK_UPDATE_NOW, SettingsItem.ADBLOCK_WIFI_ONLY,
         ),
         SettingsCategory.SYNC to listOf(
-            SettingsItem.SYNC_SETUP, SettingsItem.SYNC_FILE, SettingsItem.SYNC_NOW, SettingsItem.SYNC_WHAT, SettingsItem.SYNC_STOP,
+            SettingsItem.BACKUP, SettingsItem.SYNC_SETUP, SettingsItem.SYNC_FILE, SettingsItem.SYNC_NOW, SettingsItem.SYNC_WHAT, SettingsItem.SYNC_STOP,
         ),
         SettingsCategory.ABOUT to listOf(
-            SettingsItem.ABOUT_APP, SettingsItem.UPDATE_AUTO, SettingsItem.UPDATE_CURRENT, SettingsItem.UPDATE_LATEST,
+            SettingsItem.ABOUT_APP, SettingsItem.CRASH_REPORT, SettingsItem.UPDATE_AUTO, SettingsItem.UPDATE_CURRENT, SettingsItem.UPDATE_LATEST,
             SettingsItem.UPDATE_LAST_CHECK, SettingsItem.UPDATE_CHECK_NOW, SettingsItem.UPDATE_INSTALL, SettingsItem.UPDATE_NOTES,
             SettingsItem.LICENSES, SettingsItem.WEBSITE,
         ),

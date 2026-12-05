@@ -39,6 +39,26 @@ object FilterLists {
         "ublock-origin/annoyances-cookies",
     ).map { FilterList(it.replace('/', '-'), "$GHOSTERY/$it.txt") } +
         FilterList("easylistpolish", "https://easylist-downloads.adblockplus.org/easylistpolish.txt")
+
+    /** Id prefix of the user's own lists (Settings → Ad blocking → Custom lists). */
+    const val CUSTOM_PREFIX = "custom-"
+
+    /** The user's list URLs as lists; the id (= file name) is a hash of the URL, so the same URL keeps its file. */
+    fun custom(urls: List<String>): List<FilterList> =
+        urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().map { FilterList(CUSTOM_PREFIX + sha1(it).take(16), it) }
+
+    /**
+     * Part of the engine cache's file name: changes when the custom lists or the user rules change, so a cache built
+     * from another set is never loaded.
+     */
+    fun setKey(lists: List<FilterList>, userRules: String): String {
+        val custom = lists.filter { it.id.startsWith(CUSTOM_PREFIX) }.joinToString(",") { it.id }
+        if (custom.isEmpty() && userRules.isBlank()) return "base"
+        return sha1(custom + "\u0000" + userRules).take(12)
+    }
+
+    private fun sha1(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }
 
 /** List refresh timing (desktop: refresh every 4 days, hourly check, retry after 10 minutes). Pure. */

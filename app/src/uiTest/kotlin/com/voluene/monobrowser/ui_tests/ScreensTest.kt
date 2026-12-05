@@ -145,7 +145,7 @@ class ScreensTest {
             Tab(7, "YouTube", "https://www.youtube.com/"),
         )
         com.voluene.monobrowser.ui.tabs.TabSwitcher(
-            list, 3, true, {}, {}, {}, {}, {}, { _, _ -> }, ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
+            list, 3, true, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> false }, { _, _ -> }, emptySet(), ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
             thumbnails = mapOf(1L to fakePage(0xFF2DA44E.toInt()), 3L to fakePage(0xFF3366CC.toInt()), 6L to fakePage(0xFF7F52FF.toInt())),
         )
     }
@@ -216,7 +216,7 @@ class ScreensTest {
         )
         com.voluene.monobrowser.ui.tabs.TabSwitcher(
             listOf(Tab(1, "GitHub", "https://github.com/"), Tab(2, "YouTube", "https://www.youtube.com/")), 1, true,
-            {}, {}, {}, {}, {}, { _, _ -> }, ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
+            {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> false }, { _, _ -> }, emptySet(), ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
         )
     }
 
