@@ -5,7 +5,7 @@ A minimalist, strictly monochrome browser for Android: the mobile sibling of [Mo
 - Kotlin, Jetpack Compose and Android System WebView (`androidx.webkit`), with an ad blocker in Rust (adblock-rust over JNI)
 - Black / white / grey and rectangular, light and dark, English and Polish
 - Package `com.voluene.monobrowser`, minSdk 26 (Android 8.0), target SDK 36 (Android 16)
-- Current release: **0.2.4** ([release notes](.github/release-notes/v0.2.4.md)). The next version (0.3, in development) adds the features marked *(0.3)* below.
+- Current release: **0.3.1** ([release notes](.github/release-notes/v0.3.1.md), [0.3.0](.github/release-notes/v0.3.0.md)). Features marked *(0.3)* below are new in 0.3.0 / 0.3.1.
 
 ## Contents
 
@@ -40,7 +40,7 @@ Release builds are signed with the project key, which differs from a debug build
   - reading list and recently closed tabs;
   - private tabs get an inverted page explaining what is not kept.
   - *(0.3)* **Wide landscape windows** (DeX, tablets, unfolded foldables; at least 840 × 480 dp): two columns. Left: the clock, **quick settings** (ad blocking, HTTPS-Only, light / dark, new private tab, Settings) and **statistics**: pages visited today, ads and trackers blocked (today and in total; a URL a page retries counts once; private tabs are not counted), an estimate of data and time saved, and the browser's own memory use (page processes cannot be measured). Right: search, tab counter and menu, then the tiles and lists. The address bar is hidden while this page shows, so there is only one search field. Settings → Privacy → Reset statistics clears the counters.
-- **Address bar** at the bottom or at the top, hiding while you scroll. *(0.3)* **Automatic** (the default for new installs) puts it at the top on wide landscape windows and at the bottom on phones, and follows window resizes and folding:
+- **Address bar** at the bottom or at the top, hiding while you scroll (*(0.3)* or always on screen: Settings → Appearance → Always show the address bar). *(0.3)* **Automatic** (the default for new installs) puts it at the top on wide landscape windows and at the bottom on phones, and follows window resizes and folding:
   - shows the site with a lock (the full URL is a setting);
   - tap the lock for **site information**: connection and certificate, ad blocker and desktop site for this site, the site's zoom (with Reset) *(0.3)*, remembered permissions;
   - a reader-view chip appears on article pages.
@@ -58,8 +58,8 @@ Release builds are signed with the project key, which differs from a debug build
 - **Links:** `target=_blank` and `window.open` open new tabs, and pop-ups without a tap are blocked. Back on a tab opened from a link returns to the tab it came from.
 - **Page tools:**
   - find in page;
-  - desktop site per tab, text size, pinch-to-zoom;
-  - *(0.3)* **per-site zoom:** the text size (text size dialog, Ctrl +/−) and the pinch zoom are remembered for each site and applied when it loads; Reset in the site information and in Settings. Private tabs remember nothing after the private session.
+  - desktop site per tab, text size, pinch-to-zoom; *(0.3)* the desktop site also sends desktop client hints (not mobile, Linux), so sites such as YouTube serve their desktop version, and a page on a mobile address (`m.youtube.com`, `en.m.wikipedia.org`) moves to the desktop one;
+  - *(0.3)* **per-site zoom:** the text size (50–200 %: the − / + row in the menu, the text size dialog, Ctrl +/−, Ctrl + wheel) and the pinch zoom are remembered for each site and applied when it loads; Reset in the site information and in Settings. Private tabs remember nothing after the private session.
   - translate page (Google Translate, into the phone's language);
   - print / save as PDF;
   - full-screen video.
@@ -170,6 +170,7 @@ Release builds are signed with the project key, which differs from a debug build
 - **Split view**: two tabs side by side on windows at least 720 × 420 dp (DeX, tablets, an unfolded foldable). Start it from the menu or the command palette ("Split view"), with Ctrl+\, from a tab card's menu in the tab switcher, or with "Open in split view" on a link (long press or right click); it opens the most recently used other tab (else a new one) on the right. Each pane has its own address bar with back, forward, reload and a close button, and the shared tab counter, menu and swap buttons end the right pane's bar; the focused pane (the one you touched or clicked, or F6 / Ctrl+Shift+\ moved to) has the heavier border, and every command, shortcut and menu acts on it. Drag the divider (or double click it to reset to half and half; each pane stays at least 320 dp wide), the swap button (or the menu / palette) swaps the panes, Ctrl+W closes the focused tab and ends the split, and the pane's × or "Close split view" ends it keeping both tabs. Each workspace remembers its own split (also across restarts, normal tabs only). On a narrow window (or in picture in picture) only the focused pane shows and the split returns when the window is wide again. A private tab in either pane protects the whole window (FLAG_SECURE, the private lock covers both panes).
 - **Mouse** (DeX): right click = the long-press menu of the address bar, Back / Forward history, tab counter, tab cards, workspace chips, start tiles and bookmarks; middle click closes a tab card; a mouse drag on a tab card reorders it (touch keeps swipe to close); Ctrl + wheel zooms the page's text size, Ctrl + click opens a link in a background tab; on wide windows with the toolbar at the top the browser menu, site information, address and history menus drop down from the bar.
 - **Mouse:** right click on a link or a picture opens its menu, middle click opens a link in a background tab.
+- **Big windows:** switching tabs by swiping the address bar needs at most 140 dp of travel on windows from 840 dp wide (a third of the bar on phones), and pulling the tab grid down at most 180 dp. On wide windows the browser menu has a − / + page zoom row.
 - **HDR video:** full-screen videos switch the window to HDR on displays that support it.
 
 ### Stability *(0.3)*
@@ -213,7 +214,7 @@ Every command also has keyword aliases in both languages, for example `/ustawien
 
 | Where | Gesture | Does |
 | --- | --- | --- |
-| Address bar | swipe sideways | previous / next tab |
+| Address bar | swipe sideways | previous / next tab (a new tab past the last one) |
 | Address bar | swipe up | tab grid |
 | Address bar | long-press | copy, paste and go, pin, edit, translate, share |
 | Back / forward buttons | long-press | the tab's history |
