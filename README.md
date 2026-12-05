@@ -5,7 +5,7 @@ A minimalist, strictly monochrome browser for Android: the mobile sibling of [Mo
 - Kotlin, Jetpack Compose and Android System WebView (`androidx.webkit`), with an ad blocker in Rust (adblock-rust over JNI)
 - Black / white / grey and rectangular, light and dark, English and Polish
 - Package `com.voluene.monobrowser`, minSdk 26 (Android 8.0), target SDK 36 (Android 16)
-- Current version: **0.2.1** ([release notes](.github/release-notes/v0.2.1.md))
+- Current release: **0.2.4** ([release notes](.github/release-notes/v0.2.4.md)). The next version (0.3, in development) adds the features marked *(0.3)* below.
 
 ## Contents
 
@@ -39,28 +39,34 @@ Release builds are signed with the project key, which differs from a debug build
   - clock, search field, pinned and most visited sites (long-press a tile to pin or remove it);
   - reading list and recently closed tabs;
   - private tabs get an inverted page explaining what is not kept.
-- **Address bar** at the bottom or at the top, hiding while you scroll:
+  - *(0.3)* **Wide landscape windows** (DeX, tablets, unfolded foldables; at least 840 × 480 dp): two columns. Left: the clock, **quick settings** (ad blocking, HTTPS-Only, light / dark, new private tab, Settings) and **statistics**: pages visited today, ads and trackers blocked (today and in total; a URL a page retries counts once; private tabs are not counted), an estimate of data and time saved, and the browser's own memory use (page processes cannot be measured). Right: search, tab counter and menu, then the tiles and lists. The address bar is hidden while this page shows, so there is only one search field. Settings → Privacy → Reset statistics clears the counters.
+- **Address bar** at the bottom or at the top, hiding while you scroll. *(0.3)* **Automatic** (the default for new installs) puts it at the top on wide landscape windows and at the bottom on phones, and follows window resizes and folding:
   - shows the site with a lock (the full URL is a setting);
-  - tap the lock for **site information**: connection and certificate, ad blocker and desktop site for this site, remembered permissions;
+  - tap the lock for **site information**: connection and certificate, ad blocker and desktop site for this site, the site's zoom (with Reset) *(0.3)*, remembered permissions;
   - a reader-view chip appears on article pages.
 - **Tabs and private tabs.** Private tabs use a separate WebView `Profile` when the WebView supports it. Normal tabs survive restarts with their back/forward history.
 - **Tab grid** with greyscale page previews:
   - swipe a card to close it (with Undo), "close all", a filter field;
   - per-tab "Never sleep" and "move to workspace".
+  - *(0.3)* **Pinned tabs** (long-press a card → Pin): listed first in their workspace, never put to sleep, kept by "close all"; a swipe asks before closing one. The order is saved with the session.
+  - *(0.3)* **Drag to reorder:** long-press a card and move it (with a haptic tick and auto-scroll at the edges); long-press and release opens the card's menu.
+  - *(0.3)* **Sound:** a speaker icon on tabs that play audio; tap it to mute or unmute the tab (kept while the page changes).
 - **Workspaces:** named groups of tabs (create, rename, icon, reorder, delete). The tab grid shows one workspace at a time.
 - **Memory:** at most 5 live WebViews. The least recently used tabs sleep and wake when shown. Tabs playing media and the floating video never sleep.
 - **Glance:** long-press a link for a quick preview in a bottom sheet (own WebView, same profile, ad blocking on). "Open in tab" turns it into a real tab without reloading. A classic link menu (new / background / private tab, copy, share, preview) is available instead.
+- *(0.3)* **Images:** long-press (or right-click with a mouse) a picture for Save image (to Downloads, also `data:` and `blob:` images), Open image in a new / background tab, Share and Copy image link. A picture that is a link shows the link's actions first.
 - **Links:** `target=_blank` and `window.open` open new tabs, and pop-ups without a tap are blocked. Back on a tab opened from a link returns to the tab it came from.
 - **Page tools:**
   - find in page;
   - desktop site per tab, text size, pinch-to-zoom;
+  - *(0.3)* **per-site zoom:** the text size (text size dialog, Ctrl +/−) and the pinch zoom are remembered for each site and applied when it loads; Reset in the site information and in Settings. Private tabs remember nothing after the private session.
   - translate page (Google Translate, into the phone's language);
   - print / save as PDF;
   - full-screen video.
 - **Pull to refresh** shows a thin line instead of a spinner. It only starts when the page itself is pulled past its top, so scrolling a list inside a page never reloads it. It also respects `overscroll-behavior`.
-- **Bookmarks** with folders: import and export as HTML and as JSON, compatible with the desktop app.
-- **History**, "Reopen closed tab", and **downloads** through the system DownloadManager, including `blob:` and `data:` downloads.
-- **Notes:** Markdown notes with a live preview, stored as plain `.md` files. "Add page to note" appends the page's title and URL.
+- **Bookmarks** with folders: import and export as HTML and as JSON, compatible with the desktop app. *(0.3)* "Open all in tabs" on a folder (asks first above 10 tabs).
+- **History**, "Reopen closed tab", and **downloads** through the system DownloadManager, including `blob:` and `data:` downloads. *(0.3)* Finished downloads can be shared (the file itself, with its type).
+- **Notes:** Markdown notes with a live preview, stored as plain `.md` files. "Add page to note" appends the page's title and URL. *(0.3)* `#tags` in the text become filters above the list, and a search field finds notes by title and text (case and accents ignored); the files stay plain Markdown.
 - **Messages with actions:** "Downloaded x · Open", "Undo", "Switch". They slide in and can be swiped away.
 
 ### Reading
@@ -69,6 +75,7 @@ Release builds are signed with the project key, which differs from a debug build
 - **Read aloud:** text-to-speech in the page's language, with speed control. The current paragraph is highlighted and followed.
   - It keeps going after reader view closes.
   - It is a regular media session: notification, lock screen, Now Bar, paired watch.
+  - *(0.3)* "Read aloud" in the menu works on any page, not only in reader view (the article text when there is one, otherwise the page's text). Private pages show no title or site in the notification.
 - **"Read later" list:** articles are saved with their text, so they open offline.
 
 ### Video and music
@@ -110,17 +117,25 @@ Release builds are signed with the project key, which differs from a debug build
 - It runs when the app opens and is left, and with "Sync now". Status: last sync, which device wrote the file, errors.
 - Three-way merge with deletion records, so a deleted bookmark does not come back from another device. See the [file format](#sync-file-format).
 - Setup: Settings → Sync → "Create a new sync file" on the first device, "Use an existing file" on the others.
+- *(0.3)* **Backup** (Settings → Sync and backup → Backup): one JSON file with settings, workspaces and tabs, bookmarks, notes, site exceptions, site themes and zoom, userscripts, filter lists and your rules, and optionally the history. Restore merges it with what is here or replaces each part it contains. Private tabs are never included; the sync file and the start page image stay on the device.
 
 ### Privacy and control
 
 - **Built-in ad blocker:** adblock-rust over JNI, the desktop app's filter lists (including cookie banner lists), per-site exceptions and a blocked counter. Lists update in the background, optionally only on Wi-Fi.
+  - *(0.3)* **Custom filter lists and My rules** (Settings → Privacy → Custom filter lists): up to 20 extra lists (https only), downloaded and updated with the built-in ones; your own rules in Adblock Plus / uBlock Origin syntax. Scriptlets (`##+js`) and redirect resources are not supported.
+- *(0.3)* **Userscripts** (Settings → Pages → Userscripts): your own `.user.js` scripts from a file or pasted, with `@match`, `@include` / `@exclude`, `@run-at` and `@noframes`. Only `GM_addStyle` and `GM_info` are available. Off in private tabs unless you switch them on.
 - **Tracking parameters** (`utm_*`, `fbclid`, `gclid` ...) are removed from links you open, copy and share.
 - **Search engines:** Google, DuckDuckGo, Bing, Brave Search, Ecosia, Startpage or a custom URL. Search suggestions are optional and never used in private tabs.
 - **Per-site permissions:**
   - camera, microphone and location prompts; decisions are remembered, and in private tabs only for the session;
   - a list of decisions in Settings.
 - **Pages and links:** JS dialogs, file upload, and safe handling of `mailto:`, `tel:` and `intent:` links.
-- **Clear browsing data;** first-run onboarding with search engine and toolbar choice.
+- **Clear browsing data;** first-run onboarding with search engine and toolbar choice; *(0.3)* "Set as default browser" in Settings → General (it says so when MonoBrowser already is the default).
+- *(0.3)* **Certificate errors:** a warning page that says what is wrong (expired, not yet valid, another site's certificate, untrusted issuer). "Go back" is the main button; "Proceed to <site> (unsafe)" is behind "Advanced" and is remembered only for that site and that exact certificate until the app closes (never on disk, private tabs separately). Such a page shows "Not secure" in the address bar. Nothing ever proceeds without that tap.
+- *(0.3)* **HTTPS-Only mode** (Settings → Privacy, off by default): `http://` addresses and links load over `https://`. When a site has no working HTTPS (or sends you back to HTTP), a warning page offers "Go back" or "Continue on HTTP for this site" (for the rest of the session; it covers the site's subdomains too, but never a whole public suffix such as `.com`, `co.uk` or `github.io`). A site whose HTTPS certificate is invalid gets the certificate warning instead, never an offer to fall back to HTTP. Reloading a warning page tries HTTPS again. Local addresses (localhost, private networks, `.local`) and custom ports are never upgraded.
+- *(0.3)* **Lock private tabs** (Settings → Privacy, needs a screen lock): after the app was away (every time, or after 1 / 5 / 15 minutes) private tabs ask for your fingerprint, face or screen lock. The lock also covers a private Glance, a private video in the floating window and picture in picture (it is paused there); the tab grid blanks private tabs. "Hide private tabs in Recents" blocks screenshots, screen recording and the Recents preview while a private page is on screen.
+- *(0.3)* **Old WebViews without profiles:** private tabs share cookies and site storage with normal tabs there. The app says so once per private session and can delete all cookies and site data when the last private tab closes (off by default, because it also signs you out in normal tabs).
+- *(0.3)* **Clear data on exit** (Settings → Privacy): choose history, cookies, cache, site storage and/or open tabs. It runs when you leave on purpose: **Exit** in the menu, **Back** when only one tab is open and it has nothing left to go back to, or swiping the app away from **Recents** (while Android still keeps the app's watcher; long after leaving the app it may not see the swipe). Going to the home screen, or Android closing the app in the background, is not an exit. Clearing tabs keeps your workspaces. Private tabs, with their cookies and site storage, are always cleared on exit.
 
 ### Look and feel
 
@@ -143,10 +158,25 @@ Release builds are signed with the project key, which differs from a debug build
 ### Home screen and system integration
 
 - **Home screen search widget:** a search bar plus a private-tab button, using the launcher's corner radius on Android 12+.
-- **Launcher shortcuts:** New tab and Private tab.
+- **Launcher shortcuts:** New tab, Private tab, *(0.3)* Search and Private search (a new tab with the keyboard up).
 - **Quick Settings tile:** private tab.
 - **Text selection menu:** "Search in MonoBrowser".
 - **Sharing:** share links or text to the browser.
+
+### Phones, tablets, foldables and DeX *(0.3)*
+
+- **Adaptive layout** for every window size, from a 320 dp phone to a DeX monitor: wider tab grid, menu, start page and dialogs; two-pane settings on wide windows; display cut-outs and side navigation bars are kept clear; large font sizes are respected without breaking the bar.
+- **Keyboard shortcuts** (DeX, Bluetooth keyboards): Ctrl+T/W/Shift+T/Shift+N, Ctrl+L/K/E, Ctrl+Tab, Ctrl+1…9, Ctrl+R/F5, Alt+←/→, Ctrl+F/G, Ctrl+D, Ctrl+= / − / 0 (text size of the site), Ctrl+H/J, Esc.
+- **Mouse:** right click on a link or a picture opens its menu, middle click opens a link in a background tab.
+- **HDR video:** full-screen videos switch the window to HDR on displays that support it.
+
+### Stability *(0.3)*
+
+- The first frame appears before any WebView exists; the ad blocker loads off the main thread.
+- A page whose renderer crashes or is killed shows "Reload" instead of taking the app down; a missing or disabled System WebView gets an explanation instead of a crash.
+- After two launches in a row that crash, the next start is a **safe start** (tabs stay asleep). A crash report is kept locally (Settings → About → share or delete); nothing is sent anywhere.
+- Fewer live WebViews on low-memory and 32-bit phones.
+- The ad blocker answers a page that retries the same blocked request in a loop without asking the engine again.
 
 ### Performance
 
@@ -187,6 +217,8 @@ Every command also has keyword aliases in both languages, for example `/ustawien
 | Back / forward buttons | long-press | the tab's history |
 | Tab counter | long-press | new tab |
 | Link | long-press | Glance preview (or the link menu) |
+| Picture | long-press | image menu (save, open, share, copy; link actions first for a linked picture) |
+| Tab card | long-press | card menu (pin, mute, never sleep, move, close); long-press and drag = reorder |
 | Start page tile | long-press | open in new tab, copy, pin / unpin, remove |
 | Tab card, message | swipe sideways | close / dismiss |
 | Floating video | drag / tap / double-tap | move / buttons / back to the tab |
@@ -212,7 +244,7 @@ Every command also has keyword aliases in both languages, for example `/ustawien
 Requirements:
 - JDK 17 (Gradle toolchain) and JDK 21;
 - Android SDK platform 36, build-tools 36.0.0, NDK 27.1.12297006;
-- for the ad blocker: Rust with `cargo-ndk` and the Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`).
+- for the ad blocker: Rust with `cargo-ndk` and the Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`, `i686-linux-android`). The APK carries all four ABIs (arm64-v8a, armeabi-v7a, x86_64 and, *(0.3)*, x86); `-Padblock.abis=` limits them.
 
 ```sh
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
@@ -266,6 +298,8 @@ app/src/main/kotlin/com/voluene/monobrowser/
   reader/                reader extraction, read aloud, reading list
   sync/                  sync file (SAF), three-way merge, bookmark mapping
   data/                  bookmarks, history, session, top sites, workspaces
+  backup/                full backup file (export, validation, merge / replace)
+  userscripts/           userscript parser, match patterns, injection
   notes/  search/  settings/  update/  util/
   ui/                    Compose screens: browser (address bar, menu, sheets, floating video), tabs, palette,
                          start page, reader, settings, bookmarks, history, downloads, notes, common (motion,
@@ -296,14 +330,19 @@ app/src/test/            unit tests;  app/src/uiTest/  Robolectric UI tests (opt
 
 ## Status and known limitations
 
-The browsing core, settings, ad blocker, bookmarks, palette, Glance, workspaces, notes, reader, media, picture in picture, sync and widget are implemented. Parts have been tried on a Samsung phone (One UI 8); a lot has only been tested with unit and Robolectric tests.
+The browsing core, settings, ad blocker (with custom lists and rules), bookmarks, palette, Glance, workspaces, notes, reader, media, picture in picture, sync, backup, userscripts, the private tab lock and widget are implemented. Parts have been tried on a Samsung phone (One UI 8); a lot has only been tested with unit and Robolectric tests.
 
 Known limitations:
 - **Floating window:** the page under the floating video is a second copy of the page. Actions there (likes, comments) do not know the video's position.
 - **Whole-page picture in picture:** shows the page as it is scrolled. Pages whose player is not fixed at the top may show other content.
 - **Downloads on Samsung:** the Now Bar and the standard Live Update chip may not show at the same time (Samsung moves the notification to its own Live Notification lane).
 - **Play Protect:** offers to scan the app on install because it is not in the Play Store.
-- **Not implemented yet:** certificate exceptions, a custom theme editor.
+- **Not implemented yet:** a custom theme editor.
+- **Tab muting** uses the WebView's own mute where available (`WebViewCompat.setAudioMuted`); older WebViews mute the page's `<audio>` / `<video>` elements by script, which does not cover Web Audio.
+- **Clear data on exit from Recents** depends on a background watcher that Android stops some time after the app leaves the screen.
+- **Launcher shortcuts** point at the release package, so they do not open a debug build.
+- **Userscripts:** no `GM_*` API beyond `GM_addStyle` / `GM_info`; on old WebViews without document-start scripts they run after the page has loaded.
+- **Private lock on Android 8–9** uses the system's own confirm screen; if the device offers none, private tabs stay locked and the lock pane points to the screen lock settings.
 
 ## License
 
