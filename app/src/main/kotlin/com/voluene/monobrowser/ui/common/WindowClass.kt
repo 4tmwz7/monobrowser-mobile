@@ -151,6 +151,12 @@ data class WindowClass(val widthDp: Int, val heightDp: Int, val fontScale: Float
      */
     val supportsSplit: Boolean get() = isSplitSupported(widthDp, heightDp)
 
+    /**
+     * A window where a mouse is likely and a menu can open at the pointer (DeX, a tablet, an unfolded Fold held sideways):
+     * right-click menus of the page and of tabs are compact pop-ups there instead of bottom sheets. Phones never.
+     */
+    val pointerMenus: Boolean get() = isPointerMenus(widthDp, heightDp)
+
     /** Settings as a list of categories beside the open one. */
     val twoPaneSettings: Boolean get() = width >= WidthClass.EXPANDED
 
@@ -168,6 +174,8 @@ data class WindowClass(val widthDp: Int, val heightDp: Int, val fontScale: Float
 
         /** At least 840 dp wide, wider than tall and at least 480 dp tall (a phone in landscape is not). */
         fun isStartTwoPane(widthDp: Int, heightDp: Int): Boolean = widthDp >= 840 && widthDp > heightDp && heightDp >= 480
+
+        fun isPointerMenus(widthDp: Int, heightDp: Int): Boolean = widthDp >= 840 && heightDp >= 480
 
         fun isSplitSupported(widthDp: Int, heightDp: Int): Boolean =
             widthDp >= com.voluene.monobrowser.browser.SplitOps.MIN_WIDTH_DP && heightDp >= com.voluene.monobrowser.browser.SplitOps.MIN_HEIGHT_DP

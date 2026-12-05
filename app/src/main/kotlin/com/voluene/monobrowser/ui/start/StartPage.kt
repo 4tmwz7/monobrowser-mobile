@@ -655,7 +655,7 @@ private fun TileGrid(tiles: List<StartTile>, columns: Int, fg: Color, bg: Color,
 
 /** The stored icon of [host], read off the main thread and reloaded when the cache changes. */
 @Composable
-private fun rememberFavicon(store: FaviconStore?, host: String): ImageBitmap? {
+internal fun rememberFavicon(store: FaviconStore?, host: String): ImageBitmap? {
     if (store == null) return null
     val cleared by store.version.collectAsState()
     // Only this host's saves reload the tile (a global counter restarted every tile's disk read on each new icon).

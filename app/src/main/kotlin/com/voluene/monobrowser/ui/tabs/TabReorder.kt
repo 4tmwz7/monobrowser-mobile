@@ -41,10 +41,12 @@ class TabDragState {
     var autoScroll by mutableFloatStateOf(0f)
 
     /** Translation of the dragged card so that it stays under the finger wherever its slot is now. */
-    fun translation(grid: LazyGridState, tabId: Long): Offset {
+    fun translation(grid: LazyGridState, tabId: Long): Offset = translation(itemOffset(grid, tabId), tabId)
+
+    /** The same for any layout: [slot] is where the dragged tab's own slot lies now (null = not on screen). */
+    fun translation(slot: Offset?, tabId: Long): Offset {
         if (id != tabId || !moved) return Offset.Zero
-        val slot = itemOffset(grid, tabId) ?: return Offset.Zero
-        return pointer - grab - slot
+        return pointer - grab - (slot ?: return Offset.Zero)
     }
 
     companion object {
@@ -101,11 +103,12 @@ private suspend fun AwaitPointerEventScope.awaitMouseDrag(down: PointerInputChan
  * The gesture of a tab card: a long press either opens the menu (released without moving) or starts a drag; with a
  * mouse the left button drags at once (no long press, no menu on release; right click has its own menu). During the
  * drag every change is consumed in the Initial pass, so neither the card's click, the swipe-to-close nor the grid's own
- * scrolling react to it. [canReorder] false (a filtered list): the long press only opens the menu.
+ * scrolling react to it. [canReorder] false (a filtered list): the long press only opens the menu. [slotOf] is where
+ * a tab's slot lies in the list's viewport (a grid, or the tab strip's row / column): the pointer is tracked there.
  */
 fun Modifier.tabReorderGesture(
     tabId: Long,
-    grid: LazyGridState,
+    slotOf: (Long) -> Offset?,
     state: TabDragState,
     canReorder: () -> Boolean,
     onLongPress: () -> Unit,
@@ -120,7 +123,7 @@ fun Modifier.tabReorderGesture(
         val long = (if (mouse) awaitMouseDrag(down) else awaitLongPressOrCancellation(down.id)) ?: return@awaitEachGesture
         if (!mouse) onLongPress()
         val grab = if (mouse) down.position else long.position
-        val startSlot = TabDragState.itemOffset(grid, tabId) ?: Offset.Zero
+        val startSlot = slotOf(tabId) ?: Offset.Zero
         val start = startSlot + grab
         state.id = tabId
         state.grab = grab
@@ -136,7 +139,7 @@ fun Modifier.tabReorderGesture(
                     finished = true
                     break
                 }
-                val slot = TabDragState.itemOffset(grid, tabId)
+                val slot = slotOf(tabId)
                 if (slot != null) {
                     val p = slot + change.position
                     if (!state.moved && canReorder() && (p - start).getDistance() > viewConfiguration.touchSlop) state.moved = true

@@ -103,6 +103,45 @@ class MonoWebView(context: Context) : WebView(context) {
     }
 
     var onSecondaryClick: () -> Unit = {}
+
+    /** The mouse's right button went down at this time ([android.os.SystemClock.uptimeMillis]); 0 = never. */
+    var secondaryPressedAt = 0L
+        private set
+    private var secondaryX = 0f
+    private var secondaryY = 0f
+    private var secondaryTaken = false
+
+    /**
+     * The right click that opens a menu, once: its position in window pixels, or null when there was none lately
+     * (a touch long press or the keyboard also make a page fire `contextmenu`; those are not ours) or it was taken already.
+     */
+    fun takeSecondaryPress(now: Long = android.os.SystemClock.uptimeMillis()): Pair<Int, Int>? {
+        if (secondaryTaken || !PageMenuLogic.isRecentPress(secondaryPressedAt, now)) return null
+        secondaryTaken = true
+        val at = IntArray(2)
+        getLocationInWindow(at)
+        return (secondaryX.toInt() + at[0]) to (secondaryY.toInt() + at[1])
+    }
+
+    /**
+     * A drag was dropped on the page: the permissions of a `content:` drop (files from another app) are asked from the
+     * Activity before the page reads them (a page's file input; this WebView is not made on an Activity, so Chromium
+     * cannot ask by itself).
+     */
+    var onDropPermissions: (android.view.DragEvent) -> Unit = {}
+
+    /**
+     * Whether this page may take a drag at all: only a page that is shown (not parked, not under the start page, an
+     * overlay, the lock pane or a full-screen video). A view tree offers a drag to the frontmost WebView under the pointer
+     * before any Compose drop target, so a covered page would otherwise take what is meant for what covers it.
+     */
+    var acceptsDrops: () -> Boolean = { true }
+
+    override fun onDragEvent(event: android.view.DragEvent): Boolean {
+        if (!acceptsDrops()) return false
+        if (event.action == android.view.DragEvent.ACTION_DROP) runCatching { onDropPermissions(event) }
+        return super.onDragEvent(event)
+    }
     var onMiddleClick: () -> Unit = {}
     private var lastMouseMenuAt = 0L
     private var swallowMouseGesture = false
@@ -132,6 +171,10 @@ class MonoWebView(context: Context) : WebView(context) {
                     // Set now, not when the delayed menu opens: Chromium may turn the click into a long press at once.
                     // A right click opens a menu only, so it is not a user activation (unlike a tap).
                     lastMouseMenuAt = android.os.SystemClock.uptimeMillis()
+                    secondaryPressedAt = lastMouseMenuAt
+                    secondaryTaken = false
+                    secondaryX = event.x
+                    secondaryY = event.y
                     removeCallbacks(secondaryClick)
                     postDelayed(secondaryClick, HIT_TEST_DELAY_MS)
                 }

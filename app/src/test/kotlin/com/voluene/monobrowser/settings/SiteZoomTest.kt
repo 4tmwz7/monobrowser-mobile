@@ -60,4 +60,40 @@ class SiteZoomTest {
         assertNull(SiteZoom.lookup(data, "site0.com"))
         assertEquals(120, SiteZoom.textZoom(data, "site${SiteZoom.MAX_SITES}.com", 100))
     }
+
+    @Test fun pageZoomIsPerSiteAndHundredPercentIsForgotten() {
+        var data = SiteZoom.withPageZoom(SiteZoomData(), "https://www.example.com/a", 50)
+        assertEquals(50, SiteZoom.pageZoom(data, "https://example.com/b"))
+        assertEquals(100, SiteZoom.pageZoom(data, "https://m.example.com/"))
+        assertEquals(100, SiteZoom.pageZoom(data, "https://other.org/"))
+        assertEquals(mapOf("example.com" to 50), SiteZoom.pageZooms(data))
+        // Text size and page zoom of a site live side by side; going back to 100 % keeps the text size.
+        data = SiteZoom.withText(data, "https://example.com/", 130, 100)
+        data = SiteZoom.withPageZoom(data, "https://example.com/", 100)
+        assertEquals(SiteZoomEntry(textZoom = 130), SiteZoom.lookup(data, "example.com"))
+        assertTrue(SiteZoom.pageZooms(data).isEmpty())
+        data = SiteZoom.withPageZoom(data, "example.com", 400)
+        assertEquals(SiteZoom.PAGE_ZOOM_RANGE.last, SiteZoom.pageZoom(data, "example.com"))
+        // Reset (site information) drops both.
+        assertNull(SiteZoom.lookup(SiteZoom.reset(data, "https://example.com/"), "example.com"))
+        // A site without a host has no page zoom.
+        assertEquals(SiteZoomData(), SiteZoom.withPageZoom(SiteZoomData(), "about:blank", 50))
+        assertEquals(SiteZoomData(), SiteZoom.withPageZoom(SiteZoomData(), "https://example.com/", 100))
+    }
+
+    @Test fun pageZoomSurvivesRoundTripAndIsSanitized() {
+        val data = SiteZoom.withPageZoom(SiteZoom.withText(SiteZoomData(), "https://a.com/", 130, 100), "https://a.com/", 75)
+        assertEquals(data, SiteZoom.decode(SiteZoom.encode(data)))
+        val dirty = SiteZoom.decode("""{"sites":{"a.com":{"pageZoom":9999},"b.com":{"pageZoom":1},"c.com":{"pageZoom":100},"d.com":{"textZoom":120}}}""")!!
+        assertEquals(300, dirty.sites["a.com"]!!.pageZoom)
+        assertEquals(25, dirty.sites["b.com"]!!.pageZoom)
+        assertNull(dirty.sites["c.com"]) // 100 % = nothing remembered
+        assertNull(dirty.sites["d.com"]!!.pageZoom)
+        // Files from before the page zoom existed still load.
+        assertEquals(130, SiteZoom.decode("""{"sites":{"a.com":{"textZoom":130}}}""")!!.sites["a.com"]!!.textZoom)
+    }
+
+    @Test fun pageZoomStepsAreDesktopChromes() {
+        assertEquals(listOf(50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200), SiteZoom.PAGE_ZOOM_STEPS)
+    }
 }

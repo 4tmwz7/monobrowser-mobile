@@ -192,6 +192,8 @@ fun ParkedWebView(webView: WebView) {
             // Never touchable: taps that nothing above takes (status bar strip, gaps) must not reach the hidden page.
             object : FrameLayout(ctx) {
                 override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean = false
+                // Nor a drop target: the page is under the whole window.
+                override fun dispatchDragEvent(ev: android.view.DragEvent?): Boolean = false
             }.apply { alpha = 0f; importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         },
         update = { layout ->

@@ -22,6 +22,7 @@ import com.voluene.monobrowser.settings.NewTabPage
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsItem
 import com.voluene.monobrowser.settings.StartupMode
+import com.voluene.monobrowser.settings.TabBarMode
 import com.voluene.monobrowser.settings.ThemeMode
 import com.voluene.monobrowser.settings.Themes
 import com.voluene.monobrowser.settings.ToolbarPosition
@@ -55,6 +56,7 @@ internal class SettingsNames(
     val newTab: Map<NewTabPage, String>,
     val languages: Map<AppLanguage, String>,
     val toolbar: Map<ToolbarPosition, String>,
+    val tabBars: Map<TabBarMode, String>,
     val links: Map<LinkLongPress, String>,
     val modes: Map<ThemeMode, String>,
 )
@@ -76,6 +78,7 @@ internal fun rememberSettingsNames(): SettingsNames {
             newTab = mapOf(NewTabPage.BLANK to text(R.string.settings_newtab_blank), NewTabPage.HOMEPAGE to text(R.string.settings_newtab_homepage)),
             languages = mapOf(AppLanguage.SYSTEM to text(R.string.settings_language_system), AppLanguage.PL to "Polski", AppLanguage.EN to "English"),
             toolbar = mapOf(ToolbarPosition.AUTO to text(R.string.settings_toolbar_auto), ToolbarPosition.BOTTOM to text(R.string.settings_toolbar_bottom), ToolbarPosition.TOP to text(R.string.settings_toolbar_top)),
+            tabBars = mapOf(TabBarMode.TOP to text(R.string.settings_tabbar_top), TabBarMode.SIDE to text(R.string.settings_tabbar_side), TabBarMode.OFF to text(R.string.settings_tabbar_off)),
             links = mapOf(LinkLongPress.GLANCE to text(R.string.settings_link_glance), LinkLongPress.MENU to text(R.string.settings_link_menu)),
             modes = mapOf(ThemeMode.SYSTEM to text(R.string.settings_mode_system), ThemeMode.LIGHT to text(R.string.settings_mode_light), ThemeMode.DARK to text(R.string.settings_mode_dark)),
         )
@@ -183,6 +186,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         )
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
+        SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })
         SettingsItem.BAR_LAYOUT -> SettingRow(stringResource(R.string.settings_bar_layout), null, onClick = { env.open(Page.BarLayout) })
         SettingsItem.MENU_LAYOUT -> SettingRow(stringResource(R.string.settings_menu_layout), null, onClick = { env.open(Page.MenuLayout) })
         SettingsItem.ALWAYS_SHOW_BAR -> SwitchRow(stringResource(R.string.settings_always_show_bar), stringResource(R.string.settings_always_show_bar_hint), settings.alwaysShowBar) { v -> env.update { it.copy(alwaysShowBar = v) } }

@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.settings.AppSettings
+import com.voluene.monobrowser.settings.SiteZoom
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 
@@ -22,6 +23,14 @@ import com.voluene.monobrowser.ui.common.MonoDialog
 fun textZoomStep(current: Int, up: Boolean): Int {
     val steps = AppSettings.TEXT_ZOOM_STEPS
     return if (up) steps.firstOrNull { it > current } ?: steps.last() else steps.lastOrNull { it < current } ?: steps.first()
+}
+
+/** Next/previous step of [SiteZoom.PAGE_ZOOM_STEPS] from [current] (which may be between steps). */
+fun pageZoomStep(current: Int, up: Boolean): Int {
+    val steps = SiteZoom.PAGE_ZOOM_STEPS
+    // A value beyond the steps (imported from a backup: 25..300) stays put in that direction instead of jumping back.
+    return if (up) steps.firstOrNull { it > current } ?: maxOf(current, steps.last())
+    else steps.lastOrNull { it < current } ?: minOf(current, steps.first())
 }
 
 /**

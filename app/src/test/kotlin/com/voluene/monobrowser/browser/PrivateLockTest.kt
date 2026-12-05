@@ -76,6 +76,10 @@ class PrivateLockTest {
         assertFalse(PrivateLock.surfaceShowsPrivate(false, true, false, true, false))
         // A private neighbour's page sliding in with the bar swipe.
         assertTrue(PrivateLock.surfaceShowsPrivate(false, false, false, false, true))
+        // The tab bar of a wide window lists the workspace's private tabs.
+        assertTrue(PrivateLock.surfaceShowsPrivate(false, false, false, false, false, stripShown = true, stripListsPrivate = true))
+        assertFalse(PrivateLock.surfaceShowsPrivate(false, false, false, false, false, stripShown = true, stripListsPrivate = false))
+        assertFalse(PrivateLock.surfaceShowsPrivate(false, false, false, false, false, stripShown = false, stripListsPrivate = true))
     }
 
     @Test fun lockedPrivateTabsAreRedactedEverywhere() {

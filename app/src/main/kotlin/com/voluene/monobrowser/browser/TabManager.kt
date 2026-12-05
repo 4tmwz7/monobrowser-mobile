@@ -3,6 +3,7 @@ package com.voluene.monobrowser.browser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -307,6 +308,23 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (shown) privateIdsOnScreen().forEach { id -> webViews[id]?.let { runCatching { it.clearFocus() } } }
     }
 
+    /** A full-screen overlay or video is over the pages (set by the browser screen): no page takes a drop meanwhile. */
+    @Volatile private var pagesCovered = false
+
+    fun setPagesCovered(covered: Boolean) { pagesCovered = covered }
+
+    /**
+     * Whether a drag may land on the page of [tabId] ([MonoWebView.acceptsDrops]): the page is on screen and nothing
+     * covers it - not the start page of its tab, an overlay, the lock pane - so a drop meant for the cover (the start
+     * page's own drop target, the tab bar) never reaches a hidden page, and nothing is granted to it.
+     */
+    private fun pageAcceptsDrop(tabId: Long): Boolean {
+        if (pagesCovered || lockPaneShown) return false
+        val tab = tab(tabId) ?: return false
+        if (tabId == _glance.value?.id) return true
+        return tabId in visibleTabIds && !tab.showsStartPage()
+    }
+
     private fun privateIdsOnScreen(): List<Long> =
         (visibleTabIds + listOfNotNull(_glance.value?.id, _floating.value)).filter { tab(it)?.isPrivate == true }
 
@@ -424,12 +442,18 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun dismissPrivateScoped() {
         if (_linkMenu.value?.sourceIsPrivate == true) _linkMenu.value = null
+        if (_pageMenu.value?.isPrivate == true) _pageMenu.value = null
         if (_glance.value?.isPrivate == true) closeGlance()
         if (tab(_activeTabId.value)?.isPrivate == true) closeFind()
     }
 
     private val _linkMenu = MutableStateFlow<LinkMenuState?>(null)
     val linkMenu: StateFlow<LinkMenuState?> = _linkMenu.asStateFlow()
+
+    /** The right-click menu of a page (empty area / selected text); the link and image menus are [linkMenu]. */
+    private val _pageMenu = MutableStateFlow<PageMenuState?>(null)
+    val pageMenu: StateFlow<PageMenuState?> = _pageMenu.asStateFlow()
+    fun dismissPageMenu() { _pageMenu.value = null }
 
     private val _recentlyClosed = MutableStateFlow<List<ClosedTab>>(emptyList())
     val recentlyClosed: StateFlow<List<ClosedTab>> = _recentlyClosed.asStateFlow()
@@ -931,7 +955,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webViews.remove(id)?.let { destroy(it, closing.isPrivate) }
         lastUsed.remove(id)
         loadingTransports.remove(id)
+        staleTransports.remove(id)
         activations.remove(id)
+        pageMenuAnswered.remove(id)
+        secondaryFallbacks.remove(id)?.let(mainHandler::removeCallbacks)
         activationUrls.remove(id)
         errorUrls.remove(id)
         forgetPageState(id)
@@ -1359,6 +1386,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (UrlUtils.isHttpUrl(url)) newTab(url = url)
     }
 
+    /** Text or a link dropped on the tab bar's empty part or its "+": opens in a new tab (text that is not an address is searched). */
+    fun openDropped(input: String) {
+        // Text that resolves to nothing (monobrowser://..., a scheme that is never loaded) opens no empty tab.
+        if (UrlUtils.resolveInput(input, settingsFile.value.searchTemplate) == null) return
+        val id = newTab(blank = true)
+        navigate(id, input)
+    }
+
     fun goBack(id: Long) = goHistory(id, -1)
 
     /** One entry of a tab's back / forward list; [steps] is what goBackOrForward needs (negative = back). */
@@ -1683,7 +1718,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _blocked.update { it - tabId }
         pendingStates.remove(tabId)
         restoring.remove(tabId)
-        pageContexts.remove(webView)
+        forgetWebView(webView)
         (webView.parent as? ViewGroup)?.removeView(webView)
         runCatching { webView.destroy() }
         if (_glance.value?.id == tabId) {
@@ -1701,12 +1736,109 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
     }
 
+    // --- The display the WebViews are drawn on (phone screen, Samsung DeX monitor) ---
+
+    /** A display and its density: what a page's device scale (devicePixelRatio) follows. */
+    private data class DisplayScale(val displayId: Int, val densityDpi: Int)
+
+    private var webViewDisplay: android.view.Display? = null
+    private var webViewScale: DisplayScale? = null
+    private val _webViewGeneration = MutableStateFlow(0)
+    /** Bumped when WebViews were replaced in place (the screen then re-attaches them; a sleeping tab's wake-up needs no signal). */
+    val webViewGeneration: StateFlow<Int> = _webViewGeneration.asStateFlow()
+
+    /**
+     * Context a WebView is created with. Chromium takes the device scale (devicePixelRatio) from the display of that
+     * context; the application context belongs to the phone's own screen, so on a DeX monitor (160 dpi next to the
+     * phone's 420) pages would be drawn at the phone's scale, ~2.6x too large. Hence a context of the display the
+     * activity is on (not the Activity itself, which the WebViews outlive).
+     */
+    private fun webViewBaseContext(): Context {
+        val app = getApplication<Application>()
+        val display = webViewDisplay ?: return app
+        return runCatching { app.createDisplayContext(display) }.getOrDefault(app)
+    }
+
+    /**
+     * The activity reports the display it is on (create, resume, configuration change). When the display or its density
+     * changed since the WebViews were created (phone <-> DeX, display size setting), they are rebuilt: a WebView keeps
+     * the scale it was created with. A plain window resize changes neither, so it never gets here.
+     */
+    fun onDisplayChanged(display: android.view.Display?) {
+        if (display == null) return
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        runCatching { display.getRealMetrics(metrics) }.onFailure { return }
+        val scale = DisplayScale(display.displayId, metrics.densityDpi)
+        webViewDisplay = display
+        if (scale == webViewScale) return
+        webViewScale = scale
+        if (webViews.isNotEmpty()) rebuildWebViews()
+    }
+
+    /**
+     * Replaces every live WebView with one created for the current display, keeping each page's history: tabs that are
+     * on screen (and private or floating ones, which cannot sleep) are rebuilt at once from their state kept in memory
+     * (nothing private touches the disk); other tabs go to sleep and wake up with the new scale. A Glance (a throwaway
+     * preview) is closed.
+     */
+    private fun rebuildWebViews() {
+        _glance.value?.let { closeGlance() }
+        // A page element that is full screen: the page leaves it while its WebView is still alive (the layer would
+        // otherwise keep showing the custom view of a WebView that is destroyed below).
+        if (_fullScreen.value != null) exitFullScreen()
+        for (id in webViews.keys.toList()) {
+            // A WebView just handed to a window.open transport must stay as it is until that page has loaded (then it is rebuilt).
+            if (id in loadingTransports) { staleTransports += id; continue }
+            rebuildWebView(id)
+        }
+        _webViewGeneration.update { it + 1 }
+    }
+
+    /** Transports that were skipped by a rebuild (see [rebuildWebViews]): they are rebuilt once their first load has ended. */
+    private val staleTransports = HashSet<Long>()
+
+    /** A window.open transport finished its first load: if a display change skipped it meanwhile, it gets the new scale now. */
+    private fun rebuildStaleTransport(id: Long) {
+        if (!staleTransports.remove(id)) return
+        // Not from inside the page client's callback: the old WebView is destroyed.
+        mainHandler.post {
+            if (webViews[id] == null || id in loadingTransports) return@post
+            rebuildWebView(id)
+            _webViewGeneration.update { it + 1 }
+        }
+    }
+
+    /** One tab's WebView for the current display: slept when it is not on screen, else rebuilt from its state (see [rebuildWebViews]). */
+    private fun rebuildWebView(id: Long) {
+        val tab = tab(id) ?: return
+        val old = webViews[id] ?: return
+        if (id !in visibleTabIds && !tab.isPrivate && id != _floating.value) { sleep(id); return }
+        val bytes = WebViewState.capture(old)
+        webViews.remove(id)
+        webMedia.clear(id)
+        _audible.update { it - id }
+        pageZoom.remove(id)
+        restoring.remove(id)
+        cancelDialogsOf(id)
+        destroy(old, tab.isPrivate)
+        if (!tab.isPrivate) {
+            // Normal tab: the same as a sleep and a wake (the state also goes to disk, like at any sleep).
+            if (bytes != null) { pendingStates[id] = bytes; persist.launch { sessionStore.writeTabState(id, bytes); pendingStates.remove(id, bytes) } }
+            else { pendingStates.remove(id); persist.launch { sessionStore.deleteTabState(id) } }
+            staleStates.remove(id)
+        }
+        val fresh = ensureLive(id, restore = false) ?: return
+        val restored = bytes != null && restoreFrom(id, fresh, bytes)
+        if (restored) onRestored(id, fresh) else loadTabUrl(id, fresh)
+    }
+
     /**
      * A new WebView for [tab], or null when the system WebView cannot be created (missing, disabled, being updated):
      * [webViewProblem] then explains it on screen instead of the app crashing at every launch.
      */
     private fun createWebView(tab: Tab): WebView? {
-        val pageContext = PageThemeContext(getApplication())
+        val pageContext = PageThemeContext(webViewBaseContext())
         val webView = try {
             pageContext.dark = isPageDark(tab.isPrivate, tab.url)
             MonoWebView(pageContext)
@@ -1723,7 +1855,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             webView
         } catch (t: Throwable) {
             android.util.Log.e(TAG, "WebView setup failed", t)
-            pageContexts.remove(webView)
+            forgetWebView(webView)
             runCatching { webView.destroy() }
             // The WebView itself was created: the provider is there, this is a failure to retry, not a missing app.
             _webViewProblem.value = WebViewProblem(
@@ -1780,22 +1912,182 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching { WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.media.WebMediaHub.SCRIPT, setOf("*")) }
         }
+        syncPageZoomScript(webView, tab.isPrivate)
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             startDownload(tab.id, url, userAgent, contentDisposition, mimeType)
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
         webView.setOnLongClickListener { handleLongPress(tab.id, webView) }
-        webView.onSecondaryClick = { handleMouseLink(tab.id, webView, background = false) }
+        webView.onSecondaryClick = { handleMouseSecondary(tab.id, webView) }
+        webView.onDropPermissions = { host?.requestDropPermissions(it) }
+        webView.acceptsDrops = { pageAcceptsDrop(tab.id) }
+        // The page's real context menu (links, pictures, text, the page); the Glance preview keeps the native hit test.
+        if (_glance.value?.id != tab.id) installPageMenuBridge(tab.id, webView)
         webView.onMiddleClick = { handleMouseLink(tab.id, webView, background = true) }
         // A touch or click in a pane of a split focuses it (the active tab is always the focused pane's).
         webView.onTouchDown = { if (tab.id != _activeTabId.value && tab.id in visibleTabIds) activate(tab.id) }
         webView.onWheelZoom = { up ->
             // Same step table and per-site store as Ctrl+= / Ctrl+- (a page being shown, not a tab in the background).
-            if (tab.id in visibleTabIds) setSiteTextZoom(tab.id, com.voluene.monobrowser.ui.browser.textZoomStep(siteTextZoom(tab.id), up))
+            if (tab.id in visibleTabIds) setSitePageZoom(tab.id, com.voluene.monobrowser.ui.browser.pageZoomStep(sitePageZoom(tab.id), up))
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
         if (tab.muted) applyMute(tab.id, webView, true)
         applyUserscripts(tab.isPrivate, webView)
+    }
+
+    // --- Right-click menu of the page ---
+
+    /** WebViews whose page reports right clicks (the bridge and its script are installed): they own the link / image menus too. */
+    private val pageMenuBridged: MutableSet<WebView> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    /** When each tab's page last reported a right click (answered or not): a silent page falls back to the native hit test. */
+    private val pageMenuAnswered = HashMap<Long, Long>()
+
+    private fun installPageMenuBridge(tabId: Long, webView: MonoWebView) {
+        if (!WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        runCatching {
+            WebViewCompat.addWebMessageListener(webView, PageMenuScript.BRIDGE, setOf("*")) { _, message, sourceOrigin, isMainFrame, _ ->
+                onPageMenuMessage(tabId, webView, message.data, isMainFrame, sourceOrigin.toString())
+            }
+            pageMenuBridged.add(webView)
+            if (documentStartScripts) WebViewCompat.addDocumentStartJavaScript(webView, PageMenuScript.SCRIPT, setOf("*"))
+        }
+    }
+
+    /** Without document-start scripts the listener script goes in once the page has loaded (it is idempotent). */
+    private fun injectPageMenuFallback(tabId: Long) {
+        if (documentStartScripts) return
+        val webView = webViews[tabId] ?: return
+        if (webView in pageMenuBridged) runCatching { webView.evaluateJavascript(PageMenuScript.SCRIPT, null) }
+    }
+
+    /**
+     * A page reported a right click. It is ours only when the report comes from the tab's own page (the main frame, at the
+     * origin the tab shows: a frame of another origin - an ad - could otherwise post reports that decide what the menu
+     * offers), the mouse's right button went down a moment ago (touch long presses and the keyboard's menu key also make
+     * pages fire `contextmenu`: those keep their old behaviour) and the page is on screen. Pages post anything to the
+     * bridge, so the report is validated and only ever opens a menu. A press is answered once: whoever takes it
+     * ([MonoWebView.takeSecondaryPress]) - this report or the native fallback - owns the menu, the other finds it gone.
+     */
+    private fun onPageMenuMessage(tabId: Long, webView: MonoWebView, message: String?, isMainFrame: Boolean, sourceOrigin: String) {
+        if (webViews[tabId] !== webView) return
+        if (!isMainFrame || !PageMenuLogic.fromPageOrigin(sourceOrigin, webView.url)) return
+        pageMenuAnswered[tabId] = SystemClock.uptimeMillis()
+        val tab = tab(tabId) ?: return
+        if (tabId !in visibleTabIds || PrivateLock.redact(_privateLocked.value, tab.isPrivate)) return
+        val hit = PageMenuLogic.parse(message) ?: return
+        val decision = PageMenuLogic.decide(hit)
+        val at = webView.takeSecondaryPress() ?: return
+        when (decision) {
+            PageMenuDecision.Ignore -> Unit
+            is PageMenuDecision.LinkOrImage -> showLinkMenu(LinkMenuState(decision.link, tabId, tab.isPrivate, imageUrl = decision.image, at = at))
+            is PageMenuDecision.Selection -> showPageMenu(PageMenuState(tabId, at.first, at.second, decision.text, tab.isPrivate))
+            PageMenuDecision.Page -> showPageMenu(PageMenuState(tabId, at.first, at.second, "", tab.isPrivate))
+        }
+    }
+
+    /** The link / image menu replaces whatever menu of a page is open (one menu at a time). */
+    private fun showLinkMenu(state: LinkMenuState) {
+        _pageMenu.value = null
+        _linkMenu.value = state
+    }
+
+    /** The page menu replaces a link menu; it is a pop-up at the pointer, so it is never created where it cannot be drawn. */
+    private fun showPageMenu(state: PageMenuState) {
+        if (!pointerMenusAllowed) return
+        _linkMenu.value = null
+        _pageMenu.value = state
+    }
+
+    @Volatile private var pointerMenusAllowed = false
+
+    /** The window can draw pop-up menus at the pointer (set by the screen); without it no page menu exists (and one that does goes). */
+    fun setPointerMenusAllowed(allowed: Boolean) {
+        pointerMenusAllowed = allowed
+        if (!allowed) _pageMenu.value = null
+    }
+
+    /** The fallback of each tab's last right click that waits for the page's report. */
+    private val secondaryFallbacks = HashMap<Long, Runnable>()
+
+    /**
+     * The right button on a page whose script owns the menu: nothing here unless the page stayed silent (no report after
+     * [PageMenuLogic.NATIVE_FALLBACK_MS]: the bridge or its script is not there, e.g. a page that took the document over, or a
+     * frame's own link), when the hit test opens the link menu as before. A WebView without the bridge goes straight to the hit test.
+     * The fallback takes the press first, so a report that comes late does not open a second menu.
+     */
+    private fun handleMouseSecondary(tabId: Long, webView: MonoWebView) {
+        if (webView !in pageMenuBridged) return fallbackToHitTest(tabId, webView)
+        val pressedAt = webView.secondaryPressedAt
+        val wait = (PageMenuLogic.NATIVE_FALLBACK_MS - (SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0)
+        secondaryFallbacks.remove(tabId)?.let(mainHandler::removeCallbacks)
+        val fallback = Runnable {
+            secondaryFallbacks.remove(tabId)
+            if ((pageMenuAnswered[tabId] ?: 0L) < pressedAt) fallbackToHitTest(tabId, webView)
+        }
+        secondaryFallbacks[tabId] = fallback
+        mainHandler.postDelayed(fallback, wait)
+    }
+
+    private fun fallbackToHitTest(tabId: Long, webView: MonoWebView) {
+        val tab = tab(tabId) ?: return
+        if (tabId !in visibleTabIds || PrivateLock.redact(_privateLocked.value, tab.isPrivate)) return
+        val at = webView.takeSecondaryPress() ?: return
+        handleMouseLink(tabId, webView, background = false, at = at)
+    }
+
+    /** "Copy" of the selection or any text (no address cleaning). */
+    fun copyText(text: String) {
+        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText(null, text))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(R.string.page_menu_copied)
+    }
+
+    /** "Search for": the selection in the default engine, in a new tab (private when the tab is). */
+    fun searchInNewTab(tabId: Long, query: String) {
+        val text = PageMenuLogic.searchQuery(query)
+        if (text.isEmpty()) return
+        openLink(UrlUtils.buildSearchUrl(text, settingsFile.value.searchTemplate).let(::cleanUrl), tabId, background = false, forcePrivate = false)
+    }
+
+    /** "Open as link": a selection that looks like an address, in a new tab. */
+    fun openSelectionLink(tabId: Long, selection: String) {
+        val url = DropIntake.linkIn(selection)?.let(::cleanUrl) ?: return
+        if (UrlUtils.isHttpUrl(url)) openLink(url, tabId, background = false, forcePrivate = false)
+    }
+
+    fun selectAllInPage(tabId: Long) {
+        webViews[tabId]?.let { w ->
+            runCatching {
+                w.evaluateJavascript(
+                    "(function(){try{var s=getSelection(),r=document.createRange();r.selectNodeContents(document.body||document.documentElement);s.removeAllRanges();s.addRange(r)}catch(e){}})()", null,
+                )
+            }
+        }
+    }
+
+    /** Reads the selected text aloud (the article is the selection; a private tab's stays private). */
+    fun readAloudSelection(tabId: Long, selection: String) {
+        val tab = tab(tabId) ?: return
+        val blocks = PageMenuLogic.paragraphs(selection).map { com.voluene.monobrowser.reader.ReaderBlock(com.voluene.monobrowser.reader.BlockKind.PARAGRAPH, it) }
+        if (blocks.isEmpty()) return
+        val article = ReaderArticle(
+            title = tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url) }, site = HostUtils.hostOfUrl(tab.url).orEmpty().removePrefix("www."),
+            byline = "", url = tab.url, blocks = blocks,
+        )
+        readAloud(tab, article, 0)
+        showMessage(str(R.string.read_aloud_started), str(R.string.read_aloud_stop)) { monoApp.readAloud.stop() }
+    }
+
+    /** Appends the selected text, with its page, to the most recent note (never from a private tab). */
+    fun addSelectionToNote(tabId: Long, selection: String): Boolean {
+        val tab = tab(tabId) ?: return false
+        val url = errorUrls[tabId] ?: tab.url
+        if (tab.isPrivate || !UrlUtils.isHttpUrl(url)) return false
+        val id = notes.appendQuote(selection, tab.title, url)
+        val title = notes.titleOf(id).ifBlank { getApplication<Application>().getString(R.string.notes_untitled) }
+        toast(R.string.notes_page_added, title)
+        return true
     }
 
     // --- Userscripts ---
@@ -1942,10 +2234,17 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             webView.clearHistory()
             webView.clearFormData()
         }
-        pageContexts.remove(webView)
-        userscriptHandlers.remove(webView)
+        forgetWebView(webView)
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
+    }
+
+    /** Drops what the manager keeps per WebView (each holds the view alive): when it is destroyed, or its renderer died. */
+    private fun forgetWebView(webView: WebView) {
+        pageContexts.remove(webView)
+        pageMenuBridged.remove(webView)
+        pageZoomScripts.remove(webView)
+        userscriptHandlers.remove(webView)
     }
 
     /** Called after the last private tab is closed. */
@@ -2122,7 +2421,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             }
         }
         if (!cleared) c.session?.let { restoreSessionFromBackup(it, replace) }
-        c.siteZoom?.let { incoming -> siteZoomFile.update { ours -> if (replace) incoming else ours.copy(sites = incoming.sites + ours.sites) } }
+        c.siteZoom?.let { incoming ->
+            val pageZoomsBefore = pageZoomsOf(false)
+            siteZoomFile.update { ours -> if (replace) incoming else ours.copy(sites = incoming.sites + ours.sites) }
+            onPageZoomsChanged(false, pageZoomsBefore)
+        }
         val notesRepo = notes
         val themesStore = siteThemes
         val blocker = adBlocker
@@ -2441,7 +2744,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onPageFinished(tabId: Long, url: String) {
         update(tabId) { it.copy(url = url, progress = 100) }
-        if (loadingTransports.remove(tabId)) enforceSleepPolicy()
+        if (loadingTransports.remove(tabId)) { enforceSleepPolicy(); rebuildStaleTransport(tabId) }
         // The upgraded page loaded over https: done.
         if (tabId !in errorUrls && url.startsWith("https://", true)) upgradedLoads[tabId]?.let { if (HttpsOnly.exceptionKey(it) == HttpsOnly.exceptionKey(url)) upgradedLoads.remove(tabId) }
         // Without document-start scripts the media script goes in when the page has loaded; the mute after it.
@@ -2449,7 +2752,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             webViews[tabId]?.let { runCatching { it.evaluateJavascript(com.voluene.monobrowser.media.WebMediaHub.SCRIPT, null) } }
         }
         reapplyFallbackMute(tabId)
+        applyPageZoomOnLoad(tabId)
         runFallbackUserscripts(tabId, url)
+        injectPageMenuFallback(tabId)
         applyPageScale(tabId, url)
         refreshCertBypassed(tabId, url)
         probeReader(tabId, url)
@@ -2532,6 +2837,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onPageCommitVisible(tabId: Long) {
         _pageVisible.tryEmit(tabId)
         reapplyFallbackMute(tabId)
+        applyPageZoomOnLoad(tabId)
     }
 
     override fun onProgress(tabId: Long, progress: Int) {
@@ -2776,12 +3082,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     /** The image menu for a picture (its link, if any, is read from the focus node). False when there is no picture. */
-    private fun showImageMenu(tabId: Long, webView: WebView, hit: WebView.HitTestResult): Boolean {
+    private fun showImageMenu(tabId: Long, webView: WebView, hit: WebView.HitTestResult, at: Pair<Int, Int>? = null): Boolean {
         val src = hit.extra?.trim()
         if (hit.type == WebView.HitTestResult.IMAGE_TYPE) {
             // content: / file: / javascript: pictures have nothing to offer.
             if (src.isNullOrEmpty() || LinkActions.usableImage(src) == null) return false
-            _linkMenu.value = LinkMenuState("", tabId, tab(tabId)?.isPrivate == true, imageUrl = src)
+            showLinkMenu(LinkMenuState("", tabId, tab(tabId)?.isPrivate == true, imageUrl = src, at = at))
             return true
         }
         val message = Handler(Looper.getMainLooper()) { msg ->
@@ -2789,9 +3095,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 val link = msg.data?.getString("url")?.trim().orEmpty()
                 val image = LinkActions.usableImage(msg.data?.getString("src")?.trim()?.takeIf { it.isNotEmpty() } ?: src)
                 if (image != null) {
-                    _linkMenu.value = LinkMenuState(link, tabId, tab(tabId)?.isPrivate == true, imageUrl = image)
+                    showLinkMenu(LinkMenuState(link, tabId, tab(tabId)?.isPrivate == true, imageUrl = image, at = at))
                 } else if (link.isNotEmpty()) {
-                    onLinkLongPress(tabId, link)
+                    onLinkLongPress(tabId, link, at)
                 }
             }
             true
@@ -2805,12 +3111,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * the middle button opens the link in a background tab. Nothing happens off a link. A right click on a picture
      * opens the same image menu as a long-press.
      */
-    private fun handleMouseLink(tabId: Long, webView: WebView, background: Boolean) {
+    private fun handleMouseLink(tabId: Long, webView: WebView, background: Boolean, at: Pair<Int, Int>? = null) {
         // The tab (or Glance) may have been closed or its WebView replaced since the click.
         if (webViews[tabId] !== webView) return
         val hit = runCatching { webView.hitTestResult }.getOrNull() ?: return
         if (!background && (hit.type == WebView.HitTestResult.IMAGE_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
-            showImageMenu(tabId, webView, hit)
+            showImageMenu(tabId, webView, hit, at)
             return
         }
         if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return
@@ -2819,18 +3125,18 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             val url = (msg.data?.getString("url") ?: fallback)?.trim()
             if (!url.isNullOrEmpty()) {
                 if (background && UrlUtils.isHttpUrl(url)) openLink(url, tabId, background = true, forcePrivate = false)
-                else if (!background) _linkMenu.value = LinkMenuState(url, tabId, tab(tabId)?.isPrivate == true)
+                else if (!background) showLinkMenu(LinkMenuState(url, tabId, tab(tabId)?.isPrivate == true, at = at))
             }
             true
         }.obtainMessage()
         webView.requestFocusNodeHref(message)
     }
 
-    fun onLinkLongPress(tabId: Long, url: String?) {
+    fun onLinkLongPress(tabId: Long, url: String?, at: Pair<Int, Int>? = null) {
         val target = url?.trim()
         when (LinkActions.onLongPress(target, settingsFile.value.linkLongPress)) {
             LongPressOutcome.GLANCE -> openGlance(target!!, tabId)
-            LongPressOutcome.MENU -> _linkMenu.value = LinkMenuState(target!!, tabId, tab(tabId)?.isPrivate == true)
+            LongPressOutcome.MENU -> showLinkMenu(LinkMenuState(target!!, tabId, tab(tabId)?.isPrivate == true, at = at))
             LongPressOutcome.NONE -> Unit
         }
     }
@@ -2948,6 +3254,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _glance.value = null
         lastUsed[glance.id] = SystemClock.elapsedRealtime()
         _tabs.update { it + glance }
+        // The Glance's WebView had no right-click bridge (the preview keeps the native hit test); as a tab it gets one,
+        // which reaches the pages loaded from now on (a document already shown keeps the native fallback until then).
+        (webViews[glance.id] as? MonoWebView)?.let { installPageMenuBridge(glance.id, it) }
         if (!glance.isPrivate && UrlUtils.isHttpUrl(glance.url) && glance.id !in errorUrls) {
             val url = glance.url
             val title = glance.title
@@ -2970,10 +3279,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val textZoom: Int = 100,
         val defaultTextZoom: Int = 100,
         val pageScale: Float? = null,
+        /** Page zoom of this site in percent (100 = none). */
+        val pageZoom: Int = 100,
         /** The page was opened past a certificate warning ("Proceed anyway"). */
         val certBypassed: Boolean = false,
     ) {
-        val hasSiteZoom: Boolean get() = textZoom != defaultTextZoom || pageScale != null
+        val hasSiteZoom: Boolean get() = textZoom != defaultTextZoom || pageScale != null || pageZoom != 100
     }
 
     fun siteInfo(tabId: Long): SiteInfo? {
@@ -2991,6 +3302,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             textZoom = siteTextZoom(tab.isPrivate, url),
             defaultTextZoom = settingsFile.value.textZoom,
             pageScale = zoomFor(tab.isPrivate).let { com.voluene.monobrowser.settings.SiteZoom.lookup(it, url)?.pageScale },
+            pageZoom = sitePageZoom(tab.isPrivate, url),
             certBypassed = tab.certBypassed,
         )
     }
@@ -3762,7 +4074,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     override fun onLoadError(tabId: Long, failedUrl: String, kind: ErrorKind) {
-        if (loadingTransports.remove(tabId)) enforceSleepPolicy()
+        if (loadingTransports.remove(tabId)) { enforceSleepPolicy(); rebuildStaleTransport(tabId) }
         val webView = webViews[tabId] ?: return
         // An upgraded load that failed (no TLS on the site, refused, timed out): HTTPS-Only asks instead. A name that
         // does not resolve fails on http as well: that is the normal error page.
@@ -3964,8 +4276,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun resetSiteZoom(tabId: Long) {
         val tab = tab(tabId) ?: return
         val url = errorUrls[tabId] ?: tab.url
+        val pageZoomsBefore = pageZoomsOf(tab.isPrivate)
         editZoom(tab.isPrivate) { com.voluene.monobrowser.settings.SiteZoom.reset(it, url) }
         reapplyTextZoom(tab.isPrivate)
+        onPageZoomsChanged(tab.isPrivate, pageZoomsBefore)
         webViews[tabId]?.let { webView ->
             val z = pageZoom[tabId]
             if (z != null && z.base > 0f && z.current > 0f) runCatching { webView.zoomBy((z.base / z.current).coerceIn(0.02f, 50f)) }
@@ -3974,9 +4288,76 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Settings: forgets the zoom of every site. */
     fun resetAllSiteZoom() {
+        val normalBefore = pageZoomsOf(false)
+        val privateBefore = pageZoomsOf(true)
         siteZoomFile.update { com.voluene.monobrowser.settings.SiteZoomData() }
         privateSiteZoom = null
         webViews.keys.toList().forEach(::applyTextZoom)
+        onPageZoomsChanged(false, normalBefore)
+        onPageZoomsChanged(true, privateBefore)
+    }
+
+    // --- Per-site page zoom (the whole layout, like desktop Chrome; the text size above only scales text) ---
+
+    private fun pageZoomsOf(isPrivate: Boolean): Map<String, Int> = com.voluene.monobrowser.settings.SiteZoom.pageZooms(zoomFor(isPrivate))
+
+    private fun sitePageZoom(isPrivate: Boolean, url: String?): Int =
+        com.voluene.monobrowser.settings.SiteZoom.pageZoom(zoomFor(isPrivate), url)
+
+    /** Page zoom of the page a tab shows, in percent (menu, keyboard, wheel). */
+    fun sitePageZoom(tabId: Long): Int {
+        val tab = tab(tabId) ?: return com.voluene.monobrowser.settings.SiteZoom.PAGE_ZOOM_DEFAULT
+        return sitePageZoom(tab.isPrivate, errorUrls[tabId] ?: tab.url)
+    }
+
+    /** Sets the page zoom of the tab's site (remembered for the site; private tabs: until the private session ends). 100 % = untouched pages. */
+    fun setSitePageZoom(tabId: Long, percent: Int) {
+        val tab = tab(tabId) ?: return
+        if (!hasSiteZoom(tabId)) return // no site (start page, about:blank): nothing to zoom
+        val url = errorUrls[tabId] ?: tab.url
+        val before = pageZoomsOf(tab.isPrivate)
+        editZoom(tab.isPrivate) { com.voluene.monobrowser.settings.SiteZoom.withPageZoom(it, url, percent) }
+        onPageZoomsChanged(tab.isPrivate, before)
+    }
+
+    /** One script per WebView, for the sites that have a page zoom: it zooms their pages before the first paint. */
+    private val pageZoomScripts = HashMap<WebView, Pair<String, androidx.webkit.ScriptHandler>>()
+
+    private val documentStartScripts: Boolean get() = WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)
+
+    /** Brings [webView]'s document-start zoom script in line with the sites' page zooms (nothing is added when there are none). */
+    private fun syncPageZoomScript(webView: WebView, isPrivate: Boolean) {
+        if (!documentStartScripts) return
+        val script = PageZoomScript.documentStart(pageZoomsOf(isPrivate))
+        if (pageZoomScripts[webView]?.first == script) return
+        pageZoomScripts.remove(webView)?.let { runCatching { it.second.remove() } }
+        if (script == null) return
+        runCatching { WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*")) }.getOrNull()?.let { pageZoomScripts[webView] = script to it }
+    }
+
+    /** After the page zooms of a store changed ([before] = how they were): scripts follow, pages on a changed site are re-zoomed live. */
+    private fun onPageZoomsChanged(isPrivate: Boolean, before: Map<String, Int>) {
+        val default = com.voluene.monobrowser.settings.SiteZoom.PAGE_ZOOM_DEFAULT
+        for ((id, webView) in webViews.entries.toList()) {
+            val tab = tab(id)?.takeIf { it.isPrivate == isPrivate } ?: continue
+            syncPageZoomScript(webView, isPrivate)
+            val url = errorUrls[id] ?: tab.url
+            val key = com.voluene.monobrowser.settings.SiteZoom.key(url) ?: continue
+            // Only the document that really shows the site (not a redirect hop page or a navigation in flight).
+            if (com.voluene.monobrowser.settings.SiteZoom.key(webView.url) != key) continue
+            val was = before[key] ?: default
+            val now = sitePageZoom(isPrivate, url)
+            if (was != now) runCatching { webView.evaluateJavascript(PageZoomScript.apply(now), null) }
+        }
+    }
+
+    /** WebViews without document-start scripts: the zoom goes in once the page is on screen (a page at 100 % is never touched). */
+    private fun applyPageZoomOnLoad(tabId: Long) {
+        if (documentStartScripts) return
+        val webView = webViews[tabId] ?: return
+        val tab = tab(tabId) ?: return
+        val percent = sitePageZoom(tab.isPrivate, errorUrls[tabId] ?: tab.url)
+        if (percent != com.voluene.monobrowser.settings.SiteZoom.PAGE_ZOOM_DEFAULT) runCatching { webView.evaluateJavascript(PageZoomScript.apply(percent), null) }
     }
 
     private fun reapplyTextZoom(isPrivate: Boolean) {

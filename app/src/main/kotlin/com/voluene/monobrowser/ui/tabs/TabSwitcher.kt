@@ -266,7 +266,7 @@ fun TabSwitcher(
                             onMiddle = { if (currentTab.pinned) confirmClosePinned = currentTab.id else close(currentTab) },
                         )
                         .tabReorderGesture(
-                            tabId = tab.id, grid = grid, state = drag,
+                            tabId = tab.id, slotOf = { TabDragState.itemOffset(grid, it) }, state = drag,
                             canReorder = { canReorder },
                             onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                             onMenu = { optionsFor = currentTab.id },
@@ -329,29 +329,13 @@ fun TabSwitcher(
 
     optionsFor?.let { id ->
         tabs.firstOrNull { it.id == id }?.let { tab ->
-            val entries = buildList {
-                if (canSplit) {
-                    when {
-                        split != null && tab.id in split -> add(MenuEntry(R.string.split_close) { onCloseSplit() })
-                        // The active tab alone has nothing to be paired with.
-                        split != null || tab.id != activeId -> add(MenuEntry(R.string.split_view) { onOpenSplit(tab.id) })
-                    }
-                }
-                add(MenuEntry(if (tab.pinned) R.string.tab_unpin else R.string.tab_pin) { onSetPinned(tab.id, !tab.pinned) })
-                if (tab.id in audible || tab.muted) {
-                    add(MenuEntry(if (tab.muted) R.string.tab_unmute else R.string.tab_mute) { onSetMuted(tab.id, !tab.muted) })
-                }
-                // Private tabs never sleep (their state cannot be saved), so the toggle is not offered.
-                if (!tab.isPrivate && !tab.pinned) {
-                    add(MenuEntry(if (tab.neverSleep) R.string.tab_never_sleep_on else R.string.tab_never_sleep_off) { onSetNeverSleep(tab.id, !tab.neverSleep) })
-                }
-                workspaces.workspaces.filter { it.id != tab.workspaceId }.forEach { target ->
-                    add(MenuEntry(R.string.workspace_move_tab, args = listOf("${monoGlyph(target.icon)} ${workspaces.names[target.id].orEmpty()}")) {
-                        onMoveTabToWorkspace(tab.id, target.id)
-                    })
-                }
-                add(MenuEntry(R.string.tab_close) { close(tab) })
-            }
+            val entries = tabMenuEntries(
+                tab, activeId, audible, split, canSplit, workspaces,
+                TabMenuCalls(
+                    onOpenSplit = onOpenSplit, onCloseSplit = onCloseSplit, onSetPinned = onSetPinned, onSetMuted = onSetMuted,
+                    onSetNeverSleep = onSetNeverSleep, onMoveToWorkspace = onMoveTabToWorkspace, onClose = { close(it) },
+                ),
+            )
             BrowserMenu(entries, onDismiss = { optionsFor = null }, header = tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url).ifBlank { untitled } })
         }
     }

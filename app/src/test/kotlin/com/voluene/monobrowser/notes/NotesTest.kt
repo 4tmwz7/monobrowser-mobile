@@ -266,4 +266,12 @@ class NoteTagsTest {
         assertEquals(listOf("c"), NoteText.filter(listOf(a, b, c), "work", "report").map { it.id })
         assertEquals(listOf("work" to 2, "home" to 1), NoteText.allTags(listOf(a, b, c)))
     }
+
+    @Test fun appendQuoteKeepsTheNoteTidy() {
+        val out = NoteText.appendQuote("Existing\n", "line one\n\n line two ", "My [page]", "https://a.com/x")
+        assertEquals("Existing\n\n> line one\n> line two\n> — [My (page)](https://a.com/x)\n", out)
+        assertEquals("> hi\n> — https://a.com\n", NoteText.appendQuote("", "hi", "", "https://a.com"))
+        // Nothing but blanks: the page link, like "add page".
+        assertEquals(NoteText.appendPage("", "T", "https://a.com"), NoteText.appendQuote("", "  \n ", "T", "https://a.com"))
+    }
 }

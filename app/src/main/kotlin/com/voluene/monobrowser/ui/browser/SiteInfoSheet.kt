@@ -118,6 +118,7 @@ fun SiteInfoSheet(
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(stringResource(R.string.site_zoom), color = fg, fontSize = 15.sp)
                         val parts = buildList {
+                            if (info.pageZoom != 100) add(stringResource(R.string.site_zoom_page, info.pageZoom))
                             add(stringResource(R.string.text_size_value, info.textZoom))
                             info.pageScale?.let { add(stringResource(R.string.site_zoom_pinch, kotlin.math.round(it * 100).toInt())) }
                         }

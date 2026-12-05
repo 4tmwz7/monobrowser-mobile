@@ -2,6 +2,7 @@ package com.voluene.monobrowser.ui
 
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.SettingsCodec
+import com.voluene.monobrowser.ui.browser.pageZoomStep
 import com.voluene.monobrowser.ui.browser.textZoomStep
 import com.voluene.monobrowser.ui.start.monogram
 import org.junit.Assert.assertEquals
@@ -21,6 +22,23 @@ class TextZoomStepTest {
         assertEquals(50, textZoomStep(50, up = false))
         assertEquals(67, textZoomStep(75, up = false))
         assertEquals(50, AppSettings.TEXT_ZOOM_STEPS.first())
+    }
+
+    @Test fun pageZoomStepsUpAndDown() {
+        assertEquals(110, pageZoomStep(100, up = true))
+        assertEquals(90, pageZoomStep(100, up = false))
+        assertEquals(80, pageZoomStep(90, up = false))
+        assertEquals(125, pageZoomStep(110, up = true))
+        // Between steps (a value from a backup), and clamped at the ends.
+        assertEquals(125, pageZoomStep(120, up = true))
+        assertEquals(110, pageZoomStep(120, up = false))
+        assertEquals(200, pageZoomStep(200, up = true))
+        assertEquals(50, pageZoomStep(50, up = false))
+        // Beyond the steps (backup values 25..300): never a step the wrong way.
+        assertEquals(30, pageZoomStep(30, up = false))
+        assertEquals(50, pageZoomStep(30, up = true))
+        assertEquals(300, pageZoomStep(300, up = true))
+        assertEquals(200, pageZoomStep(300, up = false))
     }
 
     @Test fun settingsAreSanitized() {

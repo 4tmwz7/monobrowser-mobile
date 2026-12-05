@@ -91,7 +91,11 @@ object LinkActions {
  * The link / image context menu that is currently shown. [url] is the link ("" for a picture that is not a link),
  * [imageUrl] the picture's source (null for a plain link).
  */
-data class LinkMenuState(val url: String, val sourceTabId: Long, val sourceIsPrivate: Boolean, val imageUrl: String? = null) {
+data class LinkMenuState(
+    val url: String, val sourceTabId: Long, val sourceIsPrivate: Boolean, val imageUrl: String? = null,
+    /** A mouse right click: where the pointer was (window pixels), so wide windows can open the menu there. */
+    val at: Pair<Int, Int>? = null,
+) {
     val actions: List<LinkMenuAction>
         get() = if (imageUrl != null) LinkActions.imageMenu(url.ifBlank { null }, imageUrl, sourceIsPrivate) else LinkActions.menu(url, sourceIsPrivate)
 

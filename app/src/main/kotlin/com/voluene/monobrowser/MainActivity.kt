@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity(), ActivityHost {
     private companion object {
         /** How long after the first frame a launch counts as finished for the startup-loop guard. */
         const val LAUNCH_SETTLED_MS = 5_000L
+        /** Drops with files whose read permission is kept at once (see [dropPermissions]). */
+        const val MAX_DROP_GRANTS = 16
     }
 
     private val tabManager: TabManager by viewModels()
@@ -142,6 +144,22 @@ class MainActivity : ComponentActivity(), ActivityHost {
         }
     }
 
+    /**
+     * The permissions of the last drops with files (a page reads a dropped file when its form is submitted, which can be
+     * after the next drop, so a new drop must not revoke the earlier one): the oldest is released past [MAX_DROP_GRANTS],
+     * all of them when the activity goes.
+     */
+    private val dropPermissions = ArrayDeque<android.view.DragAndDropPermissions>()
+
+    override fun requestDropPermissions(event: android.view.DragEvent) {
+        val clip = event.clipData ?: return
+        val schemes = (0 until clip.itemCount).map { clip.getItemAt(it).uri?.scheme }
+        if (!com.voluene.monobrowser.browser.DropIntake.needsPermissions(schemes)) return
+        val granted = runCatching { requestDragAndDropPermissions(event) }.getOrNull() ?: return
+        dropPermissions.addLast(granted)
+        while (dropPermissions.size > MAX_DROP_GRANTS) runCatching { dropPermissions.removeFirst().release() }
+    }
+
     override fun openScreenLockSettings() {
         runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
             .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } }
@@ -168,6 +186,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         tabManager.host = this
+        reportDisplay() // before any WebView exists: pages are drawn at this display's scale (phone or DeX monitor)
         // The window shows the theme's background from now on (API 26-30 have no splash: the starting window is the
         // dark #0a0a0a of the 31+ splash, then this, instead of a white flash for dark themes).
         val settings = tabManager.settings.value
@@ -299,6 +318,12 @@ class MainActivity : ComponentActivity(), ActivityHost {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         displayEpoch.value++
+        reportDisplay()
+    }
+
+    /** Tells the tab manager which display the window is on (it rebuilds WebViews only when its density changed). */
+    private fun reportDisplay() {
+        tabManager.onDisplayChanged(com.voluene.monobrowser.browser.HdrDisplay.display(this))
     }
 
     // --- Hardware keyboard (DeX, keyboard covers) ---
@@ -485,6 +510,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         super.onResume()
         resumed.value = true
         displayEpoch.value++
+        reportDisplay()
         tabManager.updater.onAppResumed() // back from "Install unknown apps" settings -> continue the update
     }
 
@@ -503,6 +529,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
     }
 
     override fun onDestroy() {
+        while (dropPermissions.isNotEmpty()) runCatching { dropPermissions.removeFirst().release() }
         if (tabManager.host === this) tabManager.host = null
         // A pending request can no longer be answered; unblock the page.
         fileChooserResult?.invoke(null)

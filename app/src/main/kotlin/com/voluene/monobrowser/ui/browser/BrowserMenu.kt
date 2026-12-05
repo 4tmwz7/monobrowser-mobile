@@ -279,13 +279,13 @@ private fun TileRows(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
 
 /**
  * Page zoom: a magnifier, "-", the current value and "+". The same steps and the same per-site store as Ctrl+= / Ctrl+-
- * / Ctrl+0 and the text size dialog (see [MenuZoom]); tapping the value resets. Buttons are plain clickables (keyboard
+ * / Ctrl+0 and Ctrl+wheel (see [MenuZoom]); tapping the value resets. Buttons are plain clickables (keyboard
  * focusable) that do not close the menu, so they can be pressed repeatedly.
  */
 @Composable
 private fun ZoomRow(zoom: MenuZoom) {
     val scheme = MaterialTheme.colorScheme
-    val steps = com.voluene.monobrowser.settings.AppSettings.TEXT_ZOOM_STEPS
+    val steps = com.voluene.monobrowser.settings.SiteZoom.PAGE_ZOOM_STEPS
     val label = stringResource(R.string.menu_zoom)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),

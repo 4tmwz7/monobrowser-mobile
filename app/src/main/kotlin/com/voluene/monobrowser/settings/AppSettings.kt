@@ -33,6 +33,13 @@ enum class AppLanguage(val tag: String?) {
 @Serializable
 enum class ToolbarPosition { BOTTOM, TOP, AUTO }
 
+/**
+ * The tab bar of wide windows (at least 840 dp, see `TabStripLogic.MIN_WINDOW_WIDTH_DP`): none, a strip across the top of the
+ * window (like desktop Chrome) or a list at the left edge. Phones and narrow windows never show it.
+ */
+@Serializable
+enum class TabBarMode { OFF, TOP, SIDE }
+
 /** Light/dark choice; only the default theme follows it (colour presets are intrinsically light or dark). */
 @Serializable
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -56,6 +63,10 @@ data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val toolbarPosition: ToolbarPosition = ToolbarPosition.AUTO,
     val linkLongPress: LinkLongPress = LinkLongPress.GLANCE,
+    /** Tab bar on wide windows: off / strip on top / list at the side. */
+    val tabBar: TabBarMode = TabBarMode.TOP,
+    /** The side list is folded to an icon rail (remembered). */
+    val tabSideCollapsed: Boolean = false,
     val themeId: String = Themes.DEFAULT_ID,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Light/dark of web pages (`prefers-color-scheme`), independent of the browser UI [themeMode]; per-site overrides win. */

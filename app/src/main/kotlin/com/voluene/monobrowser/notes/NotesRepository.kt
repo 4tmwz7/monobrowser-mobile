@@ -184,6 +184,13 @@ class NotesRepository(
         return id
     }
 
+    /** Appends selected text (a quote with its page) to the most recently edited note. Returns the note id. */
+    fun appendQuote(quote: String, pageTitle: String, url: String): String {
+        val id = _notes.value.firstOrNull()?.id ?: newestOnDiskBeforeLoad() ?: create()
+        save(id, NoteText.appendQuote(read(id), quote, pageTitle, url))
+        return id
+    }
+
     private fun newestOnDiskBeforeLoad(): String? {
         if (loaded) return null
         val gone = synchronized(lock) { HashSet(deletedEarly) }

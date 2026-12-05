@@ -665,6 +665,7 @@
     <!-- Batch 3a: powiększenie -->
     <string name="text_size_for_site">Dla %1$s (zapamiętane dla tej witryny)</string>
     <string name="site_zoom">Powiększenie</string>
+    <string name="site_zoom_page">strona %1$d%%</string>
     <string name="site_zoom_pinch">gest %1$d%%</string>
     <string name="site_zoom_default">Domyślne</string>
     <string name="site_zoom_reset">Resetuj</string>
@@ -796,4 +797,22 @@
     <string name="split_left_pane">Lewy panel</string>
     <string name="split_right_pane">Prawy panel</string>
     <string name="split_pane_replaced">Zastąpiono drugą kartę widoku podzielonego</string>
+    <string name="settings_tabbar">Pasek kart w szerokich oknach</string>
+    <string name="settings_tabbar_top">Góra</string>
+    <string name="settings_tabbar_side">Bok</string>
+    <string name="settings_tabbar_off">Wyłączony</string>
+    <string name="tabstrip_label">Karty</string>
+    <string name="tabstrip_workspace">Przestrzeń: %1$s</string>
+    <string name="tabstrip_all_tabs">Wszystkie karty</string>
+    <string name="tabstrip_collapse">Zwiń listę kart</string>
+    <string name="tabstrip_expand">Rozwiń listę kart</string>
+    <string name="page_menu_copy">Kopiuj</string>
+    <string name="page_menu_search">Szukaj „%1$s”</string>
+    <string name="page_menu_open_link">Otwórz jako link</string>
+    <string name="page_menu_select_all">Zaznacz wszystko</string>
+    <string name="page_menu_page_info">Informacje o stronie</string>
+    <string name="page_menu_copy_link">Kopiuj link do strony</string>
+    <string name="page_menu_save_print">Zapisz stronę / Drukuj</string>
+    <string name="page_menu_add_to_note">Dodaj do notatki</string>
+    <string name="page_menu_copied">Skopiowano</string>
 </resources>

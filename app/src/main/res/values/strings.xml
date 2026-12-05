@@ -661,6 +661,7 @@
     <!-- Batch 3a: zoom -->
     <string name="text_size_for_site">For %1$s (remembered for this site)</string>
     <string name="site_zoom">Zoom</string>
+    <string name="site_zoom_page">page %1$d%%</string>
     <string name="site_zoom_pinch">pinch %1$d%%</string>
     <string name="site_zoom_default">Default</string>
     <string name="site_zoom_reset">Reset</string>
@@ -790,4 +791,22 @@
     <string name="split_left_pane">Left pane</string>
     <string name="split_right_pane">Right pane</string>
     <string name="split_pane_replaced">The other tab of the split view was replaced</string>
+    <string name="settings_tabbar">Tab bar on wide windows</string>
+    <string name="settings_tabbar_top">Top</string>
+    <string name="settings_tabbar_side">Side</string>
+    <string name="settings_tabbar_off">Off</string>
+    <string name="tabstrip_label">Tabs</string>
+    <string name="tabstrip_workspace">Workspace: %1$s</string>
+    <string name="tabstrip_all_tabs">All tabs</string>
+    <string name="tabstrip_collapse">Collapse the tab list</string>
+    <string name="tabstrip_expand">Expand the tab list</string>
+    <string name="page_menu_copy">Copy</string>
+    <string name="page_menu_search">Search for “%1$s”</string>
+    <string name="page_menu_open_link">Open as link</string>
+    <string name="page_menu_select_all">Select all</string>
+    <string name="page_menu_page_info">View page info</string>
+    <string name="page_menu_copy_link">Copy page link</string>
+    <string name="page_menu_save_print">Save page / Print</string>
+    <string name="page_menu_add_to_note">Add to note</string>
+    <string name="page_menu_copied">Copied</string>
 </resources>

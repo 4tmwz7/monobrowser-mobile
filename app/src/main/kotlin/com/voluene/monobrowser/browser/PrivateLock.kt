@@ -23,14 +23,17 @@ object PrivateLock {
     /**
      * A surface over a normal tab shows private tabs (title, address or page preview): the tab switcher or its pull-in
      * copy listing private tabs of the workspace, the command palette while private tabs can be listed there, or the
-     * page of a private neighbour sliding in during the address bar swipe. Every such surface counts, locked or not
+     * page of a private neighbour sliding in during the address bar swipe, the tab bar of a wide window listing private
+     * tabs of the workspace (its titles and tooltips). Every such surface counts, locked or not
      * (locked tabs are blanked there, the window stays protected anyway).
      */
     fun surfaceShowsPrivate(
         switcherOpen: Boolean, switcherListsPrivate: Boolean,
         paletteOpen: Boolean, paletteListsPrivate: Boolean,
         swipeNeighbourPrivate: Boolean,
-    ): Boolean = (switcherOpen && switcherListsPrivate) || (paletteOpen && paletteListsPrivate) || swipeNeighbourPrivate
+        stripShown: Boolean = false, stripListsPrivate: Boolean = false,
+    ): Boolean = (switcherOpen && switcherListsPrivate) || (paletteOpen && paletteListsPrivate) || swipeNeighbourPrivate ||
+        (stripShown && stripListsPrivate)
 
     /** What a surface may show of [tabPrivate] tabs while [locked]: nothing of the page (no title, address, preview). */
     fun redact(locked: Boolean, tabPrivate: Boolean): Boolean = locked && tabPrivate

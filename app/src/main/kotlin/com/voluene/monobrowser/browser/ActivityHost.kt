@@ -43,4 +43,10 @@ interface ActivityHost {
 
     /** Opens the system's screen lock (security) settings. */
     fun openScreenLockSettings() {}
+
+    /**
+     * A drag with `content:` items (files from another app) was dropped on a page: asks for the read permission the drag
+     * carries, which lasts until the Activity is destroyed or the next drop (see [DropIntake.needsPermissions]).
+     */
+    fun requestDropPermissions(event: android.view.DragEvent) {}
 }

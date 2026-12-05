@@ -34,6 +34,17 @@ object NoteText {
         return if (base.isEmpty()) "$item\n" else "$base\n$item\n"
     }
 
+    /** Appends selected text as a quote with the page it came from (the page link as in [appendPage]). */
+    fun appendQuote(existing: String, quote: String, pageTitle: String, url: String): String {
+        val lines = quote.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return appendPage(existing, pageTitle, url)
+        val label = pageTitle.replace(Regex("\\s+"), " ").trim().replace('[', '(').replace(']', ')')
+        val source = if (label.isBlank() || label == url) url else "[$label]($url)"
+        val block = lines.joinToString("\n") { "> $it" } + "\n> — $source"
+        val base = existing.trimEnd('\n', ' ', '\t')
+        return if (base.isEmpty()) "$block\n" else "$base\n\n$block\n"
+    }
+
     fun clamp(text: String): String = if (text.length > MAX_CHARS) text.take(MAX_CHARS) else text
 
     /**

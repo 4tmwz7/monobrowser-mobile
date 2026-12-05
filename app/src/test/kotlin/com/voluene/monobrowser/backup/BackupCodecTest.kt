@@ -33,7 +33,7 @@ class BackupCodecTest {
             notes = mapOf("n-1" to "# Note #tag"),
             adblockExceptions = listOf("example.com"),
             siteThemes = mapOf("dark.com" to "dark"),
-            siteZoom = BackupCodec.exportSiteZoom(SiteZoomData(mapOf("z.com" to SiteZoomEntry(textZoom = 130)))),
+            siteZoom = BackupCodec.exportSiteZoom(SiteZoomData(mapOf("z.com" to SiteZoomEntry(textZoom = 130), "p.com" to SiteZoomEntry(pageZoom = 50), "q.com" to SiteZoomEntry(pageZoom = 5000)))),
             userscripts = listOf(BackupUserscript("// script", enabled = false)),
             adblockUserRules = "||ads.com^\n",
         )
@@ -51,6 +51,8 @@ class BackupCodecTest {
         assertEquals(listOf("example.com"), c.adblockExceptions)
         assertEquals(mapOf("dark.com" to "dark"), c.siteThemes)
         assertEquals(130, c.siteZoom!!.sites["z.com"]!!.textZoom)
+        assertEquals(50, c.siteZoom!!.sites["p.com"]!!.pageZoom)
+        assertEquals(300, c.siteZoom!!.sites["q.com"]!!.pageZoom) // sanitized
         assertEquals(false, c.userscripts!!.single().enabled)
         assertEquals("||ads.com^\n", c.adblockUserRules)
     }

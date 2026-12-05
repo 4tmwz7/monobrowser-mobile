@@ -110,4 +110,17 @@ class AppSettingsTest {
         // Already migrated / new install: untouched.
         assertEquals(ThemeMode.SYSTEM, SettingsCodec.decode("""{"themeMode":"DARK"}""")!!.pageThemeMode)
     }
+
+    @Test fun tabBarDefaultsToTheStripAndSurvivesARoundTrip() {
+        assertEquals(TabBarMode.TOP, AppSettings().tabBar)
+        assertFalse(AppSettings().tabSideCollapsed)
+        val s = AppSettings(tabBar = TabBarMode.SIDE, tabSideCollapsed = true)
+        assertEquals(s, SettingsCodec.decode(SettingsCodec.encode(s)))
+    }
+
+    @Test fun oldSettingsAndUnknownTabBarValuesGetTheDefault() {
+        assertEquals(TabBarMode.TOP, SettingsCodec.decode("""{"version":1}""")!!.tabBar)
+        assertEquals(TabBarMode.TOP, SettingsCodec.decode("""{"tabBar":"NOPE"}""")!!.tabBar)
+        assertEquals(TabBarMode.OFF, SettingsCodec.decode("""{"tabBar":"OFF"}""")!!.tabBar)
+    }
 }
