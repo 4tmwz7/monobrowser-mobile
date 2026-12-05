@@ -1,9 +1,9 @@
 // Builds native/adblock (Rust, adblock-rust + JNI) with cargo-ndk and packages libmonoadblock.so
 // for every ABI. Applied from app/build.gradle.kts with: apply(from = "adblock-native.gradle.kts")
 //
-// Requirements (one-time):  rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+// Requirements (one-time):  rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 //                           cargo install cargo-ndk        (NDK 27.x installed in the Android SDK)
-// Properties:  -Padblock.abis=arm64-v8a,x86_64   (default: all three)   -Padblock.skipNative=true  (no Rust build)
+// Properties:  -Padblock.abis=arm64-v8a,x86_64   (default: all four)   -Padblock.skipNative=true  (no Rust build)
 
 import java.io.File
 import javax.inject.Inject
@@ -73,7 +73,7 @@ if (providers.gradleProperty("adblock.skipNative").orNull != "true") {
         description = "Builds the Rust adblock engine for Android ABIs with cargo-ndk"
         crateDir.set(rootProject.layout.projectDirectory.dir("native/adblock"))
         abis.set(
-            (providers.gradleProperty("adblock.abis").orNull ?: "arm64-v8a,armeabi-v7a,x86_64")
+            (providers.gradleProperty("adblock.abis").orNull ?: "arm64-v8a,armeabi-v7a,x86_64,x86")
                 .split(',').map { it.trim() }.filter { it.isNotEmpty() },
         )
         minSdk.set(26)

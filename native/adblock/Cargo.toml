@@ -21,7 +21,9 @@ serde_json = "1"
 android_logger = "0.15"
 
 [profile.release]
-opt-level = "z"
+# 3, not "z": the engine sits on every subresource request (URL + regex matching on WebView IO threads).
+# Measured cost: see AGENTS.md "Stan po 0.3 batch 1" (.so size per ABI).
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "unwind" # JNI entry points catch panics; do not abort the browser
