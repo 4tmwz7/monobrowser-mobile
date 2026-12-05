@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -52,4 +54,15 @@ fun Modifier.mouseButtons(onSecondary: (() -> Unit)? = null, onMiddle: (() -> Un
             }
         }
     }
+}
+
+/**
+ * The press [down] (the current event of this scope) is a right / middle mouse click, which [mouseButtons] handles:
+ * a gesture of the parent (swipe, drag, reorder) must not start from it. Do not test `down.isConsumed` for this:
+ * every clickable child consumes a plain touch press too, which would stop each swipe that starts on a button.
+ */
+fun AwaitPointerEventScope.isExtraMouseButtonPress(down: PointerInputChange): Boolean {
+    if (down.type != PointerType.Mouse) return false
+    val buttons = currentEvent.buttons
+    return classifyMouseButtons(buttons.isPrimaryPressed, buttons.isSecondaryPressed, buttons.isTertiaryPressed) != null
 }

@@ -18,7 +18,9 @@ class TextZoomStepTest {
         assertEquals(100, textZoomStep(110, up = false))
         // Clamped at the ends.
         assertEquals(200, textZoomStep(200, up = true))
-        assertEquals(75, textZoomStep(75, up = false))
+        assertEquals(50, textZoomStep(50, up = false))
+        assertEquals(67, textZoomStep(75, up = false))
+        assertEquals(50, AppSettings.TEXT_ZOOM_STEPS.first())
     }
 
     @Test fun settingsAreSanitized() {

@@ -2,6 +2,7 @@ package com.voluene.monobrowser.browser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DesktopModeTest {
@@ -25,5 +26,21 @@ class DesktopModeTest {
     @Test fun unknownUserAgentIsKept() {
         val other = "SomethingElse/1.0"
         assertEquals(other, DesktopMode.userAgent(other))
+    }
+
+    @Test fun mobileHostIsRewrittenToDesktop() {
+        assertEquals("https://youtube.com/watch?v=1", DesktopMode.desktopUrl("https://m.youtube.com/watch?v=1"))
+        assertEquals("https://en.wikipedia.org/wiki/A#b", DesktopMode.desktopUrl("https://en.m.wikipedia.org/wiki/A#b"))
+        assertEquals("http://user@facebook.com:8080/x", DesktopMode.desktopUrl("http://user@m.facebook.com:8080/x"))
+        assertEquals("https://youtube.com", DesktopMode.desktopUrl("https://M.youtube.com"))
+    }
+
+    @Test fun otherHostsAreNotRewritten() {
+        assertNull(DesktopMode.desktopUrl("https://www.youtube.com/"))
+        assertNull(DesktopMode.desktopUrl("https://m.com/"))
+        assertNull(DesktopMode.desktopUrl("https://example.com/m.foo.com"))
+        assertNull(DesktopMode.desktopUrl("https://a.b.m.example.com/"))
+        assertNull(DesktopMode.desktopUrl("ftp://m.example.com/"))
+        assertNull(DesktopMode.desktopUrl("about:blank"))
     }
 }

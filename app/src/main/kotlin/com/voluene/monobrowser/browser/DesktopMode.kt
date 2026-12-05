@@ -21,4 +21,20 @@ object DesktopMode {
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
     }
+
+    private val URL_PARTS = Regex("""^(https?://)([^/?#@]*@)?([^/?#:]+)(.*)$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * [url] with the mobile `m.` label dropped from its host (`m.youtube.com` -> `youtube.com`,
+     * `en.m.wikipedia.org` -> `en.wikipedia.org`); null when the host has no such label or is not http(s).
+     */
+    fun desktopUrl(url: String): String? {
+        val match = URL_PARTS.matchEntire(url.trim()) ?: return null
+        val labels = match.groupValues[3].split('.')
+        val index = labels.indexOfFirst { it.equals("m", true) }.takeIf { it in 0..1 } ?: return null
+        // Keep at least a registrable name and a suffix after the label (m.com is a site, not a mobile subdomain).
+        if (labels.size - index - 1 < 2) return null
+        val host = (labels.take(index) + labels.drop(index + 1)).joinToString(".")
+        return match.groupValues[1] + match.groupValues[2] + host + match.groupValues[4]
+    }
 }

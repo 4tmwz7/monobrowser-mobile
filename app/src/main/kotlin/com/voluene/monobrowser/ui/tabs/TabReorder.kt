@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import com.voluene.monobrowser.ui.common.isExtraMouseButtonPress
 
 /**
  * Long-press drag to reorder the tab grid. The finger's position is kept in the grid's viewport coordinates
@@ -74,7 +75,7 @@ suspend fun PointerInputScope.detectTouchHorizontalDrag(
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        if (down.type == PointerType.Mouse || down.isConsumed) return@awaitEachGesture
+        if (down.type == PointerType.Mouse) return@awaitEachGesture
         var overSlop = 0f
         val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
             change.consume()
@@ -114,7 +115,7 @@ fun Modifier.tabReorderGesture(
 ): Modifier = pointerInput(tabId) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        if (down.isConsumed) return@awaitEachGesture // a right / middle click taken by the card (mouseButtons)
+        if (isExtraMouseButtonPress(down)) return@awaitEachGesture // a right / middle click (the card's mouseButtons)
         val mouse = down.type == PointerType.Mouse
         val long = (if (mouse) awaitMouseDrag(down) else awaitLongPressOrCancellation(down.id)) ?: return@awaitEachGesture
         if (!mouse) onLongPress()

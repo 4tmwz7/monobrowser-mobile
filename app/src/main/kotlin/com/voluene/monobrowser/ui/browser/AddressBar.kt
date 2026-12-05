@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import com.voluene.monobrowser.ui.common.mouseButtons
+import com.voluene.monobrowser.ui.common.isExtraMouseButtonPress
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -236,7 +237,7 @@ internal fun AddressBar(
             .pointerInput(toolbarTop, gapPx, flingVelocity, minFlingDistance, commitMin, commitMax, openMax, pullDistance, swipe) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.isConsumed) return@awaitEachGesture // a right / middle click taken by a button (mouseButtons)
+                    if (isExtraMouseButtonPress(down)) return@awaitEachGesture // a right / middle click (mouseButtons)
                     // A committed swipe is still settling, or the tab list is still sliding in from a pull: this
                     // gesture must not start while either animation moves the page (see BarSwipeState.busy).
                     if (swipe.busy || pull.value?.busy() == true) return@awaitEachGesture

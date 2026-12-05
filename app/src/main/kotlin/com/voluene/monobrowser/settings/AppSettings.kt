@@ -152,7 +152,7 @@ data class AppSettings(
         const val DEFAULT_CUSTOM_SEARCH_URL = "https://example.com/search?q={query}"
         const val DEFAULT_READER_FONT_SIZE = 18
         val READER_FONT_RANGE = 14..30
-        val TEXT_ZOOM_STEPS = listOf(75, 85, 100, 115, 130, 150, 175, 200)
+        val TEXT_ZOOM_STEPS = listOf(50, 60, 67, 75, 85, 100, 115, 130, 150, 175, 200)
         const val MAX_HIDDEN_TOP_SITES = 200
         const val MAX_PINNED = 12
         val PRIVATE_LOCK_DELAYS = listOf(0, 60, 300, 900)

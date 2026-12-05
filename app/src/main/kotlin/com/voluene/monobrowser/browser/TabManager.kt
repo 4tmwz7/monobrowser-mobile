@@ -1878,10 +1878,41 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** The WebView's own (mobile) user agent; never read from a WebView that may already be in desktop mode. */
     private val mobileUserAgent: String by lazy { WebSettings.getDefaultUserAgent(getApplication()) }
 
+    /** Client Hints (Sec-CH-UA-Mobile/Platform, navigator.userAgentData) of a WebView that is not in desktop mode. */
+    private var defaultUaMetadata: androidx.webkit.UserAgentMetadata? = null
+
+    private fun applyUserAgentMetadata(webView: WebView, desktop: Boolean) {
+        if (!WebViewSupport.has(WebViewFeature.USER_AGENT_METADATA)) return
+        runCatching {
+            val settings = webView.settings
+            val base = defaultUaMetadata ?: WebSettingsCompat.getUserAgentMetadata(settings).also {
+                // The first call is always on a WebView that is not yet in desktop mode (fresh, or toggled on).
+                defaultUaMetadata = it
+            }
+            if (desktop) {
+                WebSettingsCompat.setUserAgentMetadata(
+                    settings,
+                    androidx.webkit.UserAgentMetadata.Builder(base)
+                        .setMobile(false)
+                        .setPlatform("Linux")
+                        .setPlatformVersion("6.5.0")
+                        .setArchitecture("x86")
+                        .setBitness(64)
+                        .setModel("")
+                        .setWow64(false)
+                        .build(),
+                )
+            } else {
+                WebSettingsCompat.setUserAgentMetadata(settings, base)
+            }
+        }
+    }
+
     private fun applyDesktopMode(webView: WebView, desktop: Boolean) {
         val settings = webView.settings
         val mobile = mobileUserAgent
         settings.userAgentString = if (desktop) DesktopMode.userAgent(mobile) else null // null = WebView default
+        applyUserAgentMetadata(webView, desktop)
         // Desktop pages are laid out at their full width and zoomed out to fit, like a desktop browser.
         settings.useWideViewPort = desktop
         settings.loadWithOverviewMode = desktop
@@ -1894,7 +1925,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         update(id) { it.copy(desktopMode = desktop) }
         webViews[id]?.let { webView ->
             applyDesktopMode(webView, desktop)
-            reload(id)
+            // A mobile host (m.youtube.com) is replaced by its desktop host; turning it off just reloads (sites redirect back).
+            val mobileUrl = webView.url?.takeIf { desktop }?.let { DesktopMode.desktopUrl(it) }
+            if (mobileUrl != null) loadMain(id, webView, mobileUrl) else reload(id)
         }
         schedulePersist()
         toast(if (desktop) R.string.desktop_mode_on else R.string.desktop_mode_off)
