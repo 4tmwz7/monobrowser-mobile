@@ -7,6 +7,8 @@ import com.voluene.monobrowser.data.SessionCodec
 import com.voluene.monobrowser.data.SessionData
 import com.voluene.monobrowser.data.Workspace
 import com.voluene.monobrowser.data.WorkspaceOps
+import com.voluene.monobrowser.highlights.HighlightCodec
+import com.voluene.monobrowser.highlights.HighlightData
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.SettingsCodec
 import com.voluene.monobrowser.settings.SiteZoom
@@ -53,6 +55,8 @@ data class BackupFile(
     val userscripts: List<BackupUserscript>? = null,
     /** The user's own adblock rules (custom list URLs are part of [settings]). */
     val adblockUserRules: String? = null,
+    /** Highlights of pages, in the format of `highlights.json` (the Markdown notes mirroring them are part of [notes]). */
+    val highlights: JsonElement? = null,
 ) {
     companion object {
         const val FORMAT = "monobrowser-mobile-backup"
@@ -73,6 +77,7 @@ data class BackupContent(
     val siteZoom: SiteZoomData?,
     val userscripts: List<BackupUserscript>?,
     val adblockUserRules: String?,
+    val highlights: HighlightData? = null,
 )
 
 sealed interface BackupRead {
@@ -129,6 +134,9 @@ object BackupCodec {
 
     fun exportSiteZoom(z: SiteZoomData): JsonElement = json.parseToJsonElement(SiteZoom.encode(z))
 
+    /** Highlights of normal tabs only (private ones never leave memory, so they are not in the store). */
+    fun exportHighlights(h: HighlightData): JsonElement = json.parseToJsonElement(HighlightCodec.encode(h))
+
     fun read(text: String): BackupRead =
         read(runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull())
 
@@ -178,6 +186,7 @@ object BackupCodec {
                 userscripts = file.userscripts?.filter { it.source.length <= com.voluene.monobrowser.userscripts.UserscriptParser.MAX_SOURCE_CHARS }
                     ?.take(MAX_USERSCRIPTS),
                 adblockUserRules = file.adblockUserRules?.take(com.voluene.monobrowser.adblock.FilterListManager.MAX_USER_RULES_CHARS),
+                highlights = section(file.highlights)?.let(HighlightCodec::decode),
             ),
         )
     }

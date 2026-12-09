@@ -54,7 +54,7 @@ fun GlanceSheet(
 ) {
     val scheme = MaterialTheme.colorScheme
     // System back (with its predictive animation) is handled by the Scrim.
-    val corners = rememberScreenAwareShape()
+    val corners = rememberScreenAwareShape(size = com.voluene.monobrowser.ui.theme.ShapeSize.Container)
     // A sheet on wide / tall windows (DeX, tablets, unfolded), nearly the whole height on a phone in landscape.
     val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     Scrim(onClose) {

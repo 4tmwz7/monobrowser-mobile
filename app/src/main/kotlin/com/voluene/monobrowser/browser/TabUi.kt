@@ -55,6 +55,12 @@ interface TabUi {
     /** A link that was Ctrl+clicked: opens it in a background tab; false = not handled (load it normally). */
     fun openLinkInBackground(tabId: Long, url: String): Boolean = false
 
+    /**
+     * Separate identities: a main-frame navigation (a link, a redirect, a script) to [url]. True when it belongs to
+     * another identity and the tab's WebView is being replaced by one on that profile (this WebView must not load it).
+     */
+    fun interceptCrossSite(tabId: Long, url: String, method: String, headers: Map<String, String>): Boolean = false
+
     /** A tapped main-frame link: true when it was replaced by a cleaned URL (tracking parameters removed). */
     fun cleanNavigation(tabId: Long, url: String): Boolean
 

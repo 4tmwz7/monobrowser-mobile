@@ -13,6 +13,32 @@ The crate is used unmodified as a Cargo dependency of `native/adblock` (JNI brid
 Together with its own dependencies (`jni`, `log`, `android_logger`, `regex`, `serde` ... under MIT / Apache-2.0)
 it is compiled into `libmonoadblock.so`.
 
+### Scriptlets and redirect resources (compiled into `libmonoadblock.so`)
+
+Used by `##+js(...)`, `$redirect=` and `$redirect-rule=` rules (`native/adblock/resources/`, `native/adblock/src/resources.rs`).
+
+- `scriptlets/` and `redirects/`: original MonoBrowser code (Apache-2.0), written from the documented behaviour of
+  the common scriptlet and redirect names. They contain no uBlock Origin code: uBlock Origin's scriptlets and
+  redirect resource files are GPLv3, which is not compatible with distributing this Apache-2.0 app, so they are not
+  bundled.
+- `brave/`: four files copied unmodified from Brave's resource repository
+  https://github.com/brave/adblock-resources (commit a86585bd603301d51f0719f66f9930c728d908d8).
+  - License of the repository: Mozilla Public License, Version 2.0 (MPL-2.0) - https://www.mozilla.org/MPL/2.0/ ;
+    the licence text is in `native/adblock/resources/brave/LICENSE-MPL-2.0`. The files are unchanged, kept as
+    separate files and their source is the upstream repository above (MPL-2.0 section 3.2), so the notice stays
+    with them; nothing else in this app is covered by the MPL.
+  - `touch-fix.js`: Brave Software, MPL-2.0.
+  - `brave-disable-pageview-api.js`: based on the Firefox add-on "Disable Page Visibility"; BSD licence stated in the
+    file header (https://www.opensource.org/licenses/bsd-license.php).
+  - `brave-video-bg-play.js`, `brave-video-bg-play-update.js`: based on https://github.com/mozilla/video-bg-play,
+    MIT licence stated in the file headers.
+  - Not bundled from that repository: the 17 `*-reject*` / `*-accept*` cookie-consent scripts (consent-rr,
+    GPLv3), the two Twitch scripts (`vaft-ublock-origin.js`, `video-swap-new-ublock-origin.js`; derived from
+    GPLv3 / differently licensed Twitch ad-block userscripts, no clear licence), `async-sugarcoat-*.js` and
+    `brave-yt-sabr-fix.js` (third-party origin without a stated licence), and Brave-specific workarounds that do
+    nothing useful outside Brave.
+- Rust crate `base64` (MIT / Apache-2.0) encodes the resources for the engine.
+
 ## Filter lists (downloaded at runtime)
 
 The lists keep the licence chosen by their authors; the licences cover the list content, not the application code.
@@ -29,6 +55,9 @@ The lists keep the licence chosen by their authors; the licences cover the list 
 
 - AndroidX (Core, Activity, Lifecycle, Compose, WebKit) - Apache-2.0
 - Kotlin, kotlinx.coroutines, kotlinx.serialization - Apache-2.0
+- Google Tink for Android (`com.google.crypto.tink:tink-android` 1.24.0) - Apache-2.0. X25519 key agreement of the device handoff (works on every API level; the platform has it only from API 33).
+- ZXing core (`com.google.zxing:core` 3.5.4) - Apache-2.0. Draws and reads the QR codes of device pairing; no Google Play services.
+- AndroidX CameraX (`camera-core`, `camera-camera2`, `camera-lifecycle`, `camera-view` 1.5.1) - Apache-2.0. The in-app QR scanner of Settings -> Devices.
 
 ## Color theme palettes
 

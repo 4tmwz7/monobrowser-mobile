@@ -30,6 +30,22 @@ object TabOrder {
     }
 
     /**
+     * Puts the tabs of [workspaceId] that are named in [ordered] into that order (co-browsing mirrors the peer's order).
+     * They only trade places among themselves: every other tab, in this workspace or another, keeps its place. Ids that
+     * are not tabs of the workspace are skipped. Pinned tabs stay first (the list is normalized afterwards).
+     */
+    fun arrange(tabs: List<Tab>, workspaceId: String, ordered: List<Long>): List<Tab> {
+        val byId = tabs.filter { it.workspaceId == workspaceId }.associateBy { it.id }
+        val wanted = ordered.distinct().mapNotNull { byId[it] }
+        if (wanted.size < 2) return tabs
+        val wantedIds = wanted.map { it.id }.toSet()
+        val slots = tabs.indices.filter { tabs[it].id in wantedIds }
+        val result = tabs.toMutableList()
+        slots.forEachIndexed { n, slot -> result[slot] = wanted[n] }
+        return if (result == tabs) tabs else normalize(result)
+    }
+
+    /**
      * Drag to reorder inside a workspace: [id] takes the place of [targetId] (the tab under the finger). A tab never
      * crosses the border between pinned and unpinned tabs; a different workspace or an unknown id changes nothing.
      */

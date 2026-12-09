@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.start
 
+import androidx.compose.ui.draw.clip
 import com.voluene.monobrowser.ui.common.handCursor
 import com.voluene.monobrowser.ui.common.mouseButtons
 import com.voluene.monobrowser.ui.common.cutoutPadding
@@ -244,7 +245,7 @@ private fun ColumnScope.StartSections(
             if (bookmarks.anyBookmarks) {
                 Text(
                     stringResource(R.string.start_pick_bookmarks), color = fg.copy(alpha = 0.7f), fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 24.dp).fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape)
+                    modifier = Modifier.padding(top = 24.dp).fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).border(1.dp, fg.copy(alpha = 0.25f), com.voluene.monobrowser.ui.theme.MonoShape.medium)
                         .background(bg.copy(alpha = 0.6f)).clickable(role = Role.Button, onClick = onPickBookmarks).padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             }
@@ -296,7 +297,7 @@ private fun ColumnScope.StartSections(
 
     if (readingList.isNotEmpty()) {
         SectionTitle(stringResource(R.string.reading_list), fg)
-        Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+        Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).border(1.dp, fg.copy(alpha = 0.25f), com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg.copy(alpha = 0.7f))) {
             readingList.take(MAX_RECENT).forEachIndexed { index, item ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
                 Column(Modifier.fillMaxWidth().clickable { onOpenSaved(item) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -319,7 +320,7 @@ private fun ColumnScope.StartSections(
 
     if (recentlyClosed.isNotEmpty()) {
         SectionTitle(stringResource(R.string.start_recently_closed), fg)
-        Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+        Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).border(1.dp, fg.copy(alpha = 0.25f), com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg.copy(alpha = 0.7f))) {
             recentlyClosed.take(MAX_RECENT).forEachIndexed { index, closed ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
                 Column(
@@ -369,7 +370,7 @@ private fun Clock(fg: Color, big: Boolean = false) {
 private fun SearchField(fg: Color, onSearch: () -> Unit, modifier: Modifier = Modifier) {
     val hint = stringResource(R.string.address_hint)
     Row(
-        modifier.fillMaxWidth().heightIn(min = 52.dp).border(2.dp, fg, RectangleShape)
+        modifier.fillMaxWidth().heightIn(min = 52.dp).border(2.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .clickable(onClickLabel = hint, role = Role.Button, onClick = onSearch).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -409,7 +410,7 @@ private fun StartHeaderRow(header: StartHeader, fg: Color, onSearch: () -> Unit,
         val tabsLabel = stringResource(R.string.action_tabs, header.tabCount)
         Box(
             // Like the bar's counter: 32 dp square that widens with a large font.
-            Modifier.padding(start = 12.dp, end = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, RectangleShape)
+            Modifier.padding(start = 12.dp, end = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                 .mouseButtons(onSecondary = header.onNewTab)
                 .combinedClickable(
                     onClickLabel = tabsLabel, onLongClickLabel = stringResource(R.string.tab_new),
@@ -435,7 +436,7 @@ private fun Divider(fg: Color) = Box(Modifier.fillMaxWidth().height(1.dp).backgr
 @Composable
 private fun QuickSettings(q: StartQuick, fg: Color, bg: Color) {
     SectionTitle(stringResource(R.string.start_quick_settings), fg, topPadding = 40.dp)
-    Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+    Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).border(1.dp, fg.copy(alpha = 0.25f), com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg.copy(alpha = 0.7f))) {
         QuickSwitch(stringResource(R.string.settings_adblock), q.adblock, q.onAdblock, fg)
         Divider(fg)
         QuickSwitch(stringResource(R.string.settings_https_only), q.httpsOnly, q.onHttpsOnly, fg)
@@ -495,7 +496,7 @@ private fun Stats(stats: StartStats, fg: Color, bg: Color) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     val b = stats.blocks
     SectionTitle(stringResource(R.string.start_stats), fg, topPadding = 32.dp)
-    Column(Modifier.fillMaxWidth().border(1.dp, fg.copy(alpha = 0.25f), RectangleShape).background(bg.copy(alpha = 0.7f))) {
+    Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).border(1.dp, fg.copy(alpha = 0.25f), com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg.copy(alpha = 0.7f))) {
         StatRow(stringResource(R.string.start_stat_pages_today), stats.pagesToday?.let { StatsFormat.count(it.toLong(), locale) } ?: DASH, fg)
         Divider(fg)
         StatRow(
@@ -621,7 +622,7 @@ private fun TileGrid(tiles: List<StartTile>, columns: Int, fg: Color, bg: Color,
                         val filled = tile.kind == TileKind.PINNED
                         // A constant square: the icon appears in it without moving anything (letters meanwhile).
                         Box(
-                            Modifier.fillMaxWidth().aspectRatio(1f).background(if (filled) fg else bg).border(1.dp, fg, RectangleShape),
+                            Modifier.fillMaxWidth().aspectRatio(1f).clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(if (filled) fg else bg).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium),
                             contentAlignment = Alignment.Center,
                         ) {
                             val icon = if (tile.host != null && icons.show) rememberFavicon(icons.store, tile.host) else null

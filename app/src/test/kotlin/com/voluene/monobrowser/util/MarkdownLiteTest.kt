@@ -99,4 +99,11 @@ class MarkdownLiteTest {
         assertEquals(emptyList<MdBlock>(), MarkdownLite.parse(""))
         assertFalse(MarkdownLite.parse("   \n\n").isNotEmpty())
     }
+
+    @Test fun htmlCommentLinesAreNeverShown() {
+        val blocks = MarkdownLite.parse("# T\n\n<!-- monobrowser:highlights example.com/a -->\n\n> quote\n\n<!-- /monobrowser:highlights -->\n\ntext <!-- inline --> stays")
+        assertEquals(3, blocks.size)
+        assertTrue(blocks[1] is MdBlock.Quote)
+        assertTrue((blocks[2] as MdBlock.Paragraph).spans.joinToString("") { it.text }.contains("inline"))
+    }
 }

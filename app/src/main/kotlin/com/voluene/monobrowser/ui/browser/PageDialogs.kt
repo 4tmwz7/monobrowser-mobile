@@ -113,7 +113,7 @@ private fun PromptDialog(dialog: PageDialog.Prompt) {
                 val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
                 if (enter && event.type == KeyEventType.KeyDown) dialog.resolve(text.text)
                 enter
-            }.border(1.dp, scheme.outline, RectangleShape).padding(10.dp),
+            }.border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(10.dp),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MonoButton(stringResource(R.string.dialog_cancel), { dialog.resolve(null) }, Modifier.weight(1f))

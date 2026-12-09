@@ -44,7 +44,7 @@ fun GestureTips(modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TIPS.forEach { tip ->
             Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(32.dp).border(1.dp, fg, RectangleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(32.dp).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.small), contentAlignment = Alignment.Center) {
                     if (tip.icon != null) androidx.compose.material3.Icon(tip.icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
                     else Text(tip.glyph, color = fg, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 }

@@ -36,6 +36,8 @@ object MarkdownLite {
     private val ITALIC = Regex("(^|[^*\\w])\\*([^*\\n]+)\\*(?![*\\w])")
     private val SLOT = Regex("\u0000(\\d+)\u0000")
     private val FENCE = Regex("^\\s*```")
+    /** A line that is one HTML comment (the app's own markers, e.g. around highlights in a note): never shown. */
+    private val COMMENT_LINE = Regex("^\\s*<!--.*-->\\s*$")
     private val HEADING = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
     private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
     private val BULLET = Regex("^\\s*[-*+]\\s+(.*)$")
@@ -158,6 +160,7 @@ object MarkdownLite {
                 continue
             }
             if (line.isBlank()) { flushAll(); i++; continue }
+            if (COMMENT_LINE.matches(line)) { i++; continue }
             val heading = HEADING.find(line)
             if (heading != null) {
                 flushAll()

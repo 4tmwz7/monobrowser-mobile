@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.onboarding
 
+import androidx.compose.ui.draw.clip
 import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.maxWidth
 
@@ -185,7 +186,7 @@ private fun Choice(title: String, hint: String?, selected: Boolean, onClick: () 
     val scheme = MaterialTheme.colorScheme
     val bg = if (selected) scheme.onBackground else scheme.background
     val fg = if (selected) scheme.background else scheme.onBackground
-    Column(Modifier.fillMaxWidth().background(bg).border(2.dp, scheme.outline, RectangleShape).clickable(onClick = onClick).padding(14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg).border(2.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable(onClick = onClick).padding(14.dp)) {
         Text(title, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         if (hint != null) Text(hint, color = fg.copy(alpha = 0.75f), fontSize = 13.sp)
     }

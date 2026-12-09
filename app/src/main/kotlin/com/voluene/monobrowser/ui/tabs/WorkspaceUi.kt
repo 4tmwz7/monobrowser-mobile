@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.tabs
 
+import androidx.compose.ui.draw.clip
 import com.voluene.monobrowser.ui.common.handCursor
 import com.voluene.monobrowser.ui.common.mouseButtons
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -74,7 +75,7 @@ fun WorkspaceBar(
             val bg = if (selected) scheme.onBackground else scheme.background
             val fg = if (selected) scheme.background else scheme.onBackground
             Row(
-                Modifier.background(bg).border(1.dp, scheme.outline, RectangleShape)
+                Modifier.clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                     .mouseButtons(onSecondary = { onOptions(workspace.id) })
                     .combinedClickable(onClick = { onSwitch(workspace.id) }, onLongClick = { onOptions(workspace.id) }).handCursor()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -90,7 +91,7 @@ fun WorkspaceBar(
             }
         }
         Box(
-            Modifier.border(1.dp, scheme.outline, RectangleShape).clickable(onClick = onCreate).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable(onClick = onCreate).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
         ) { Text("+", color = scheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
     }
 }
@@ -119,8 +120,8 @@ fun WorkspaceEditorDialog(
             WorkspaceOps.ICONS.forEach { candidate ->
                 val chosen = candidate == icon
                 Box(
-                    Modifier.size(40.dp).background(if (chosen) scheme.onBackground else scheme.background)
-                        .border(1.dp, scheme.outline, RectangleShape).clickable { icon = candidate },
+                    Modifier.size(40.dp).clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(if (chosen) scheme.onBackground else scheme.background)
+                        .border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable { icon = candidate },
                     contentAlignment = Alignment.Center,
                 ) { Text(monoGlyph(candidate), color = if (chosen) scheme.background else scheme.onBackground, fontSize = 18.sp) }
             }

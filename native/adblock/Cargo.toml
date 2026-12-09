@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 # Default features include `single-thread` (Rc-based, Engine: !Sync). WebView calls us from many
 # IO threads, so it is disabled to make Engine Send + Sync.
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+base64 = "0.22"
 jni = "0.22"
 log = "0.4"
 serde_json = "1"

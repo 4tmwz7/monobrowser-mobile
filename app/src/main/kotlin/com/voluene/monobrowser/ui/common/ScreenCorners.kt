@@ -21,6 +21,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
+import com.voluene.monobrowser.ui.theme.LocalMonoShapes
+import com.voluene.monobrowser.ui.theme.ShapeSize
 
 /** One rounded corner of the display, in window pixels: the circle's centre and radius. */
 data class DisplayCorner(val centerX: Float, val centerY: Float, val radius: Float)
@@ -116,11 +118,21 @@ class ScreenAwareShape internal constructor(private val view: View, frozen: () -
      */
     private val isFrozen: () -> Boolean = frozen
 
-    /** Square unless a corner reaches into a rounded screen corner. */
+    /**
+     * "Rounded corners" setting: every corner is at least this round (px; 0 = off). Set from the composition
+     * ([rememberScreenAwareShape]) before [shape] is read, so it is a plain field.
+     */
+    internal var floorPx: Float = 0f
+
+    /** Square unless a corner reaches into a rounded screen corner (or the "Rounded corners" setting is on). */
     val shape: Shape
         get() = radii.let {
-            if (it.isSquare) RectangleShape
-            else AbsoluteRoundedCornerShape(CornerSize(it.topLeft), CornerSize(it.topRight), CornerSize(it.bottomRight), CornerSize(it.bottomLeft))
+            val floor = floorPx
+            if (it.isSquare && floor <= 0f) RectangleShape
+            else AbsoluteRoundedCornerShape(
+                CornerSize(maxOf(it.topLeft, floor)), CornerSize(maxOf(it.topRight, floor)),
+                CornerSize(maxOf(it.bottomRight, floor)), CornerSize(maxOf(it.bottomLeft, floor)),
+            )
         }
 
     /** Put it before the background/border/clip that use [shape]. */
@@ -184,7 +196,11 @@ private fun inMotion(bounds: androidx.compose.ui.geometry.Rect, size: androidx.c
     kotlin.math.abs(bounds.width - size.width) > 1f || kotlin.math.abs(bounds.height - size.height) > 1f
 
 @Composable
-fun rememberScreenAwareShape(frozen: () -> Boolean = { false }): ScreenAwareShape {
+fun rememberScreenAwareShape(frozen: () -> Boolean = { false }, size: ShapeSize = ShapeSize.Medium): ScreenAwareShape {
     val view = LocalView.current
-    return remember(view) { ScreenAwareShape(view, frozen) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val shapes = LocalMonoShapes.current
+    return remember(view) { ScreenAwareShape(view, frozen) }.also {
+        it.floorPx = if (shapes.rounded) with(density) { shapes.radius(size).toPx() } else 0f
+    }
 }

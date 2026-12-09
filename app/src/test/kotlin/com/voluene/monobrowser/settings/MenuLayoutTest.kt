@@ -41,7 +41,7 @@ class MenuLayoutTest {
         assertEquals(MenuId.entries.indexOf(MenuId.SETTINGS) - 2, order.indexOf(MenuId.SETTINGS))
         assertEquals(MenuId.NEW_TAB.name, MenuLayout.move(emptyList(), MenuId.NEW_TAB, -5).first())
         assertEquals(MenuId.NEW_TAB.name, MenuLayout.move(emptyList(), MenuId.NEW_TAB, -1).first())
-        assertEquals(MenuId.PAGE_THEME.name, MenuLayout.move(emptyList(), MenuId.PAGE_THEME, 5).last())
+        assertEquals(MenuId.PAGE_THEME.name, MenuLayout.move(emptyList(), MenuId.PAGE_THEME, MenuId.entries.size).last())
     }
 
     @Test fun settingsCodecKeepsTheFields() {

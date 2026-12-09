@@ -67,7 +67,12 @@ data class AppSettings(
     val tabBar: TabBarMode = TabBarMode.TOP,
     /** The side list is folded to an icon rail (remembered). */
     val tabSideCollapsed: Boolean = false,
+    /** "default", a preset id or "custom" (then [customTheme] is the user's own colours; see [CustomThemes]). */
     val themeId: String = Themes.DEFAULT_ID,
+    /** The user's own theme colours (desktop format); kept when another theme is selected, so switching back loses nothing. */
+    val customTheme: CustomTheme? = null,
+    /** Rounded corners on the UI surfaces, matched to the screen's corners (default: strictly rectangular; see `MonoShapes`). */
+    val roundedCorners: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Light/dark of web pages (`prefers-color-scheme`), independent of the browser UI [themeMode]; per-site overrides win. */
     val pageThemeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -144,8 +149,29 @@ data class AppSettings(
     val privateClearShared: Boolean = false,
     /** Userscripts may also run in private tabs (each script's own switch still applies). */
     val userscriptsInPrivate: Boolean = false,
+    /** On-device AI (summary, questions about a page; Gemini Nano through AICore). On by default; only offered where the phone supports it. */
+    val aiEnabled: Boolean = true,
     /** Extra filter lists (https URLs) downloaded and updated with the built-in ones. */
     val customFilterLists: List<String> = emptyList(),
+    /** Pages report their data, CPU and media use to the app (estimates of what each tab costs; see `cost/`). */
+    val pageCostEnabled: Boolean = true,
+    /** Hidden tabs that keep the CPU busy get their timers slowed down (needs [pageCostEnabled]). */
+    val throttleBackgroundTabs: Boolean = true,
+    /**
+     * Separate identity per site: every site (registrable domain, or a group of linked sites) gets a WebView profile of
+     * its own, so cookies and storage are not shared between sites. Needs a WebView with profiles; can sign you out.
+     */
+    val siteIsolation: Boolean = false,
+    /** The user's groups of sites that share one identity (site keys; see `IdentityGroups`), on top of the built-in ones. */
+    val identityLinks: List<List<String>> = emptyList(),
+    /** Site profiles not used for this many days are deleted (one of [IDENTITY_KEEP_DAYS]; 0 = never). */
+    val identityKeepDays: Int = 30,
+    /** At most this many site profiles are kept; the least recently used go first (one of [IDENTITY_MAX_PROFILES]). */
+    val identityMaxProfiles: Int = 24,
+    /** Fingerprint randomization (noise on canvas / WebGL / audio readbacks); null = not chosen: follows [siteIsolation]. */
+    val fingerprintRandomization: Boolean? = null,
+    /** Sites (site keys) the fingerprint randomization leaves alone. */
+    val fingerprintExceptions: List<String> = emptyList(),
 ) {
     /** Template (`{query}`) used by the address bar for text that is not a URL. */
     val searchTemplate: String
@@ -168,6 +194,9 @@ data class AppSettings(
         const val MAX_PINNED = 12
         val PRIVATE_LOCK_DELAYS = listOf(0, 60, 300, 900)
         const val MAX_FILTER_LISTS = 20
+        val IDENTITY_KEEP_DAYS = listOf(7, 30, 90, 0)
+        val IDENTITY_MAX_PROFILES = listOf(8, 16, 24, 48)
+        const val MAX_FINGERPRINT_EXCEPTIONS = 200
     }
 }
 
@@ -214,10 +243,16 @@ object SettingsCodec {
     fun sanitize(s: AppSettings): AppSettings {
         val custom = s.customSearchUrl.trim().takeIf(::isValidSearchUrl) ?: AppSettings.DEFAULT_CUSTOM_SEARCH_URL
         val home = s.homepageUrl.trim().takeIf(::isValidHomepage).orEmpty()
+        val customTheme = s.customTheme?.let(CustomThemes::sanitize)
         return s.copy(
             customSearchUrl = custom,
             homepageUrl = home,
-            themeId = if (Themes.isKnown(s.themeId)) s.themeId else Themes.DEFAULT_ID,
+            customTheme = customTheme,
+            themeId = when {
+                s.themeId == CustomThemes.ID -> if (customTheme != null) CustomThemes.ID else Themes.DEFAULT_ID
+                Themes.isKnown(s.themeId) -> s.themeId
+                else -> Themes.DEFAULT_ID
+            },
             // A custom engine is only usable with a valid URL; the stored value is already validated above,
             // but if the user never configured one the default engine is safer than example.com.
             searchEngine = if (s.searchEngine == SearchEngine.CUSTOM && custom == AppSettings.DEFAULT_CUSTOM_SEARCH_URL) SearchEngine.GOOGLE else s.searchEngine,
@@ -234,6 +269,11 @@ object SettingsCodec {
             clearOnExit = ClearOnExit.ids(ClearOnExit.parse(s.clearOnExit)),
             privateLockDelaySec = s.privateLockDelaySec.takeIf { it in AppSettings.PRIVATE_LOCK_DELAYS } ?: 60,
             customFilterLists = s.customFilterLists.map { it.trim() }.filter(::isValidFilterListUrl).distinct().take(AppSettings.MAX_FILTER_LISTS),
+            identityLinks = com.voluene.monobrowser.browser.IdentityGroups.sanitizeLinks(s.identityLinks),
+            identityKeepDays = s.identityKeepDays.takeIf { it in AppSettings.IDENTITY_KEEP_DAYS } ?: 30,
+            identityMaxProfiles = s.identityMaxProfiles.takeIf { it in AppSettings.IDENTITY_MAX_PROFILES } ?: 24,
+            fingerprintExceptions = s.fingerprintExceptions.mapNotNull { com.voluene.monobrowser.browser.SiteKey.ofInput(it) }.distinct()
+                .take(AppSettings.MAX_FINGERPRINT_EXCEPTIONS),
             hiddenTopSites = s.hiddenTopSites.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
                 .takeLast(AppSettings.MAX_HIDDEN_TOP_SITES),
         )

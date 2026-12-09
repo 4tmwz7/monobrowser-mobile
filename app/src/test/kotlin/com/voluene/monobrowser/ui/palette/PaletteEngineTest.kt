@@ -34,6 +34,22 @@ class PaletteEngineTest {
         assertTrue((search("https://a.com/x").first() as PaletteResult.Go).let { !it.isSearch })
     }
 
+    @Test fun internalAddressesAreNeverSearches() {
+        val exact = search("monobrowser://settings").first() as PaletteResult.Go
+        assertFalse(exact.isSearch)
+        assertEquals("monobrowser://settings", exact.input)
+        // A prefix: Enter opens the first matching page, the others follow as further Go rows.
+        val prefix = search("monobrowser://h").filterIsInstance<PaletteResult.Go>()
+        assertEquals(listOf("monobrowser://history"), prefix.map { it.input })
+        val all = search("monobrowser:").filterIsInstance<PaletteResult.Go>()
+        assertEquals(com.voluene.monobrowser.browser.InternalPage.entries.map { it.address }, all.map { it.input })
+        assertTrue(all.none { it.isSearch })
+        // Unknown name: the typed text stays the Go row (the app answers with a message), still no search.
+        val unknown = search("monobrowser://nope").first() as PaletteResult.Go
+        assertFalse(unknown.isSearch)
+        assertFalse(PaletteEngine.isSearchInput("monobrowser://nope"))
+    }
+
     @Test fun emptyQueryHasNoGoRowAndListsTabsRecentPagesAndActions() {
         val r = search("")
         assertTrue(r.none { it is PaletteResult.Go })

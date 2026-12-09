@@ -77,6 +77,9 @@ class PageMenuTest {
     @Test fun privateTabsNeverOfferNotes() {
         assertFalse(PageMenuAction.ADD_TO_NOTE in PageMenuLogic.pageActions(isWeb = true, isPrivate = true))
         assertFalse(PageMenuAction.ADD_SELECTION_TO_NOTE in PageMenuLogic.selectionActions("text", isWeb = true, isPrivate = true))
+        // Highlights of a private tab stay in memory, so they are still offered.
+        assertTrue(PageMenuAction.HIGHLIGHT_SELECTION in PageMenuLogic.selectionActions("text", isWeb = true, isPrivate = true))
+        assertFalse(PageMenuAction.HIGHLIGHT_SELECTION in PageMenuLogic.selectionActions("text", isWeb = false, isPrivate = false))
     }
 
     @Test fun nonWebPagesGetTheBasicsOnly() {
@@ -89,7 +92,11 @@ class PageMenuTest {
     @Test fun selectionEntriesOfferLinkOnlyForAddresses() {
         val plain = PageMenuLogic.selectionActions("two words", true, false)
         assertEquals(
-            listOf(PageMenuAction.COPY_SELECTION, PageMenuAction.SEARCH_SELECTION, PageMenuAction.READ_SELECTION, PageMenuAction.ADD_SELECTION_TO_NOTE), plain,
+            listOf(
+                PageMenuAction.COPY_SELECTION, PageMenuAction.SEARCH_SELECTION, PageMenuAction.READ_SELECTION,
+                PageMenuAction.HIGHLIGHT_SELECTION, PageMenuAction.ADD_SELECTION_TO_NOTE,
+            ),
+            plain,
         )
         val url = PageMenuLogic.selectionActions("https://example.com/x", true, false)
         assertEquals(PageMenuAction.OPEN_SELECTION_LINK, url[2])

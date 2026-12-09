@@ -78,20 +78,26 @@ class RustAdBlocker internal constructor(
 
     internal fun start() = manager.start()
 
-    override fun shouldBlock(url: String, sourceUrl: String?, resourceType: ResourceType): Boolean {
-        if (!enabled) return false
-        val e = engine ?: return false
-        if (!url.startsWith("http", ignoreCase = true) && !url.startsWith("ws", ignoreCase = true)) return false
-        if (exceptions.contains(sourceUrl)) return false
-        val hit = try {
-            e.check(url, sourceUrl.orEmpty(), ResourceTypes.engineName(resourceType))
+    override fun shouldBlock(url: String, sourceUrl: String?, resourceType: ResourceType): Boolean =
+        decide(url, sourceUrl, resourceType) !is BlockDecision.Allow
+
+    override fun decide(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision {
+        if (!enabled) return BlockDecision.Allow
+        val e = engine ?: return BlockDecision.Allow
+        if (!url.startsWith("http", ignoreCase = true) && !url.startsWith("ws", ignoreCase = true)) return BlockDecision.Allow
+        if (exceptions.contains(sourceUrl)) return BlockDecision.Allow
+        val decision = try {
+            NativeVerdict.parse(e.check(url, sourceUrl.orEmpty(), ResourceTypes.engineName(resourceType)))
         } catch (t: Throwable) {
             Log.e(NativeAdblock.TAG, "check failed", t)
-            false
+            BlockDecision.Allow
         }
         // Debug builds only: in release this ran (string building + a logcat write) for every blocked request.
-        if (hit && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "blocked #${blocked.incrementAndGet()} [${resourceType.name}] $url")
-        return hit
+        if (decision !is BlockDecision.Allow && com.voluene.monobrowser.BuildConfig.DEBUG) {
+            val what = if (decision is BlockDecision.Redirect) "redirected to ${decision.mimeType}" else "blocked"
+            Log.d(NativeAdblock.TAG, "$what #${blocked.incrementAndGet()} [${resourceType.name}] $url")
+        }
+        return decision
     }
 
     override fun isEnabledFor(host: String?): Boolean = enabled && !exceptions.contains(host)
@@ -107,6 +113,17 @@ class RustAdBlocker internal constructor(
         }
     }
 
+    override fun injectedScript(pageUrl: String): String? {
+        if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl))) return null
+        val e = engine ?: return null
+        return try {
+            e.injectedScript(pageUrl).ifEmpty { null }
+        } catch (t: Throwable) {
+            Log.e(NativeAdblock.TAG, "scriptlets failed", t)
+            null
+        }
+    }
+
     override val cosmeticAtDocumentStart: Boolean get() = documentStartScript
 
     /**
@@ -116,7 +133,7 @@ class RustAdBlocker internal constructor(
      */
     override fun attach(webView: WebView) {
         if (NativeAdblock.failed) return
-        webView.addJavascriptInterface(Bridge(), CosmeticScript.BRIDGE_NAME)
+        webView.addJavascriptInterface(Bridge(java.lang.ref.WeakReference(webView)), CosmeticScript.BRIDGE_NAME)
         if (com.voluene.monobrowser.browser.WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScript.DOCUMENT_START, setOf("*")) }
                 .onSuccess { documentStartScript = true }
@@ -124,7 +141,30 @@ class RustAdBlocker internal constructor(
     }
 
     /** Exposed to page JS as `window.MonoAdblock`; pure functions of the page URL, no side effects. */
-    private inner class Bridge {
+    private inner class Bridge(private val webView: java.lang.ref.WeakReference<WebView>) {
+        /** Scriptlets for a page / frame URL; the document-start script runs them before any page script. */
+        @JavascriptInterface
+        fun injectedScript(pageUrl: String?): String {
+            val js = pageUrl?.let { this@RustAdBlocker.injectedScript(it) }.orEmpty()
+            if (js.isNotEmpty()) Log.d(NativeAdblock.TAG, "scriptlets ${js.length} chars for $pageUrl")
+            return js
+        }
+
+        /**
+         * The page's CSP forbids `eval`, so the document-start script could not run the scriptlets itself. The main
+         * frame gets them from here instead: `evaluateJavascript` is not subject to the page's CSP, but it runs a
+         * moment later than a document-start script (the first page scripts may already have run).
+         */
+        @JavascriptInterface
+        fun scriptletsRefused() {
+            val view = webView.get() ?: return
+            view.post {
+                val url = view.url ?: return@post
+                val js = this@RustAdBlocker.injectedScript(url) ?: return@post
+                view.evaluateJavascript(CosmeticScript.wrapScriptlets(js), null)
+            }
+        }
+
         @JavascriptInterface
         fun cosmeticCss(pageUrl: String?): String {
             val css = pageUrl?.let { this@RustAdBlocker.cosmeticCss(it) }.orEmpty()

@@ -88,7 +88,7 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
             MonoButton(stringResource(R.string.history_clear_all), { confirmClear = true }, Modifier.padding(end = 8.dp), enabled = !entries.isNullOrEmpty())
         },
     ) {
-        Box(Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 40.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 40.dp).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 value = query,
                 onValueChange = { query = it },

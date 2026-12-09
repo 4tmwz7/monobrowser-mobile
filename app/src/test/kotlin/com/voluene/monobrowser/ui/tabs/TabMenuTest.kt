@@ -51,4 +51,18 @@ class TabMenuTest {
         assertEquals(listOf("work", "play"), items.filter { it.kind == TabMenuKind.MOVE_TO_WORKSPACE }.map { it.workspaceId })
         assertEquals(TabMenuKind.CLOSE, items.last().kind)
     }
+
+    @Test fun devicesRowsComeBeforeMovingAndClosing() {
+        val send = com.voluene.monobrowser.handoff.DevicesEntry(com.voluene.monobrowser.handoff.DevicesAction.SEND, "a", "Phone")
+        val items = tabMenuItems(Tab(2), 1, emptySet(), null, false, listOf("main", "work"), listOf(send))
+        assertEquals(
+            listOf(TabMenuKind.PIN, TabMenuKind.NEVER_SLEEP_OFF, TabMenuKind.DEVICE, TabMenuKind.MOVE_TO_WORKSPACE, TabMenuKind.CLOSE),
+            items.map { it.kind },
+        )
+        assertEquals(send, items.first { it.kind == TabMenuKind.DEVICE }.device)
+    }
+
+    @Test fun noDevicesRowsByDefault() {
+        assertFalse(TabMenuKind.DEVICE in kinds(Tab(2)))
+    }
 }

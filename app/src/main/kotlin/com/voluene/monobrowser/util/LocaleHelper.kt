@@ -31,6 +31,9 @@ object LocaleHelper {
         cached = language
     }
 
+    /** Locale of [language]: its own, or [system] for [AppLanguage.SYSTEM]. Pure. */
+    fun localeFor(language: AppLanguage, system: Locale): Locale = language.tag?.let(Locale::forLanguageTag) ?: system
+
     /** Pre-33 fallback; on 33+ the platform already applies the app locale, so [base] is returned unchanged. */
     fun wrap(base: Context): Context {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return base
@@ -41,6 +44,31 @@ object LocaleHelper {
         config.setLocale(locale)
         return base.createConfigurationContext(config)
     }
+
+    private class Localized(val base: Context, val language: AppLanguage, val context: Context)
+
+    @Volatile private var localizedCache: Localized? = null
+
+    /**
+     * [base] (the Application) with the app's language as it is NOW. The Application's own resources keep the language the
+     * process started with (pre-13 only [wrap] at launch applies it), so strings made from it (toasts, messages, the
+     * error pages written into WebView) came out in the old language until the process restarted. 33+ already
+     * follows the platform's app locale, so [base] is returned unchanged. The wrapper is reused until the language changes.
+     */
+    fun localized(base: Context): Context {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return base
+        val language = savedLanguage(base)
+        localizedCache?.takeIf { it.base === base && it.language == language }?.let { return it.context }
+        val locale = localeFor(language, android.content.res.Resources.getSystem().configuration.locales[0])
+        val config = Configuration(base.resources.configuration)
+        config.setLocale(locale)
+        val context = base.createConfigurationContext(config)
+        localizedCache = Localized(base, language, context)
+        return context
+    }
+
+    /** Language code of [context]'s resources (what a generated page declares in `<html lang>`). */
+    fun languageOf(context: Context): String = context.resources.configuration.locales[0].language
 
     /**
      * Applies [language] after the user changed it. Returns true when the caller must recreate its Activity

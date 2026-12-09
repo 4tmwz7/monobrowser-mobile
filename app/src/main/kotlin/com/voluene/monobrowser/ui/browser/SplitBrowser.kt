@@ -267,7 +267,7 @@ internal fun PaneBar(
                         BarButton(MenuIcons.Swap, R.string.split_swap, true, fg, true, onClick = shared.onSwap)
                         val tabsLabel = stringResource(R.string.action_tabs, shared.tabCount)
                         Box(
-                            Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, RectangleShape)
+                            Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                                 .mouseButtons(onSecondary = shared.onNewTab)
                                 .combinedClickable(
                                     onClickLabel = tabsLabel, onLongClickLabel = stringResource(R.string.tab_new),
@@ -306,7 +306,7 @@ private fun PaneAddress(
     val shown = if (UrlUtils.isAboutBlankUrl(tab.url)) "" else UrlUtils.displayUrl(tab.url)
     val searchLabel = stringResource(R.string.address_hint)
     Row(
-        modifier.heightIn(min = 36.dp).border(if (focused) 2.dp else 1.dp, fg, RectangleShape)
+        modifier.heightIn(min = 36.dp).border(if (focused) 2.dp else 1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .mouseButtons(onSecondary = calls.onAddressLongPress)
             .combinedClickable(
                 onClickLabel = searchLabel,

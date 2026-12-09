@@ -4,7 +4,7 @@
 //! called while another call on the same handle is in flight (read/write lock). `MonoEngine` is
 //! `Send + Sync` (adblock built without `single-thread`), so concurrent `check` calls are fine.
 
-use crate::engine::MonoEngine;
+use crate::engine::{MonoEngine, Verdict};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong};
@@ -106,6 +106,9 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
 }
 
 /// `request_type`: script, image, stylesheet, xhr, sub_frame, document, font, media, other, ...
+///
+/// Returns `null` to let the request through, `""` to block it, or a `data:<mime>;base64,<content>` URL
+/// (a redirect resource) to answer it with.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_nativeCheck<'l>(
     mut env: EnvUnowned<'l>,
@@ -114,13 +117,35 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     url: JString<'l>,
     source_url: JString<'l>,
     request_type: JString<'l>,
-) -> jboolean {
-    env.with_env(|env| -> JniResult<jboolean> {
-        let Some(engine) = engine_ref(handle) else { return Ok(false) };
+) -> JString<'l> {
+    env.with_env(|env| -> JniResult<JString<'l>> {
+        let Some(engine) = engine_ref(handle) else { return Ok(JString::null()) };
         let url = jstr(env, &url)?;
         let source = jstr(env, &source_url)?;
         let ty = jstr(env, &request_type)?;
-        Ok(engine.check(&url, &source, &ty))
+        match engine.verdict(&url, &source, &ty) {
+            Verdict::Allow => Ok(JString::null()),
+            Verdict::Block => JString::from_str(env, ""),
+            Verdict::Redirect(data_url) => JString::from_str(env, data_url),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Scriptlets (`##+js(...)`) for a page or frame URL as one JavaScript source ("" when none).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_nativeInjectedScript<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    handle: jlong,
+    page_url: JString<'l>,
+) -> JString<'l> {
+    env.with_env(|env| -> JniResult<JString<'l>> {
+        let script = match engine_ref(handle) {
+            Some(e) => e.injected_script(&jstr(env, &page_url)?),
+            None => String::new(),
+        };
+        JString::from_str(env, script)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

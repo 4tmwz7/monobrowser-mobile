@@ -33,4 +33,14 @@ class SettingsStructureTest {
         assertEquals(SettingsCategory.PRIVACY, SettingsStructure.categoryOf(SettingsItem.ADBLOCK_WIFI_ONLY))
         assertEquals(SettingsCategory.ABOUT, SettingsStructure.categoryOf(SettingsItem.UPDATE_CHECK_NOW))
     }
+
+    @Test fun devicesHaveTheirOwnCategoryAfterSync() {
+        val categories = SettingsStructure.categories
+        assertEquals(categories.indexOf(SettingsCategory.SYNC) + 1, categories.indexOf(SettingsCategory.DEVICES))
+        assertEquals(
+            listOf(SettingsItem.DEVICES_ENABLE, SettingsItem.DEVICES_NAME, SettingsItem.DEVICES_PAIR, SettingsItem.DEVICES_LIST),
+            SettingsStructure.items(SettingsCategory.DEVICES),
+        )
+        assertEquals(SettingsCategory.DEVICES, SettingsStructure.categoryOf(SettingsItem.DEVICES_PAIR))
+    }
 }

@@ -175,7 +175,7 @@ fun PaletteScreen(
             IconButton(onClick = onDismiss) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_close), tint = scheme.onBackground)
             }
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BasicTextField(
                     value = field,
                     onValueChange = { field = it },

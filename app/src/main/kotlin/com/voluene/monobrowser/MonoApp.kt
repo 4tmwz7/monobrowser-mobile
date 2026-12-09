@@ -43,6 +43,17 @@ class MonoApp : Application() {
         com.voluene.monobrowser.adblock.BlockStats(java.io.File(filesDir, "block-stats.json"), persistScope)
     }
 
+    /** Per-site cost of pages (data, CPU, battery estimates) of normal tabs, kept 30 days (small file on the persist lane; not backed up). */
+    val siteCost: com.voluene.monobrowser.cost.SiteCostStore by lazy {
+        com.voluene.monobrowser.cost.SiteCostStore(java.io.File(java.io.File(filesDir, "cost"), "site-cost.json"), persistScope)
+    }
+
+    /**
+     * Handoff to paired devices and live co-browsing (Settings -> Devices): settings, pairing and connections live here, so
+     * they outlive the browser screen. Nothing listens on the network until the user turns the feature on.
+     */
+    val handoff: com.voluene.monobrowser.handoff.HandoffService by lazy { com.voluene.monobrowser.handoff.HandoffService(this) }
+
     /** Media playing in pages, for WebMediaService. */
     val webMedia: com.voluene.monobrowser.media.WebMediaHub by lazy { com.voluene.monobrowser.media.WebMediaHub(this) }
 
@@ -99,6 +110,7 @@ class MonoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this) // local file only, see Settings -> About
+        handoff.start() // brings the feature back only when the user left it on
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 liveActivities++

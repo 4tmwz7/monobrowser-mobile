@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.palette
 
+import com.voluene.monobrowser.browser.InternalPages
 import com.voluene.monobrowser.util.UrlUtils
 import java.text.Normalizer
 
@@ -14,6 +15,14 @@ enum class PaletteActionId {
     READER, DESKTOP_SITE, PRINT, TEXT_SIZE, READING_LIST, SAVE_FOR_LATER, TRANSLATE,
     /** Split view of two tabs: start (or open the partner), swap the panes, close it. */
     SPLIT_VIEW, SWAP_SPLIT, CLOSE_SPLIT,
+    /** On-device AI: summary of the page / questions about it. */
+    AI_SUMMARIZE, AI_ASK,
+    /** The browsing agent. */
+    AI_AGENT,
+    /** What each tab costs (battery, data, CPU). */
+    OPEN_COST,
+    /** Devices (handoff, live sharing); [PaletteAction.arg] = device id where one is named (see handoff/HandoffCapture.kt). */
+    DEVICES_SEND, DEVICES_CONTINUE, DEVICES_SHARE, DEVICES_PAIR, DEVICES_STOP, DEVICES_SETTINGS,
 }
 
 /** A command; [keywords] are extra search words (both languages, no diacritics needed), never shown. */
@@ -235,7 +244,7 @@ object PaletteEngine {
     fun isSearchInput(input: String): Boolean {
         val trimmed = input.trim()
         return !(UrlUtils.isHttpUrl(trimmed) || UrlUtils.isAboutBlankUrl(trimmed) || UrlUtils.looksLikeHost(trimmed) ||
-            UrlUtils.recoverEmbeddedUrl(trimmed) != null)
+            UrlUtils.recoverEmbeddedUrl(trimmed) != null || UrlUtils.isInternalSchemeInput(trimmed))
     }
 
     /**
@@ -255,7 +264,11 @@ object PaletteEngine {
         val out = ArrayList<PaletteResult>()
         if (trimmed.isNotEmpty()) {
             val isSearch = isSearchInput(trimmed)
-            out.add(PaletteResult.Go(trimmed, isSearch))
+            // monobrowser://...: the pages whose address starts with the text; Enter opens the first one.
+            val internal = InternalPages.suggest(trimmed).map { it.address }
+            val exact = internal.any { it.equals(trimmed.trimEnd('/'), ignoreCase = true) }
+            if (internal.isEmpty() || exact) out.add(PaletteResult.Go(trimmed, isSearch)) // exact or unknown address
+            internal.filter { !(exact && it.equals(trimmed.trimEnd('/'), ignoreCase = true)) }.forEach { out.add(PaletteResult.Go(it, false)) }
             // Engine suggestions only make sense for text that is going to be searched.
             if (isSearch) {
                 suggestions.filter { !it.equals(trimmed, ignoreCase = true) }.distinctBy { it.lowercase() }

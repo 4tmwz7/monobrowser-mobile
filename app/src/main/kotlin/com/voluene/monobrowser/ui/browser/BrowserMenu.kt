@@ -88,7 +88,7 @@ data class MenuEntry(
 fun BrowserMenu(entries: List<MenuEntry>, onDismiss: () -> Unit, header: String? = null, anchor: SheetAnchor = SheetAnchor.BOTTOM) {
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
-    val corners = rememberScreenAwareShape()
+    val corners = rememberScreenAwareShape(size = com.voluene.monobrowser.ui.theme.ShapeSize.Container)
     // A list menu is a narrow panel on wide windows (link menu, address menu, history steps).
     val maxWidth = minOf(rememberWindowClass().sheetMaxWidthDp, if (anchor.atTop) TOP_SHEET_MAX_DP else LIST_SHEET_MAX_DP)
     Scrim(onDismiss) {
@@ -175,7 +175,7 @@ fun BrowserMenuGrid(
 ) {
     val scheme = MaterialTheme.colorScheme
     // The sheet's bottom corners follow the screen's rounded corners.
-    val corners = rememberScreenAwareShape()
+    val corners = rememberScreenAwareShape(size = com.voluene.monobrowser.ui.theme.ShapeSize.Container)
     Scrim(onDismiss) {
         val modal = this
         Column(
@@ -200,7 +200,7 @@ fun BrowserMenuGrid(
                             Text(
                                 info.toggleLabel, color = scheme.onBackground.copy(alpha = if (info.toggleEnabled) 1f else 0.35f),
                                 fontSize = com.voluene.monobrowser.ui.common.cappedSp(13f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(13f), textAlign = TextAlign.Center,
-                                modifier = Modifier.widthIn(max = half).border(1.dp, scheme.outline, RectangleShape)
+                                modifier = Modifier.widthIn(max = half).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                                     .clickable(enabled = info.toggleEnabled) { onDismiss(); info.onToggle() }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
@@ -311,7 +311,7 @@ private fun ZoomRow(zoom: MenuZoom) {
 private fun ZoomButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.size(40.dp).border(1.dp, scheme.outline.copy(alpha = if (enabled) 1f else 0.4f), RectangleShape)
+        Modifier.size(40.dp).border(1.dp, scheme.outline.copy(alpha = if (enabled) 1f else 0.4f), com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = description, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,

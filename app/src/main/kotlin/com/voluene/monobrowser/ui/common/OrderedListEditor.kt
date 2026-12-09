@@ -87,7 +87,7 @@ fun OrderedListEditor(
 private fun MoveButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.padding(horizontal = 2.dp).size(44.dp).border(1.dp, scheme.outline.copy(alpha = if (enabled) 1f else 0.3f), RectangleShape)
+        Modifier.padding(horizontal = 2.dp).size(44.dp).border(1.dp, scheme.outline.copy(alpha = if (enabled) 1f else 0.3f), com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = label, tint = scheme.onBackground.copy(alpha = if (enabled) 1f else 0.3f)) }

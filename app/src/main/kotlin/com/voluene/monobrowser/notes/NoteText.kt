@@ -19,6 +19,7 @@ object NoteText {
         // Stops once the preview is full (runs on every keystroke, notes can be long).
         val out = StringBuilder()
         for (line in text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.drop(1)) {
+            if (COMMENT_LINE.matches(line)) continue
             if (out.isNotEmpty()) out.append(' ')
             out.append(line)
             if (out.length >= MAX_PREVIEW) break
@@ -93,6 +94,7 @@ object NoteText {
 
     private const val MAX_TAGS = 50
     private val TAG = Regex("(?:^|(?<=[\\s(\\[{,;]))#([\\p{L}\\p{N}][\\p{L}\\p{N}_/-]{0,49})")
+    private val COMMENT_LINE = Regex("^<!--.*-->$")
     private val INLINE_CODE = Regex("`[^`]*`")
     private val COMBINING = Regex("\\p{M}+")
     private val WHITESPACE = Regex("\\s+")

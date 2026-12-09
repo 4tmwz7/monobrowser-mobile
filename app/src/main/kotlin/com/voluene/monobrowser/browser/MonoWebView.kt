@@ -19,6 +19,15 @@ class MonoWebView(context: Context) : WebView(context) {
      */
     var keepPlayingInBackground: () -> Boolean = { false }
 
+    /** Extra entries of the text selection menu (see [SelectionMenu]); null = the system's menu only. */
+    internal var selectionMenu: SelectionMenu? = null
+
+    override fun startActionMode(callback: android.view.ActionMode.Callback?, type: Int): android.view.ActionMode? {
+        val extra = selectionMenu
+        if (callback == null || extra == null || type != android.view.ActionMode.TYPE_FLOATING) return super.startActionMode(callback, type)
+        return super.startActionMode(extra.wrap(callback), type)
+    }
+
     /** A second finger is (or was, [PINCH_SETTLE_MS] ago) on the page: scale changes now are the user's zoom. */
     private var pinching = false
     private var pinchEndedAt = 0L

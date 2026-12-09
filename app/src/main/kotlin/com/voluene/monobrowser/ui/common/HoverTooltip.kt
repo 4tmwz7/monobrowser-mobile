@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.common
 
+import com.voluene.monobrowser.ui.theme.MonoShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.hoverable
@@ -92,7 +93,7 @@ fun HoverTooltip(
                 }
             }
             Popup(popupPositionProvider = provider) {
-                Column(Modifier.widthIn(max = 360.dp).background(scheme.onBackground, RectangleShape).border(1.dp, scheme.background, RectangleShape).padding(horizontal = 8.dp, vertical = 5.dp)) {
+                Column(Modifier.widthIn(max = 360.dp).background(scheme.onBackground, MonoShape.small).border(1.dp, scheme.background, MonoShape.small).padding(horizontal = 8.dp, vertical = 5.dp)) {
                     Text(title, color = scheme.background, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotBlank()) {
                         Text(subtitle, color = scheme.background.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

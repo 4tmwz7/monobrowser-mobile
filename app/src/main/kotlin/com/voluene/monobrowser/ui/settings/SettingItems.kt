@@ -18,6 +18,7 @@ import com.voluene.monobrowser.search.SearchSuggestions
 import com.voluene.monobrowser.settings.AppLanguage
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.LinkLongPress
+import com.voluene.monobrowser.settings.CustomThemes
 import com.voluene.monobrowser.settings.NewTabPage
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsItem
@@ -44,6 +45,8 @@ internal class SettingsEnv(
     val showClearOnExit: () -> Unit,
     val showSyncSetup: () -> Unit,
     val showSyncStop: () -> Unit,
+    /** Opens the options of the paired device with this id (rename / forget). */
+    val showDevice: (String) -> Unit,
     val names: SettingsNames,
 ) {
     fun update(transform: (AppSettings) -> AppSettings) = manager.updateSettings(transform)
@@ -181,9 +184,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
 
         // ---- Appearance ----
         SettingsItem.THEME -> SettingRow(
-            stringResource(R.string.settings_theme), Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_default),
+            stringResource(R.string.settings_theme),
+            if (settings.themeId == CustomThemes.ID) stringResource(R.string.settings_theme_custom)
+            else Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_default),
             onClick = { env.open(Page.Theme) },
         )
+        SettingsItem.ROUNDED_CORNERS -> SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })
@@ -195,6 +201,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         // ---- Tabs and gestures ----
         SettingsItem.LINK_LONG_PRESS -> SettingRow(stringResource(R.string.settings_link_longpress), names.links[settings.linkLongPress], onClick = { env.showDialog("linkLongPress") })
         SettingsItem.GESTURE_TIPS -> SettingRow(stringResource(R.string.tips_title), stringResource(R.string.tips_hint), onClick = { env.open(Page.Tips) })
+        SettingsItem.PAGE_COST -> SettingRow(stringResource(R.string.cost_title), stringResource(R.string.settings_cost_hint), onClick = { env.open(Page.Cost) })
+        SettingsItem.PAGE_COST_MEASURE -> SwitchRow(stringResource(R.string.settings_cost_measure), stringResource(R.string.settings_cost_measure_hint), settings.pageCostEnabled) { v -> env.update { it.copy(pageCostEnabled = v) } }
+        SettingsItem.THROTTLE_BACKGROUND -> SettingRow(
+            stringResource(R.string.settings_throttle), stringResource(R.string.settings_throttle_hint), enabled = settings.pageCostEnabled,
+            onClick = { env.update { it.copy(throttleBackgroundTabs = !it.throttleBackgroundTabs) } },
+        ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.throttleBackgroundTabs && settings.pageCostEnabled, { v -> env.update { it.copy(throttleBackgroundTabs = v) } }) }
 
         // ---- Pages ----
         SettingsItem.PAGE_THEME -> SettingRow(stringResource(R.string.settings_page_theme), names.modes[settings.pageThemeMode], onClick = { env.showDialog("pageMode") })
@@ -229,6 +241,36 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
 
+        // ---- AI on this device ----
+        SettingsItem.AI_ENABLED -> SwitchRow(stringResource(R.string.settings_ai_enabled), stringResource(R.string.settings_ai_enabled_hint), settings.aiEnabled) { v ->
+            env.update { it.copy(aiEnabled = v) }
+            if (v) manager.refreshAiSupport(force = true)
+        }
+        SettingsItem.AI_STATUS -> if (settings.aiEnabled) {
+            val model by manager.aiModel.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(Unit) { manager.refreshAiModel() }
+            val downloadable = model.availability?.status == com.voluene.monobrowser.ai.ModelStatus.DOWNLOADABLE && !model.downloading
+            SettingRow(
+                stringResource(R.string.settings_ai_status),
+                com.voluene.monobrowser.ui.ai.modelStatusText(model),
+                onClick = if (downloadable) ({ manager.downloadAiModel() }) else if (model.downloading) null else ({ manager.refreshAiModel() }),
+            )
+        }
+        SettingsItem.AI_LANGUAGE -> if (settings.aiEnabled) {
+            val language = java.util.Locale.forLanguageTag(manager.aiLanguage).let { it.getDisplayLanguage(it).replaceFirstChar { c -> c.titlecase(it) } }
+            SettingRow(stringResource(R.string.settings_ai_language), stringResource(R.string.settings_ai_language_value, language))
+        }
+        SettingsItem.AI_DETAILS -> if (settings.aiEnabled) {
+            val details by manager.agentDetails.collectAsState()
+            val count = details.keys.size
+            SettingRow(
+                stringResource(R.string.settings_ai_details),
+                if (count > 0) stringResource(R.string.settings_ai_details_set, count) else stringResource(R.string.settings_ai_details_empty),
+                onClick = { env.showDialog("agentDetails") },
+            )
+        }
+        SettingsItem.AI_INFO -> SettingRow(stringResource(R.string.settings_ai_info), stringResource(R.string.settings_ai_info_text))
+
         // ---- Privacy and blocking ----
         SettingsItem.ADBLOCK -> SwitchRow(stringResource(R.string.settings_adblock), stringResource(R.string.settings_adblock_hint), settings.adblockEnabled) { v -> env.update { it.copy(adblockEnabled = v) } }
         SettingsItem.EXCEPTIONS -> {
@@ -241,6 +283,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.RESET_STATS -> {
             SettingRow(stringResource(R.string.settings_reset_stats), stringResource(R.string.settings_reset_stats_hint), onClick = { manager.resetBlockStats() })
         }
+        SettingsItem.PAGE_COST_RESET -> SettingRow(stringResource(R.string.settings_cost_reset), stringResource(R.string.settings_cost_reset_hint), onClick = { manager.resetPageCost() })
         SettingsItem.HTTPS_ONLY -> SwitchRow(stringResource(R.string.settings_https_only), stringResource(R.string.settings_https_only_hint), settings.httpsOnly) { v -> env.update { it.copy(httpsOnly = v) } }
         SettingsItem.CLEAR_ON_EXIT -> {
             val selection = com.voluene.monobrowser.settings.ClearOnExit.parse(settings.clearOnExit)
@@ -298,6 +341,52 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.PRIVATE_CLEAR_SHARED -> if (manager.privateTabsShareData) {
             SwitchRow(stringResource(R.string.settings_private_clear_shared), stringResource(R.string.settings_private_clear_shared_hint), settings.privateClearShared) { v -> env.update { it.copy(privateClearShared = v) } }
         }
+        SettingsItem.SITE_ISOLATION -> {
+            Section(stringResource(R.string.settings_section_identity))
+            val supported = manager.identitySupported
+            SettingRow(
+                stringResource(R.string.settings_site_isolation),
+                stringResource(if (supported) R.string.settings_site_isolation_hint else R.string.settings_site_isolation_unsupported),
+                enabled = supported, onClick = { env.update { it.copy(siteIsolation = !it.siteIsolation) } },
+            ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.siteIsolation && supported, { v -> env.update { it.copy(siteIsolation = v) } }) }
+        }
+        SettingsItem.IDENTITY_LINKS -> if (settings.siteIsolation && manager.identitySupported) {
+            SettingRow(
+                stringResource(R.string.settings_identity_links),
+                stringResource(R.string.settings_identity_links_summary, settings.identityLinks.size),
+                onClick = { env.open(Page.IdentityLinks) },
+            )
+        }
+        SettingsItem.IDENTITY_KEEP -> if (settings.siteIsolation && manager.identitySupported) {
+            SettingRow(stringResource(R.string.settings_identity_keep), identityKeepLabel(settings.identityKeepDays), onClick = { env.showDialog("identityKeep") })
+        }
+        SettingsItem.IDENTITY_MAX -> if (settings.siteIsolation && manager.identitySupported) {
+            SettingRow(stringResource(R.string.settings_identity_max), stringResource(R.string.settings_identity_count, settings.identityMaxProfiles), onClick = { env.showDialog("identityMax") })
+        }
+        SettingsItem.IDENTITY_CLEAR_ALL -> if (settings.siteIsolation && manager.identitySupported) {
+            SettingRow(
+                stringResource(R.string.settings_identity_clear_all),
+                stringResource(R.string.settings_identity_clear_all_hint, manager.identityProfileCount()),
+                onClick = { env.showDialog("identityClearAll") },
+            )
+        }
+        SettingsItem.FINGERPRINT -> {
+            val supported = manager.fingerprintSupported
+            // Unset follows site isolation; touching the switch makes it an explicit choice.
+            val on = (settings.fingerprintRandomization ?: settings.siteIsolation) && supported
+            SettingRow(
+                stringResource(R.string.settings_fingerprint),
+                stringResource(if (supported) R.string.settings_fingerprint_hint else R.string.settings_fingerprint_unsupported),
+                enabled = supported, onClick = { env.update { it.copy(fingerprintRandomization = !on) } },
+            ) { com.voluene.monobrowser.ui.common.MonoSwitch(on, { v -> env.update { it.copy(fingerprintRandomization = v) } }) }
+        }
+        SettingsItem.FINGERPRINT_EXCEPTIONS -> if ((settings.fingerprintRandomization ?: settings.siteIsolation) && manager.fingerprintSupported) {
+            SettingRow(
+                stringResource(R.string.settings_fingerprint_exceptions),
+                stringResource(R.string.settings_fingerprint_exceptions_count, settings.fingerprintExceptions.size),
+                onClick = { env.open(Page.FingerprintExceptions) },
+            )
+        }
         SettingsItem.ADBLOCK_CUSTOM -> SettingRow(
             stringResource(R.string.adblock_custom),
             stringResource(R.string.adblock_custom_summary, settings.customFilterLists.size),
@@ -309,6 +398,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.BACKUP -> SettingRow(stringResource(R.string.backup), stringResource(R.string.backup_hint), onClick = { env.open(Page.Backup) })
         SettingsItem.ADBLOCK_WIFI_ONLY -> SwitchRow(stringResource(R.string.adblock_wifi_only), stringResource(R.string.adblock_wifi_only_hint), settings.wifiOnlyListUpdates) { v -> env.update { it.copy(wifiOnlyListUpdates = v) } }
+
+        // ---- Devices ----
+        SettingsItem.DEVICES_ENABLE -> DevicesEnableRow(env)
+        SettingsItem.DEVICES_NAME -> DevicesNameRow(env)
+        SettingsItem.DEVICES_PAIR -> DevicesPairRow(env)
+        SettingsItem.DEVICES_LIST -> DevicesListRows(env)
 
         // ---- Sync ----
         SettingsItem.SYNC_SETUP -> if (settings.syncUri.isBlank()) {
@@ -456,3 +551,7 @@ internal fun privateLockDelayLabel(seconds: Int): String = stringResource(
         else -> R.string.private_lock_delay_60
     },
 )
+
+@Composable
+internal fun identityKeepLabel(days: Int): String =
+    if (days <= 0) stringResource(R.string.settings_identity_keep_never) else stringResource(R.string.settings_identity_keep_days, days)

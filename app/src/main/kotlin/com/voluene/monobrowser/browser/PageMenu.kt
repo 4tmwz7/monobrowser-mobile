@@ -54,7 +54,9 @@ data class PageMenuHit(
 /** The entries a page menu can have, in display order per kind. */
 enum class PageMenuAction {
     BACK, FORWARD, RELOAD, PRINT, TRANSLATE, READ_ALOUD, ADD_TO_NOTE, COPY_PAGE_LINK, PAGE_INFO, SELECT_ALL,
-    COPY_SELECTION, SEARCH_SELECTION, OPEN_SELECTION_LINK, READ_SELECTION, ADD_SELECTION_TO_NOTE,
+    COPY_SELECTION, SEARCH_SELECTION, OPEN_SELECTION_LINK, READ_SELECTION, HIGHLIGHT_SELECTION, ADD_SELECTION_TO_NOTE,
+    /** On-device AI (only offered where the phone supports it): summary of the page, questions about it. */
+    AI_SUMMARIZE, AI_ASK,
 }
 
 /** What a right click leads to. */
@@ -129,7 +131,7 @@ object PageMenuLogic {
     }
 
     /** The menu of an empty page area. [isWeb]: an http(s) page (a data / error page has no use for the rest). */
-    fun pageActions(isWeb: Boolean, isPrivate: Boolean): List<PageMenuAction> = buildList {
+    fun pageActions(isWeb: Boolean, isPrivate: Boolean, ai: Boolean = false): List<PageMenuAction> = buildList {
         add(PageMenuAction.BACK)
         add(PageMenuAction.FORWARD)
         add(PageMenuAction.RELOAD)
@@ -137,6 +139,10 @@ object PageMenuLogic {
             add(PageMenuAction.PRINT)
             add(PageMenuAction.TRANSLATE)
             add(PageMenuAction.READ_ALOUD)
+            if (ai) {
+                add(PageMenuAction.AI_SUMMARIZE)
+                add(PageMenuAction.AI_ASK)
+            }
             // Notes are on disk: never from a private tab.
             if (!isPrivate) add(PageMenuAction.ADD_TO_NOTE)
             add(PageMenuAction.COPY_PAGE_LINK)
@@ -151,6 +157,8 @@ object PageMenuLogic {
         add(PageMenuAction.SEARCH_SELECTION)
         if (DropIntake.linkIn(selection) != null) add(PageMenuAction.OPEN_SELECTION_LINK)
         add(PageMenuAction.READ_SELECTION)
+        // Highlights of private tabs live in memory only, so they are offered there too.
+        if (isWeb) add(PageMenuAction.HIGHLIGHT_SELECTION)
         if (isWeb && !isPrivate) add(PageMenuAction.ADD_SELECTION_TO_NOTE)
     }
 

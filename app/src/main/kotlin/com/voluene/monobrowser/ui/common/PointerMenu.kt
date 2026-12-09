@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.ui.common
 
+import com.voluene.monobrowser.ui.theme.MonoShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,7 +112,7 @@ fun PointerMenu(entries: List<MenuEntry>, anchor: PointerAnchor, onDismiss: () -
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         Column(
             Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = 340.dp)
-                .background(scheme.background).border(1.dp, scheme.onBackground, RectangleShape)
+                .clip(MonoShape.small).background(scheme.background).border(1.dp, scheme.onBackground, MonoShape.small)
                 .focusRequester(focus).focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent event.key in HANDLED_KEYS

@@ -25,14 +25,30 @@ fn add_lists<I: IntoIterator<Item = String>>(lists: I) -> FilterSet {
     set
 }
 
+/// What to do with a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Allow,
+    /// Answer with an empty response.
+    Block,
+    /// Answer with this resource (`$redirect` / `$redirect-rule`): a `data:<mime>;base64,<content>` URL.
+    Redirect(String),
+}
+
 pub struct MonoEngine {
     engine: Engine,
+}
+
+fn new_engine(set: FilterSet) -> Engine {
+    let mut engine = Engine::new_with_filter_set(set);
+    engine.use_resources(crate::resources::bundled());
+    engine
 }
 
 impl MonoEngine {
     /// Builds an engine from raw filter list texts (EasyList / uBlock syntax).
     pub fn from_list_texts<I: IntoIterator<Item = String>>(lists: I) -> Self {
-        Self { engine: Engine::new_with_filter_set(add_lists(lists)) }
+        Self { engine: new_engine(add_lists(lists)) }
     }
 
     /// Builds an engine from list files. Unreadable files are skipped; returns the engine and the
@@ -46,7 +62,7 @@ impl MonoEngine {
             }
         }
         let loaded = texts.len();
-        (Self { engine: Engine::new_with_filter_set(add_lists(texts)) }, loaded)
+        (Self { engine: new_engine(add_lists(texts)) }, loaded)
     }
 
     /// Serializes to `path` atomically (temp file + rename).
@@ -65,16 +81,36 @@ impl MonoEngine {
         let data = fs::read(path).map_err(|e| e.to_string())?;
         let mut engine = Engine::default();
         engine.deserialize(&data).map_err(|e| format!("{e:?}"))?;
+        // Resources are not part of the serialized form.
+        engine.use_resources(crate::resources::bundled());
         Ok(Self { engine })
     }
 
-    /// True when the request should be blocked. `@@` exceptions and `$important` are handled by
-    /// the engine; first/third-party is derived from `source_url` (the page URL).
+    /// True when the request should be blocked (or redirected). `@@` exceptions and `$important` are
+    /// handled by the engine; first/third-party is derived from `source_url` (the page URL).
     pub fn check(&self, url: &str, source_url: &str, request_type: &str) -> bool {
-        match Request::new(url, source_url, request_type, "GET") {
-            Ok(req) => self.engine.check_network_request(&req).should_block(),
-            Err(_) => false,
+        self.verdict(url, source_url, request_type) != Verdict::Allow
+    }
+
+    /// Like [`check`](Self::check), but a blocked request that has a `$redirect` / `$redirect-rule`
+    /// resource gets it as [`Verdict::Redirect`]. A redirect never applies to a request that is not
+    /// blocked (`redirect-rule` only rewrites what another rule blocks).
+    pub fn verdict(&self, url: &str, source_url: &str, request_type: &str) -> Verdict {
+        let Ok(req) = Request::new(url, source_url, request_type, "GET") else { return Verdict::Allow };
+        let result = self.engine.check_network_request(&req);
+        if !result.should_block() {
+            return Verdict::Allow;
         }
+        match result.redirect {
+            Some(data_url) => Verdict::Redirect(data_url),
+            None => Verdict::Block,
+        }
+    }
+
+    /// The scriptlets (`##+js(...)`) for a page (or frame) URL as one JavaScript source ("" when none).
+    /// Not wrapped: the caller runs it inside a function so its helper functions stay out of the page.
+    pub fn injected_script(&self, page_url: &str) -> String {
+        self.engine.url_cosmetic_resources(page_url).injected_script
     }
 
     /// Hostname-specific cosmetic CSS: one `display:none` rule per selector so a single invalid
@@ -329,6 +365,144 @@ example.com##.ad-banner
         let css = css_for(rules, "https://www.reddit.com/");
         eprintln!("has-in-style css: {css:?}");
         assert!(css.contains(":has(#data-protection-consent-sheet[open])"), "{css}");
+    }
+
+    fn script_for(rules: &str, url: &str) -> String {
+        MonoEngine::from_list_texts([rules.to_string()]).injected_script(url)
+    }
+
+    #[test]
+    fn scriptlet_is_injected_only_on_its_site() {
+        let rules = "example.com##+js(abort-on-property-read, adsbygoogle)\nexample.com##+js(set-constant, site.flag, true)\n##+js(set-constant, generic.flag, true)";
+        let script = script_for(rules, "https://www.example.com/page");
+        assert!(script.contains("abortOnPropertyRead(\"adsbygoogle\")"), "{script}");
+        assert!(script.contains("setConstant(\"site.flag\", \"true\")"), "{script}");
+        // Helpers and the scriptlet bodies come with it, before the invocations.
+        assert!(script.contains("function monoOnChain("), "{script}");
+        assert!(script.find("function abortOnPropertyRead").unwrap() < script.find("try {\nabortOnPropertyRead").unwrap());
+        let other = script_for(rules, "https://other.org/");
+        assert!(!other.contains("abortOnPropertyRead(\"adsbygoogle\")"), "{other}");
+        assert!(other.is_empty(), "{other}");
+        // A rule without a domain is not injected anywhere (the engine does not support generic scriptlets).
+        assert!(!script.contains("generic.flag"), "{script}");
+    }
+
+    #[test]
+    fn scriptlet_arguments_cannot_break_out_of_their_string() {
+        let script = script_for("example.com##+js(abort-on-property-read, \"x\\\"); alert(1); (\")", "https://example.com/");
+        // The whole argument stays one JSON string: the quote is escaped, the call is closed by the engine.
+        assert!(script.contains("abortOnPropertyRead(\"x\\\\\\\"); alert(1); (\")\n"), "{script}");
+    }
+
+    #[test]
+    fn scriptlet_exceptions_and_unknown_names() {
+        let rules = "example.com##+js(abort-on-property-read, a)\nexample.com#@#+js(abort-on-property-read, a)\nexample.com##+js(no-such-scriptlet, b)";
+        let script = script_for(rules, "https://example.com/");
+        assert!(!script.contains("no-such-scriptlet") && !script.contains("(\"b\")"), "{script}");
+        assert!(!script.contains("abortOnPropertyRead(\"a\")"), "{script}");
+    }
+
+    #[test]
+    fn every_scriptlet_alias_resolves() {
+        for (alias, call) in [
+            ("aopr", "abortOnPropertyRead"),
+            ("aopw", "abortOnPropertyWrite"),
+            ("abort-current-script", "abortCurrentScript"),
+            ("acs", "abortCurrentScript"),
+            ("acis", "abortCurrentScript"),
+            ("set", "setConstant"),
+            ("nostif", "noSetTimeoutIf"),
+            ("no-setTimeout-if", "noSetTimeoutIf"),
+            ("nosiif", "noSetIntervalIf"),
+            ("norafif", "noRequestAnimationFrameIf"),
+            ("aeld", "preventAddEventListener"),
+            ("ra", "removeAttr"),
+            ("rc", "removeClass"),
+            ("json-prune", "jsonPrune"),
+            ("nowoif", "windowOpenDefuser"),
+            ("nofetch", "noFetchIf"),
+            ("nowebrtc", "noWebrtc"),
+        ] {
+            let script = script_for(&format!("example.com##+js({alias}, a, b)"), "https://example.com/");
+            assert!(script.contains(&format!("{call}(")) && script.contains(&format!("function {call}(")), "{alias}: {script}");
+        }
+    }
+
+    #[test]
+    fn brave_resources_are_injectable_scripts() {
+        let script = script_for("example.com##+js(touch-fix)", "https://example.com/");
+        assert!(script.contains("delete Document.prototype.createTouch"), "{script}");
+        let script = script_for("example.com##+js(brave-disable-pageview-api)", "https://example.com/");
+        assert!(script.contains("visibilitychange"), "{script}");
+    }
+
+    #[test]
+    fn privileged_scriptlets_are_not_available() {
+        // uBlock Origin's `trusted-*` scriptlets (cookies, storage, eval) are neither bundled nor injectable.
+        assert!(script_for("example.com##+js(trusted-set-cookie, a, b)", "https://example.com/").is_empty());
+    }
+
+    #[test]
+    fn redirect_replaces_a_blocked_request() {
+        let e = MonoEngine::from_list_texts(["||ads.example.com/ad.js$redirect=noopjs\n||ads.example.com/pixel.gif$redirect=1x1.gif".to_string()]);
+        let Verdict::Redirect(js) = e.verdict("https://ads.example.com/ad.js", "https://page.org/", "script") else { panic!("not redirected") };
+        assert!(js.starts_with("data:application/javascript;base64,"), "{js}");
+        let Verdict::Redirect(gif) = e.verdict("https://ads.example.com/pixel.gif", "https://page.org/", "image") else { panic!("not redirected") };
+        assert_eq!(gif, "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==");
+        assert!(e.check("https://ads.example.com/ad.js", "https://page.org/", "script"));
+        assert_eq!(e.verdict("https://good.example.com/ad.js", "https://page.org/", "script"), Verdict::Allow);
+    }
+
+    #[test]
+    fn redirect_rule_only_applies_to_blocked_requests() {
+        let e = MonoEngine::from_list_texts(["||ads.example.com^\n||ads.example.com^$redirect-rule=noopjs:5\n||clean.example.com/x.js$redirect-rule=noopjs".to_string()]);
+        assert!(matches!(e.verdict("https://ads.example.com/a.js", "https://page.org/", "script"), Verdict::Redirect(_)));
+        // `redirect-rule` alone blocks nothing.
+        assert_eq!(e.verdict("https://clean.example.com/x.js", "https://page.org/", "script"), Verdict::Allow);
+    }
+
+    #[test]
+    fn redirect_exception_and_unknown_resource() {
+        let e = MonoEngine::from_list_texts(["||ads.example.com^$redirect=noopjs\n@@||ads.example.com/ok.js^\n||other.example.com^$redirect=nothing-like-this".to_string()]);
+        assert_eq!(e.verdict("https://ads.example.com/ok.js", "https://page.org/", "script"), Verdict::Allow);
+        // A resource that does not exist: the request is still blocked.
+        assert_eq!(e.verdict("https://other.example.com/a.js", "https://page.org/", "script"), Verdict::Block);
+    }
+
+    #[test]
+    fn every_redirect_resource_is_served_with_its_type() {
+        for (name, mime) in [
+            ("noop.js", "application/javascript"), ("noopjs", "application/javascript"), ("noop.css", "text/css"), ("noopcss", "text/css"),
+            ("noop.html", "text/html"), ("noopframe", "text/html"), ("noop.txt", "text/plain"), ("nooptext", "text/plain"),
+            ("noop.json", "application/json"), ("noopjson", "application/json"), ("empty", "text/plain"),
+            ("1x1.gif", "image/gif"), ("1x1-transparent.gif", "image/gif"), ("2x2.png", "image/png"), ("3x2.png", "image/png"),
+            ("32x32.png", "image/png"), ("noop-0.1s.mp3", "audio/mp3"), ("noopmp3-0.1s", "audio/mp3"),
+            ("noop-1s.mp4", "video/mp4"), ("noopmp4-1s", "video/mp4"),
+            ("google-analytics.com/analytics.js", "application/javascript"), ("google-analytics_ga.js", "application/javascript"),
+            ("googletagmanager.com/gtm.js", "application/javascript"), ("googletagservices_gpt.js", "application/javascript"),
+            ("googlesyndication.com/adsbygoogle.js", "application/javascript"),
+        ] {
+            let e = MonoEngine::from_list_texts([format!("||r.example.com^$redirect={name}")]);
+            match e.verdict("https://r.example.com/x", "https://page.org/", "other") {
+                Verdict::Redirect(url) => assert!(url.starts_with(&format!("data:{mime};base64,")), "{name}: {}", &url[..url.len().min(60)]),
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        // A scriptlet / helper is never served as a redirect.
+        let e = MonoEngine::from_list_texts(["||r.example.com^$redirect=abort-on-property-read.js".to_string()]);
+        assert_eq!(e.verdict("https://r.example.com/x", "https://page.org/", "script"), Verdict::Block);
+    }
+
+    #[test]
+    fn resources_survive_the_serialized_cache() {
+        let dir = std::env::temp_dir().join(format!("monoadblock-res-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("engine.bin");
+        MonoEngine::from_list_texts(["||r.example.com^$redirect=noopjs\nexample.com##+js(aopr, x)".to_string()]).save(&path).unwrap();
+        let loaded = MonoEngine::load(&path).unwrap();
+        assert!(matches!(loaded.verdict("https://r.example.com/a.js", "https://page.org/", "script"), Verdict::Redirect(_)));
+        assert!(loaded.injected_script("https://example.com/").contains("abortOnPropertyRead(\"x\")"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

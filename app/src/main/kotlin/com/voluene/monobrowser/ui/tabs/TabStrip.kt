@@ -284,7 +284,7 @@ private fun WorkspaceChip(model: TabStripModel, calls: TabStripCalls, compact: B
     val label = stringResource(R.string.tabstrip_workspace, model.workspaceName)
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     Row(
-        modifier.height(PLUS_DP.dp).border(1.dp, scheme.onBackground, RectangleShape)
+        modifier.height(PLUS_DP.dp).border(1.dp, scheme.onBackground, com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
             .clickable(onClickLabel = label) { bounds[0]?.let { b -> calls.onWorkspace(PointerAnchor.Below(b.left.toInt(), b.top.toInt(), b.bottom.toInt())) } }
             .handCursor().semantics { contentDescription = label }
@@ -364,7 +364,7 @@ private fun StripTab(
                         drawLine(scheme.outline, Offset(w / 2, 0f), Offset(w / 2, size.height), strokeWidth = w)
                         drawLine(scheme.outline, Offset(size.width - w / 2, 0f), Offset(size.width - w / 2, size.height), strokeWidth = w)
                     }
-                    else -> Modifier.border(1.dp, scheme.outline, RectangleShape)
+                    else -> Modifier.border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                 },
             )
             .then(

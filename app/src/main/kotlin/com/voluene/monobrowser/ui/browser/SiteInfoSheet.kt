@@ -64,12 +64,19 @@ fun SiteInfoSheet(
     onDismiss: () -> Unit,
     /** Forget this site's text size and pinch zoom. */
     onResetZoom: () -> Unit = {},
+    /** Site identity block ([TabManager.SiteInfo.identity]): link this site to another one / clear what this identity stored. */
+    onLinkIdentity: () -> Unit = {},
+    onClearIdentity: () -> Unit = {},
+    /** Fingerprint randomization for this site on / off. */
+    onToggleFingerprint: () -> Unit = {},
+    /** The cost of this page (estimates); null hides the section. Asked again while the sheet is open. */
+    costPanel: (() -> com.voluene.monobrowser.cost.SiteCostPanel)? = null,
     /** Wide windows with the toolbar at the top: hangs from the bar (under the lock icon) instead of the bottom edge. */
     anchor: com.voluene.monobrowser.ui.common.SheetAnchor = com.voluene.monobrowser.ui.common.SheetAnchor.BOTTOM,
 ) {
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onBackground
-    val corners = rememberScreenAwareShape()
+    val corners = rememberScreenAwareShape(size = com.voluene.monobrowser.ui.theme.ShapeSize.Container)
     val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     Scrim(onDismiss) {
         Column(
@@ -128,6 +135,32 @@ fun SiteInfoSheet(
                         )
                     }
                     if (info.hasSiteZoom) MonoButton(stringResource(R.string.site_zoom_reset), onResetZoom)
+                }
+
+                info.identity?.let { identity ->
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.site_identity, identity.identity), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        val others = identity.members.filter { it != identity.identity }
+                        Text(
+                            if (others.isEmpty()) stringResource(R.string.site_identity_own)
+                            else stringResource(R.string.site_identity_shared, others.joinToString(", ")),
+                            color = fg.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MonoButton(stringResource(R.string.site_identity_link), onLinkIdentity, Modifier.weight(1f))
+                        MonoButton(stringResource(R.string.site_identity_clear), onClearIdentity, Modifier.weight(1f))
+                    }
+                }
+                if (info.fingerprintAvailable) {
+                    ToggleRow(stringResource(R.string.site_fingerprint), stringResource(R.string.site_fingerprint_hint), info.fingerprintActive, true, onToggleFingerprint)
+                }
+
+                if (costPanel != null) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+                    Text(stringResource(R.string.cost_title).uppercase(), color = fg.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    com.voluene.monobrowser.ui.cost.PageCostSummary(costPanel)
                 }
 
                 Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))

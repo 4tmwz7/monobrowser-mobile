@@ -189,7 +189,7 @@ fun UpdateNotesSheet(updater: UpdateManager, release: ReleaseInfo, onOpenUrl: (S
     val date = releaseDate(release.publishedAt)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scrim(onDismiss) {
-            val corners = rememberScreenAwareShape()
+            val corners = rememberScreenAwareShape(size = com.voluene.monobrowser.ui.theme.ShapeSize.Container)
             // Like every sheet: a readable width on wide windows, not the whole monitor.
             val sheetWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().sheetMaxWidthDp
             Column(

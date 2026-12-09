@@ -64,4 +64,25 @@ class TabOrderTest {
         assertTrue(decoded.tabs.none { it.pinned })
         assertEquals(6L, decoded.activeTabId)
     }
+
+    @Test fun arrangeReordersOnlyTheNamedTabsOfOneWorkspaceAmongTheirOwnSlots() {
+        val tabs = listOf(tab(1), tab(2, ws = "w"), tab(3), tab(4, ws = "w"), tab(5, ws = "w"), tab(6))
+        // The mirrored workspace takes the peer's order; tabs of other workspaces keep their slots.
+        assertEquals(listOf(1L, 5L, 3L, 2L, 4L, 6L), ids(TabOrder.arrange(tabs, "w", listOf(5, 2, 4))))
+    }
+
+    @Test fun arrangeSkipsUnknownIdsAndTabsOfOtherWorkspaces() {
+        val tabs = listOf(tab(1), tab(2, ws = "w"), tab(3, ws = "w"))
+        assertEquals(listOf(1L, 3L, 2L), ids(TabOrder.arrange(tabs, "w", listOf(99, 3, 1, 2))))
+        assertSame(tabs, TabOrder.arrange(tabs, "w", listOf(3)))
+        assertSame(tabs, TabOrder.arrange(tabs, "w", emptyList()))
+        assertSame(tabs, TabOrder.arrange(tabs, "w", listOf(2, 3)))
+    }
+
+    @Test fun arrangeKeepsPinnedTabsFirst() {
+        val tabs = listOf(tab(1, pinned = true, ws = "w"), tab(2, ws = "w"), tab(3, ws = "w"))
+        val arranged = TabOrder.arrange(tabs, "w", listOf(3, 2, 1))
+        assertEquals(1L, arranged.first().id)
+        assertEquals(listOf(1L, 3L, 2L), ids(arranged))
+    }
 }

@@ -16,6 +16,9 @@ object MenuIcons {
     val StarOutline: ImageVector by lazy {
         icon("StarOutline", "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24zM12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z")
     }
+    val Highlight: ImageVector by lazy {
+        icon("Highlight", "M6,14l3,3v5h6v-5l3,-3V9H6v5zM11,2h2v3h-2V2zM3.5,5.88l1.41,-1.41 2.12,2.12 -1.41,1.41L3.5,5.88zM16.96,6.59l2.12,-2.12 1.41,1.41 -2.12,2.12 -1.41,-1.41z")
+    }
     val Folder: ImageVector by lazy { icon("Folder", "M2,4h8l2,2h10v14H2z") }
     val Article: ImageVector by lazy {
         icon("Article", "M19,3H5C3.9,3 3,3.9 3,5v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V5C21,3.9 20.1,3 19,3zM14,17H7v-2h7V17zM17,13H7v-2h10V13zM17,9H7V7h10V9z")
@@ -58,6 +61,10 @@ object MenuIcons {
     /** Push pin (pinned tab). */
     val Pin: ImageVector by lazy {
         icon("Pin", "M16,9V4h1c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H7C6.45,2 6,2.45 6,3s0.45,1 1,1h1v5c0,1.66 -1.34,3 -3,3v2h5.97v7l1,1 1,-1v-7H19v-2c-1.66,0 -3,-1.34 -3,-3z")
+    }
+    /** Two sparkles (on-device AI). */
+    val Sparkle: ImageVector by lazy {
+        icon("Sparkle", "M19,9l1.25,-2.75L23,5l-2.75,-1.25L19,1l-1.25,2.75L15,5l2.75,1.25L19,9zM19,15l-1.25,2.75L15,19l2.75,1.25L19,23l1.25,-2.75L23,19l-2.75,-1.25L19,15zM11.5,9.5L9,4L6.5,9.5L1,12l5.5,2.5L9,20l2.5,-5.5L17,12L11.5,9.5zM9.99,12.99L9,15.17l-0.99,-2.18L5.83,12l2.18,-0.99L9,8.83l0.99,2.18L12.17,12L9.99,12.99z")
     }
     /** Two panes side by side (split view). */
     val Split: ImageVector by lazy { icon("Split", "M3,3v18h18V3H3zM11,19H5V5h6v14zM19,19h-6V5h6v14z") }

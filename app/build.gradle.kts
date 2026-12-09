@@ -113,6 +113,16 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.serialization.json)
+    // Handoff / co-browsing: Tink = X25519 (HKDF/AES-GCM come from javax.crypto), ZXing core = QR encode + decode, CameraX = in-app scanner (no Play Services).
+    implementation(libs.tink.android)
+    implementation(libs.zxing.core)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    // On-device AI (Gemini Nano through AICore), see ai/. Both libraries are minSdk 26 and only talk to the AICore system app.
+    implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.genai.summarization)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

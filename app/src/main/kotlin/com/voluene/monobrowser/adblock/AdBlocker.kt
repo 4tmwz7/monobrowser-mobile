@@ -12,6 +12,13 @@ interface AdBlocker {
     /** [sourceUrl] is the URL of the top-level page the request belongs to (null when unknown). */
     fun shouldBlock(url: String, sourceUrl: String?, resourceType: ResourceType): Boolean
 
+    /**
+     * What to answer a subresource request with: [BlockDecision.Block] for an empty response, [BlockDecision.Redirect]
+     * for a `$redirect` stand-in resource. The default only knows [shouldBlock].
+     */
+    fun decide(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision =
+        if (shouldBlock(url, sourceUrl, resourceType)) BlockDecision.Block else BlockDecision.Allow
+
     /** False when blocking is globally off or [host] (page host) is on the per-site exception list. */
     fun isEnabledFor(host: String?): Boolean = true
 
@@ -19,12 +26,18 @@ interface AdBlocker {
     fun cosmeticCss(pageUrl: String): String? = null
 
     /**
-     * Called once for every new WebView: installs the cosmetic-filtering bridge and document-start script.
+     * Scriptlets (`##+js(...)`) for [pageUrl] as one JavaScript source (run it through [CosmeticScript.wrapScriptlets]),
+     * or null when there are none / blocking is off for the site.
+     */
+    fun injectedScript(pageUrl: String): String? = null
+
+    /**
+     * Called once for every new WebView: installs the cosmetic-filtering / scriptlet bridge and document-start script.
      * Implementations set [cosmeticAtDocumentStart] when the script is active.
      */
     fun attach(webView: WebView) {}
 
-    /** True when cosmetic filtering is injected at document start by [attach] (no per-navigation injection needed). */
+    /** True when cosmetic filtering and scriptlets are injected at document start by [attach] (no per-navigation injection needed). */
     val cosmeticAtDocumentStart: Boolean get() = false
 }
 

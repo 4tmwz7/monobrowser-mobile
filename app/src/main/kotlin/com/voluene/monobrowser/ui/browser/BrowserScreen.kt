@@ -6,6 +6,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,8 +45,22 @@ import com.voluene.monobrowser.browser.LinkMenuAction
 import com.voluene.monobrowser.browser.SplitSide
 import com.voluene.monobrowser.browser.TabManager
 import com.voluene.monobrowser.data.WorkspaceOps
+import com.voluene.monobrowser.browser.InternalPage
+import com.voluene.monobrowser.browser.InternalPages
 import com.voluene.monobrowser.ui.notes.NotesScreen
 import com.voluene.monobrowser.ui.update.UpdateBanner
+import com.voluene.monobrowser.handoff.DevicesAction
+import com.voluene.monobrowser.handoff.DevicesEntry
+import com.voluene.monobrowser.handoff.HandoffMenu
+import com.voluene.monobrowser.settings.SettingsCategory
+import com.voluene.monobrowser.ui.handoff.CobrowseChip
+import com.voluene.monobrowser.ui.handoff.ContinueSheet
+import com.voluene.monobrowser.ui.handoff.DevicePick
+import com.voluene.monobrowser.ui.handoff.DevicePickerDialog
+import com.voluene.monobrowser.ui.handoff.HandoffLayer
+import com.voluene.monobrowser.ui.handoff.devicesKeywords
+import com.voluene.monobrowser.ui.handoff.devicesLabel
+import com.voluene.monobrowser.ui.handoff.devicesMenuEntry
 import com.voluene.monobrowser.ui.tabs.WorkspaceEditorDialog
 import com.voluene.monobrowser.ui.tabs.WorkspaceUiState
 import com.voluene.monobrowser.data.BookmarkOps
@@ -126,7 +142,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.zIndex
 
-private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, StartPicker;
+private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, StartPicker, Cost;
 
     /** Belongs to the active tab (closes with a private tab's UI, see PrivateLock.dismissPrivateScoped); a saved (offline) article does not. */
     fun tabScoped(readerOffline: Boolean): Boolean = this == Menu || this == Palette || (this == Reader && !readerOffline)
@@ -184,6 +200,11 @@ fun BrowserScreen(manager: TabManager) {
     val workspaces by manager.workspaces.collectAsState()
     val currentWorkspaceId by manager.currentWorkspaceId.collectAsState()
     val glance by manager.glance.collectAsState()
+    val aiSheet by manager.aiSheet.collectAsState()
+    val agentSheet by manager.agentSheet.collectAsState()
+    val aiSupport by manager.aiSupport.collectAsState()
+    /** The on-device AI is on and this phone can run it: its menu entries are shown (hidden otherwise). */
+    val aiAvailable = settings.aiEnabled && aiSupport == com.voluene.monobrowser.browser.AiSupport.SUPPORTED
     val thumbnails by manager.thumbnails.collectAsState()
     // Sharper previews for the page swipe (a tab grid preview is the fallback when a tab has none).
     val previews by manager.previews.collectAsState()
@@ -238,8 +259,19 @@ fun BrowserScreen(manager: TabManager) {
     /** Folder the bookmarks screen opens in (a folder tile of the start page). */
     var bookmarksFolder by remember { mutableStateOf<Long?>(null) }
     var siteInfo by remember { mutableStateOf<TabManager.SiteInfo?>(null) }
+    /** "Link to another site..." / "Clear this site's data" of the site information sheet: the tab id asked about. */
+    var linkIdentityTab by remember { mutableStateOf<Long?>(null) }
+    var clearIdentityTab by remember { mutableStateOf<Long?>(null) }
     var historySteps by remember { mutableStateOf<List<TabManager.HistoryStep>?>(null) }
     var pageThemeDialog by remember { mutableStateOf(false) }
+    // Devices: handoff of tabs and live co-browsing with paired devices (state in HandoffService, dialogs in ui/handoff).
+    val handoffState by manager.handoff.state.collectAsState()
+    var devicesMenu by remember { mutableStateOf(false) }
+    var devicePick by remember { mutableStateOf<DevicePick?>(null) }
+    var continueFrom by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** Where Settings opens: 0 the category list, 1 Settings -> Devices, 2 its pairing page. */
+    var settingsTarget by remember { mutableIntStateOf(0) }
+    LaunchedEffect(overlay) { if (overlay != Overlay.Settings) settingsTarget = 0 }
     // The private tab's own UI closes when the active tab leaves it or private tabs lock over it (one rule for every
     // way out, see PrivateLock.dismissPrivateScoped). Decided here, during composition, so the next tab's first frame
     // never shows it; [privateScopeEpoch] re-keys the overlay layer below, so nothing of it plays an exit animation
@@ -336,6 +368,8 @@ fun BrowserScreen(manager: TabManager) {
     BackHandler(enabled = overlay != Overlay.None) { overlay = Overlay.None }
     BackHandler(enabled = linkMenu != null) { manager.dismissLinkMenu() }
     BackHandler(enabled = pageMenu != null) { manager.dismissPageMenu() }
+    val highlightUi by manager.highlightUi.collectAsState()
+    BackHandler(enabled = highlightUi != null) { manager.dismissHighlightUi() }
     // The page menu belongs to the page it was opened on, and only to wide windows (a pop-up at the pointer; the manager
     // creates none where it cannot be drawn). A right click on the other pane of a split focuses that pane first: its own
     // menu (opened for the pane that is now focused) stays, only another page's goes.
@@ -349,6 +383,12 @@ fun BrowserScreen(manager: TabManager) {
     BackHandler(enabled = startFolderOptions != null) { startFolderOptions = null }
     BackHandler(enabled = textSizeOpen) { textSizeOpen = false }
     BackHandler(enabled = siteInfo != null) { siteInfo = null }
+    BackHandler(enabled = aiSheet != null) { manager.closeAi() }
+    BackHandler(enabled = agentSheet != null) { manager.closeAgent() }
+    // The AI sheet belongs to the page it was opened on; the first use of the menu (and a little after start) learns whether this phone has the on-device AI.
+    LaunchedEffect(activeId) { manager.onAiActiveTab(activeId) }
+    LaunchedEffect(overlay) { if (overlay == Overlay.Menu || overlay == Overlay.Palette) manager.refreshAiSupport() }
+    LaunchedEffect(settings.aiEnabled) { if (settings.aiEnabled) { kotlinx.coroutines.delay(5000); manager.refreshAiSupport() } }
     BackHandler(enabled = historySteps != null) { historySteps = null }
 
     val isWeb = UrlUtils.isHttpUrl(tab.url)
@@ -425,6 +465,41 @@ fun BrowserScreen(manager: TabManager) {
         overlay = Overlay.Notes
     }
 
+    // monobrowser://<page> typed in the address bar opens the matching screen.
+    val currentTabPrivate by androidx.compose.runtime.rememberUpdatedState(tab.isPrivate)
+    LaunchedEffect(manager) {
+        manager.internalPageRequests.collect { page ->
+            when (page) {
+                InternalPage.SETTINGS -> overlay = Overlay.Settings
+                InternalPage.HISTORY -> overlay = Overlay.History
+                InternalPage.BOOKMARKS -> overlay = Overlay.Bookmarks
+                InternalPage.DOWNLOADS -> overlay = Overlay.Downloads
+                InternalPage.NOTES -> openNotes(newNote = false)
+                InternalPage.READING_LIST -> overlay = Overlay.ReadingList
+                InternalPage.NEW_TAB -> { overlay = Overlay.None; manager.openNewTab(isPrivate = currentTabPrivate) }
+                InternalPage.COST -> overlay = Overlay.Cost
+            }
+        }
+    }
+
+    /** The Devices rows for [t] (menu and palette): what HandoffMenu offers for its state, the device named when only one is reachable. */
+    fun devicesEntries(t: com.voluene.monobrowser.browser.Tab): List<DevicesEntry> = HandoffMenu.entries(
+        enabled = handoffState.enabled, privateTab = t.isPrivate, tabShareable = UrlUtils.isHttpUrl(t.url),
+        targets = HandoffMenu.targets(handoffState.peers), sessionActive = handoffState.session != null || handoffState.inviteSentTo != null,
+    )
+    fun runDevices(entry: DevicesEntry, tabId: Long) {
+        val id = entry.deviceId
+        val name = entry.deviceName ?: handoffState.peers.firstOrNull { it.id == id }?.name
+        when (entry.action) {
+            DevicesAction.SETTINGS -> { settingsTarget = 1; overlay = Overlay.Settings }
+            DevicesAction.PAIR -> { settingsTarget = 2; overlay = Overlay.Settings }
+            DevicesAction.STOP -> manager.handoff.stopCobrowse()
+            DevicesAction.SEND -> if (id != null && name != null) manager.handoffSendTab(tabId, id, name) else devicePick = DevicePick(entry.action, tabId)
+            DevicesAction.CONTINUE -> if (id != null && name != null) continueFrom = id to name else devicePick = DevicePick(entry.action, tabId)
+            DevicesAction.SHARE -> if (id != null) manager.handoff.invite(id) else devicePick = DevicePick(entry.action, tabId)
+        }
+    }
+
     // Built only while the menu / palette is open (not on every progress tick of the page).
     // The first seven are the two rows always shown (with "More"); the rest unfolds below.
     val menuTiles: @Composable () -> List<MenuTile> = {
@@ -451,10 +526,15 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.DESKTOP_SITE to MenuTile(R.string.menu_desktop_site, MenuIcons.Desktop, enabled = isWeb, active = tab.desktopMode) { manager.toggleDesktopMode(tab.id) },
             MenuId.PAGE_THEME to MenuTile(R.string.menu_page_theme, MenuIcons.Contrast, enabled = isWeb && siteHost != null) { pageThemeDialog = true },
             MenuId.READ_ALOUD to MenuTile(R.string.menu_read_aloud, MenuIcons.VolumeUp, enabled = isWeb && !tab.isLoading) { manager.readAloudPage(tab.id) },
+            MenuId.HIGHLIGHTS to MenuTile(R.string.menu_highlights, MenuIcons.Highlight, enabled = isWeb) { manager.openHighlightList(tab.id) },
+            MenuId.AI_SUMMARIZE to if (aiAvailable) MenuTile(R.string.menu_ai_summarize, MenuIcons.Sparkle, enabled = isWeb && !tab.isLoading) { manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, tab.id) } else null,
+            MenuId.AI_ASK to if (aiAvailable) MenuTile(R.string.menu_ai_ask, MenuIcons.Sparkle, enabled = isWeb && !tab.isLoading) { manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, tab.id) } else null,
+            MenuId.AI_AGENT to if (aiAvailable) MenuTile(R.string.menu_ai_agent, MenuIcons.Sparkle) { manager.openAgent(tab.id) } else null,
             MenuId.SPLIT_VIEW to if (splitFits) MenuTile(
                 if (splitPair != null) R.string.split_close else R.string.split_view, MenuIcons.Split, active = splitPair != null,
             ) { manager.toggleSplit() } else null,
             MenuId.SWAP_PANES to if (splitActive) MenuTile(R.string.split_swap, MenuIcons.Swap) { manager.swapSplit() } else null,
+            MenuId.DEVICES to MenuTile(R.string.menu_devices, MenuIcons.Desktop) { devicesMenu = true },
             MenuId.EXIT to MenuTile(R.string.menu_exit, MenuIcons.Exit) { manager.host?.exitApp() },
             // Print / PDF: "/drukuj" or "/print" in the address bar.
         )
@@ -486,6 +566,7 @@ fun BrowserScreen(manager: TabManager) {
         add(PaletteAction(PaletteActionId.OPEN_SETTINGS, stringResource(R.string.palette_open_settings), "ustawienia settings preferences opcje"))
         add(PaletteAction(PaletteActionId.OPEN_HISTORY, stringResource(R.string.menu_history), "historia history"))
         add(PaletteAction(PaletteActionId.OPEN_DOWNLOADS, stringResource(R.string.menu_downloads), "pobieranie pobrane downloads"))
+        add(PaletteAction(PaletteActionId.OPEN_COST, stringResource(R.string.cost_title), "koszt stron bateria dane procesor cpu battery data page cost"))
         add(PaletteAction(PaletteActionId.OPEN_BOOKMARKS, stringResource(R.string.menu_bookmarks), "zakladki bookmarks favorites ulubione"))
         add(PaletteAction(PaletteActionId.OPEN_NOTES, stringResource(R.string.menu_notes), "notatki notatnik notes markdown"))
         add(PaletteAction(PaletteActionId.NEW_NOTE, stringResource(R.string.notes_new), "nowa notatka new note"))
@@ -501,8 +582,13 @@ fun BrowserScreen(manager: TabManager) {
                 "wersja komputerowa desktop site user agent pc",
             ))
             add(PaletteAction(PaletteActionId.PRINT, stringResource(R.string.menu_print), "drukuj print pdf zapisz save"))
+            if (aiAvailable) {
+                add(PaletteAction(PaletteActionId.AI_SUMMARIZE, stringResource(R.string.ai_palette_summarize), "podsumuj streszczenie streszcz summarize summary tldr ai sztuczna inteligencja gemini"))
+                add(PaletteAction(PaletteActionId.AI_ASK, stringResource(R.string.ai_palette_ask), "zapytaj pytanie o strone ask question chat ai sztuczna inteligencja gemini"))
+            }
             add(PaletteAction(PaletteActionId.TRANSLATE, stringResource(R.string.translate_page), "tlumacz przetlumacz translate jezyk language"))
         }
+        if (aiAvailable) add(PaletteAction(PaletteActionId.AI_AGENT, stringResource(R.string.ai_palette_agent), "agent zadanie asystent karty zakladki historia notatki task assistant tabs bookmarks history notes compare porownaj ai sztuczna inteligencja gemini"))
         add(PaletteAction(PaletteActionId.TEXT_SIZE, stringResource(R.string.menu_text_size), "rozmiar tekstu czcionka text size font zoom powiekszenie"))
         add(PaletteAction(PaletteActionId.READING_LIST, stringResource(R.string.reading_list), "do przeczytania czytaj pozniej offline reading list read later zapisane"))
         // Private tabs never write to disk (like the reader's save button).
@@ -540,6 +626,21 @@ fun BrowserScreen(manager: TabManager) {
         if (recentlyClosed.isNotEmpty()) add(PaletteAction(PaletteActionId.REOPEN_CLOSED, stringResource(R.string.tab_reopen_closed), "przywroc zamknieta karte reopen closed"))
         if (tab.url.isNotBlank()) add(PaletteAction(PaletteActionId.SHARE, stringResource(R.string.menu_share), "udostepnij share link"))
         add(PaletteAction(PaletteActionId.NEW_WORKSPACE, stringResource(R.string.workspace_new), "nowa przestrzen workspace space new"))
+        devicesEntries(tab).forEach { entry ->
+            add(PaletteAction(
+                when (entry.action) {
+                    DevicesAction.SEND -> PaletteActionId.DEVICES_SEND
+                    DevicesAction.CONTINUE -> PaletteActionId.DEVICES_CONTINUE
+                    DevicesAction.SHARE -> PaletteActionId.DEVICES_SHARE
+                    DevicesAction.PAIR -> PaletteActionId.DEVICES_PAIR
+                    DevicesAction.STOP -> PaletteActionId.DEVICES_STOP
+                    DevicesAction.SETTINGS -> PaletteActionId.DEVICES_SETTINGS
+                },
+                stringResource(devicesLabel(entry), *listOfNotNull(entry.deviceName).toTypedArray()),
+                devicesKeywords(entry.action),
+                arg = entry.deviceId,
+            ))
+        }
         workspaces.filter { it.id != currentWorkspaceId }.forEach { target ->
             val name = workspaceNames[target.id].orEmpty()
             add(PaletteAction(
@@ -576,6 +677,7 @@ fun BrowserScreen(manager: TabManager) {
             PaletteActionId.OPEN_BOOKMARKS -> overlay = Overlay.Bookmarks
             PaletteActionId.OPEN_HISTORY -> overlay = Overlay.History
             PaletteActionId.OPEN_DOWNLOADS -> overlay = Overlay.Downloads
+            PaletteActionId.OPEN_COST -> overlay = Overlay.Cost
             PaletteActionId.OPEN_SETTINGS -> overlay = Overlay.Settings
             PaletteActionId.OPEN_NOTES -> openNotes(newNote = false)
             PaletteActionId.NEW_NOTE -> openNotes(newNote = true)
@@ -592,6 +694,15 @@ fun BrowserScreen(manager: TabManager) {
             PaletteActionId.SPLIT_VIEW -> manager.openSplit()
             PaletteActionId.SWAP_SPLIT -> manager.swapSplit()
             PaletteActionId.CLOSE_SPLIT -> manager.closeSplit()
+            PaletteActionId.AI_SUMMARIZE -> manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, tab.id)
+            PaletteActionId.AI_ASK -> manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, tab.id)
+            PaletteActionId.AI_AGENT -> manager.openAgent(tab.id)
+            PaletteActionId.DEVICES_SEND -> runDevices(DevicesEntry(DevicesAction.SEND, action.arg), tab.id)
+            PaletteActionId.DEVICES_CONTINUE -> runDevices(DevicesEntry(DevicesAction.CONTINUE, action.arg), tab.id)
+            PaletteActionId.DEVICES_SHARE -> runDevices(DevicesEntry(DevicesAction.SHARE, action.arg), tab.id)
+            PaletteActionId.DEVICES_PAIR -> runDevices(DevicesEntry(DevicesAction.PAIR), tab.id)
+            PaletteActionId.DEVICES_STOP -> runDevices(DevicesEntry(DevicesAction.STOP), tab.id)
+            PaletteActionId.DEVICES_SETTINGS -> runDevices(DevicesEntry(DevicesAction.SETTINGS), tab.id)
         }
     }
 
@@ -599,7 +710,8 @@ fun BrowserScreen(manager: TabManager) {
     fun runPalette(result: PaletteResult, newTab: Boolean = false) {
         overlay = Overlay.None
         fun go(input: String) {
-            if (newTab) manager.navigate(manager.newTab(isPrivate = tab.isPrivate, blank = true), input) else manager.navigate(tab.id, input)
+            // An internal page opens a screen: no blank tab is created for it.
+            if (newTab && InternalPages.parse(input) == null) manager.navigate(manager.newTab(isPrivate = tab.isPrivate, blank = true), input) else manager.navigate(tab.id, input)
         }
         when (result) {
             is PaletteResult.Go -> go(result.input)
@@ -624,9 +736,9 @@ fun BrowserScreen(manager: TabManager) {
      * (settings dialogs, sub-pages). The same conditions the UI below uses to show them.
      */
     fun somethingElseOpen(): Boolean =
-        glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null ||
+        glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null || aiSheet != null || agentSheet != null ||
             siteOptions != null || startBookmarkOptions != null || startFolderOptions != null || textSizeOpen ||
-            (pageThemeDialog && siteHost != null) || creatingWorkspace || visibleDialog != null
+            (pageThemeDialog && siteHost != null) || creatingWorkspace || visibleDialog != null || highlightUi != null
     fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None
     fun onShortcut(shortcut: com.voluene.monobrowser.browser.Shortcut): Boolean {
         if (!settings.onboardingDone || pip) return false
@@ -791,10 +903,15 @@ fun BrowserScreen(manager: TabManager) {
                 onUndoClose = { manager.undoCloseTab() },
                 onCloseAll = { manager.closeAllTabs() },
                 thumbnails = if (lockedPrivateIds.isEmpty()) thumbnails else thumbnails.filterKeys { it !in lockedPrivateIds },
+                costs = com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled).let { snap ->
+                    if (lockedPrivateIds.isEmpty()) snap else snap.copy(tabs = snap.tabs.filterKeys { it !in lockedPrivateIds })
+                },
                 split = splitPair?.takeIf { splitFits },
                 canSplit = splitFits,
                 onOpenSplit = { id -> manager.openSplit(id); overlay = Overlay.None },
                 onCloseSplit = { manager.closeSplit() },
+                devices = { t -> HandoffMenu.tabEntries(handoffState.enabled, t.isPrivate, com.voluene.monobrowser.browser.HandoffTabs.shareable(t), HandoffMenu.targets(handoffState.peers)) },
+                onDevice = { t, entry -> runDevices(entry, t.id) },
                 onDismiss = { overlay = Overlay.None },
             )
     }
@@ -1012,6 +1129,33 @@ fun BrowserScreen(manager: TabManager) {
     }
     val startStats = if (startOwnsBar) liveStats else null
     val barBg = if (tab.isPrivate) scheme.onBackground else scheme.background
+    // The page's own colour (start page: the theme's), as TabManager.applyPageTheme paints the WebView before its first frame.
+    val pageGutter = when {
+        showStart -> barBg
+        pagePreviews.pageDark(tab) -> Color.Black
+        else -> Color.White
+    }
+    // The status strip above a top bar: the bar's colour while the bar is there, the page's once the bar has slid away (a
+    // bar-coloured band above a page of another colour looked like a stray stripe). Read only while drawing.
+    val backdrop by manager.pageBackdrop.collectAsState()
+    val hiddenStrip = backdrop?.let { Color(it) } ?: pageGutter
+    val stripColor = androidx.compose.animation.animateColorAsState(
+        if (barVisible || startUnderStatusBar) barBg else hiddenStrip, tween(180), label = "statusStrip",
+    )
+    // The icons of the status bar follow whatever is behind them (an overlay screen, the strip above the bar, or the page's
+    // margin), otherwise dark icons sit on a dark page.
+    val statusBackground = when {
+        pip || overlay != Overlay.None || startUnderStatusBar -> scheme.background
+        toolbarTop -> if (barVisible) barBg else hiddenStrip
+        else -> hiddenStrip
+    }
+    val statusView = androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        (statusView.context as? android.app.Activity)?.window?.let { window ->
+            androidx.core.view.WindowCompat.getInsetsController(window, statusView).isAppearanceLightStatusBars =
+                statusBackground.luminance() > 0.5f
+        }
+    }
     val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { SWIPE_GAP.toPx() }
 
     // A pane (or the window) gives the focus to the pane of [t] before something acts on it.
@@ -1129,6 +1273,7 @@ fun BrowserScreen(manager: TabManager) {
                             modifier = Modifier.align(if (toolbarTop) Alignment.BottomCenter else Alignment.TopCenter).padding(8.dp).widthIn(max = 480.dp),
                         )
                     }
+                    CobrowseChip(manager, Modifier.align(if (toolbarTop) Alignment.BottomStart else Alignment.TopStart).padding(8.dp).widthIn(max = 420.dp))
                     AnimatedMessageBar(
                         message, onDismiss = manager::dismissMessage, fromTop = toolbarTop,
                         modifier = Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter)
@@ -1232,7 +1377,7 @@ fun BrowserScreen(manager: TabManager) {
                 // bar and the page down by the status-bar height for as long as the swipe lasts.
                 // Above the bar, which slides up under it when it hides (see CollapsingBar).
                 Box(Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets).zIndex(2f)) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipe.shownOffset(tab.id) }.background(barBg))
+                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipe.shownOffset(tab.id) }.drawBehind { drawRect(stripColor.value) })
                     val side = swipe.shownSide(tab.id)
                     val incoming = BarSwipe.incoming(side, barNeighbours.first != null, barNeighbours.second != null)
                     if (incoming != BarSwipe.Incoming.NONE) {
@@ -1250,12 +1395,8 @@ fun BrowserScreen(manager: TabManager) {
             // Landscape: the page (like Chrome without viewport-fit=cover) stays out of a display cutout and a side
             // (3-button) navigation bar, also with the bar at the bottom. The gutter takes the page's colour, not the
             // theme's, so it reads as the page's margin rather than a stripe.
-            val gutter = when {
-                showStart -> if (tab.isPrivate) scheme.onBackground else scheme.background
-                // As TabManager.applyPageTheme paints the WebView before its first frame.
-                pagePreviews.pageDark(tab) -> Color.Black
-                else -> Color.White
-            }
+            // The page's own colour (once known) also around it; a bar at the bottom leaves the status bar to the page's margin.
+            val gutter = if (!toolbarTop && !barVisible) hiddenStrip else pageGutter
             Box(
                 // The start page's own colour also under the system bars' insets (a private start page is inverted):
                 // the paddings below would otherwise show the screen's colour in strips at the edges.
@@ -1290,6 +1431,11 @@ fun BrowserScreen(manager: TabManager) {
                             .then(if (startUnderStatusBar) Modifier.statusBarsPadding() else Modifier).padding(8.dp).widthIn(max = 480.dp),
                     )
                 }
+                CobrowseChip(
+                    manager,
+                    Modifier.align(if (toolbarTop) Alignment.BottomStart else Alignment.TopStart)
+                        .then(if (startUnderStatusBar) Modifier.statusBarsPadding() else Modifier).padding(8.dp).widthIn(max = 420.dp),
+                )
                 run {
                     AnimatedMessageBar(
                         message.takeIf { !pip }, onDismiss = manager::dismissMessage, fromTop = toolbarTop,
@@ -1365,6 +1511,7 @@ fun BrowserScreen(manager: TabManager) {
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
             )
+            Overlay.Cost -> com.voluene.monobrowser.ui.cost.PageCostScreen(manager, onClose = { overlay = Overlay.None })
             Overlay.StartPicker -> com.voluene.monobrowser.ui.start.StartBookmarksPicker(
                 data = bookmarks,
                 onEdit = manager::editBookmarks,
@@ -1391,6 +1538,8 @@ fun BrowserScreen(manager: TabManager) {
                 manager = manager,
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
+                startCategory = if (settingsTarget >= 1) SettingsCategory.DEVICES else null,
+                startPage = settingsTarget == 2,
             )
             Overlay.Notes -> NotesScreen(
                 repository = manager.notes,
@@ -1516,7 +1665,7 @@ fun BrowserScreen(manager: TabManager) {
             if (menuTab != null && window.pointerMenus) {
                 val isWeb = UrlUtils.isHttpUrl(menuTab.url)
                 val selection = state.selection
-                val actions = if (selection.isEmpty()) com.voluene.monobrowser.browser.PageMenuLogic.pageActions(isWeb, menuTab.isPrivate)
+                val actions = if (selection.isEmpty()) com.voluene.monobrowser.browser.PageMenuLogic.pageActions(isWeb, menuTab.isPrivate, aiAvailable)
                     else com.voluene.monobrowser.browser.PageMenuLogic.selectionActions(selection, isWeb, menuTab.isPrivate)
                 val searchLabel = com.voluene.monobrowser.browser.PageMenuLogic.shortSelection(selection)
                 val entries = actions.map { action ->
@@ -1527,6 +1676,8 @@ fun BrowserScreen(manager: TabManager) {
                         com.voluene.monobrowser.browser.PageMenuAction.PRINT -> MenuEntry(R.string.page_menu_save_print) { focusPane(menuTab); printPage() }
                         com.voluene.monobrowser.browser.PageMenuAction.TRANSLATE -> MenuEntry(R.string.translate_page) { manager.translatePage(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.READ_ALOUD -> MenuEntry(R.string.menu_read_aloud) { manager.readAloudPage(menuTab.id) }
+                        com.voluene.monobrowser.browser.PageMenuAction.AI_SUMMARIZE -> MenuEntry(R.string.menu_ai_summarize) { manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, menuTab.id) }
+                        com.voluene.monobrowser.browser.PageMenuAction.AI_ASK -> MenuEntry(R.string.menu_ai_ask) { manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.ADD_TO_NOTE -> MenuEntry(R.string.page_menu_add_to_note) { manager.addPageToNote(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.COPY_PAGE_LINK -> MenuEntry(R.string.page_menu_copy_link) { manager.copyToClipboard(menuTab.url) }
                         com.voluene.monobrowser.browser.PageMenuAction.PAGE_INFO -> MenuEntry(R.string.page_menu_page_info) { siteInfo = manager.siteInfo(menuTab.id) }
@@ -1535,11 +1686,17 @@ fun BrowserScreen(manager: TabManager) {
                         com.voluene.monobrowser.browser.PageMenuAction.SEARCH_SELECTION -> MenuEntry(R.string.page_menu_search, args = listOf(searchLabel)) { manager.searchInNewTab(menuTab.id, selection) }
                         com.voluene.monobrowser.browser.PageMenuAction.OPEN_SELECTION_LINK -> MenuEntry(R.string.page_menu_open_link) { manager.openSelectionLink(menuTab.id, selection) }
                         com.voluene.monobrowser.browser.PageMenuAction.READ_SELECTION -> MenuEntry(R.string.menu_read_aloud) { manager.readAloudSelection(menuTab.id, selection) }
+                        com.voluene.monobrowser.browser.PageMenuAction.HIGHLIGHT_SELECTION -> MenuEntry(R.string.highlight_action) { manager.highlightSelection(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.ADD_SELECTION_TO_NOTE -> MenuEntry(R.string.page_menu_add_to_note) { manager.addSelectionToNote(menuTab.id, selection) }
                     }
                 }
+                // Devices: send this page (the page's own menu only; the selection menu is about the text).
+                val deviceRows = if (selection.isEmpty()) {
+                    HandoffMenu.tabEntries(handoffState.enabled, menuTab.isPrivate, com.voluene.monobrowser.browser.HandoffTabs.shareable(menuTab), HandoffMenu.targets(handoffState.peers))
+                        .map { entry -> devicesMenuEntry(entry) { runDevices(entry, menuTab.id) } }
+                } else emptyList()
                 com.voluene.monobrowser.ui.common.PointerMenu(
-                    entries, com.voluene.monobrowser.ui.common.PointerAnchor.Point(state.x, state.y), onDismiss = manager::dismissPageMenu,
+                    entries + deviceRows, com.voluene.monobrowser.ui.common.PointerAnchor.Point(state.x, state.y), onDismiss = manager::dismissPageMenu,
                 )
             } else if (menuTab == null) manager.dismissPageMenu()
         }
@@ -1551,7 +1708,9 @@ fun BrowserScreen(manager: TabManager) {
                         onOpenSplit = { manager.openSplit(it) }, onCloseSplit = manager::closeSplit, onSetPinned = manager::setPinned,
                         onSetMuted = manager::setMuted, onSetNeverSleep = manager::setNeverSleep,
                         onMoveToWorkspace = manager::moveTabToWorkspace, onClose = ::closeWithUndo,
+                        onDevice = { target, entry -> runDevices(entry, target.id) },
                     ),
+                    HandoffMenu.tabEntries(handoffState.enabled, t.isPrivate, com.voluene.monobrowser.browser.HandoffTabs.shareable(t), HandoffMenu.targets(handoffState.peers)),
                 )
                 val locked = t.id in lockedPrivateIds
                 com.voluene.monobrowser.ui.common.PointerMenu(
@@ -1594,6 +1753,8 @@ fun BrowserScreen(manager: TabManager) {
                 add(MenuEntry(R.string.address_edit) { overlay = Overlay.Palette })
                 if (isWeb) add(MenuEntry(R.string.translate_page) { manager.translatePage(tab.id) })
                 if (isWeb) add(MenuEntry(R.string.address_share) { shareLink() })
+                HandoffMenu.tabEntries(handoffState.enabled, tab.isPrivate, com.voluene.monobrowser.browser.HandoffTabs.shareable(tab), HandoffMenu.targets(handoffState.peers))
+                    .forEach { entry -> add(devicesMenuEntry(entry) { runDevices(entry, tab.id) }) }
             }
             BrowserMenu(
                 entries, onDismiss = { addressMenuOpen = false }, header = if (isWeb) tab.url else null,
@@ -1658,7 +1819,50 @@ fun BrowserScreen(manager: TabManager) {
                     manager.resetSiteZoom(tab.id)
                     siteInfo = manager.siteInfo(tab.id)
                 },
+                onLinkIdentity = { linkIdentityTab = tab.id },
+                onClearIdentity = { clearIdentityTab = tab.id },
+                onToggleFingerprint = {
+                    manager.setFingerprintForSite(tab.id, !info.fingerprintActive)
+                    siteInfo = manager.siteInfo(tab.id)
+                },
+                costPanel = if (settings.pageCostEnabled) ({ manager.costPanel(tab.id) }) else null,
                 onDismiss = { siteInfo = null },
+                anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
+            )
+        }
+        linkIdentityTab?.let { id ->
+            val site = remember(id) { manager.siteInfo(id)?.identity?.site.orEmpty() }
+            com.voluene.monobrowser.ui.common.TextInputDialog(
+                stringResource(R.string.site_identity_link_title, site), "", stringResource(R.string.site_identity_link_hint), stringResource(R.string.dialog_ok),
+                { input -> if (manager.linkIdentity(id, input)) siteInfo = manager.siteInfo(id) },
+                { linkIdentityTab = null },
+                validate = { com.voluene.monobrowser.browser.SiteKey.ofInput(it) != null }, keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+            )
+        }
+        clearIdentityTab?.let { id ->
+            val identityName = remember(id) { manager.siteInfo(id)?.identity?.identity.orEmpty() }
+            com.voluene.monobrowser.ui.common.ConfirmDialog(
+                stringResource(R.string.site_identity_clear_title, identityName),
+                stringResource(R.string.site_identity_clear_text), stringResource(R.string.site_identity_clear),
+                { manager.clearIdentityData(id) }, { clearIdentityTab = null },
+            )
+        }
+        Presence(aiSheet) { sheet ->
+            com.voluene.monobrowser.ui.ai.AiSheetView(
+                sheet = sheet,
+                onCopy = manager::copyToClipboard,
+                onSave = { manager.saveAiToNotes() },
+                onReadAloud = manager::readAiAloud,
+                onDismiss = manager::closeAi,
+                anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
+            )
+        }
+        Presence(agentSheet) { sheet ->
+            com.voluene.monobrowser.ui.ai.AgentSheetView(
+                sheet = sheet,
+                onCopy = manager::copyToClipboard,
+                onSave = { manager.saveAgentToNotes() },
+                onDismiss = manager::closeAgent,
                 anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
             )
         }
@@ -1708,7 +1912,27 @@ fun BrowserScreen(manager: TabManager) {
                 onDismiss = { creatingWorkspace = false },
             )
         }
+        HighlightsLayer(
+            manager, tabs, privateLocked, ::shareText,
+            openNote = { id -> notesOpenId = id; overlay = Overlay.Notes },
+        )
         visibleDialog?.let { PageDialogView(it) }
+        Presence(devicesMenu) {
+            val entries = devicesEntries(tab).map { entry -> devicesMenuEntry(entry) { runDevices(entry, tab.id) } }
+            BrowserMenu(
+                entries, onDismiss = { devicesMenu = false }, header = stringResource(R.string.handoff_menu_title),
+                anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_END else SheetAnchor.BOTTOM,
+            )
+        }
+        devicePick?.let { pick ->
+            DevicePickerDialog(
+                HandoffMenu.targets(handoffState.peers),
+                onPick = { peer -> runDevices(DevicesEntry(pick.action, peer.id, peer.name), pick.tabId) },
+                onDismiss = { devicePick = null },
+            )
+        }
+        continueFrom?.let { (id, name) -> ContinueSheet(manager, id, name) { continueFrom = null } }
+        HandoffLayer(manager)
         }
         // The floating video window, over everything but a full-screen video (it is the whole window in PiP).
         // A locked private video is not shown floating over normal tabs (it is paused; unlocking brings it back).

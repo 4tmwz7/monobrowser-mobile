@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -144,6 +145,11 @@ fun TabSwitcher(
     /** "Open in split view": the tab goes beside the active one (the other pane's tab is replaced when a split exists). */
     onOpenSplit: (Long) -> Unit = {},
     onCloseSplit: () -> Unit = {},
+    /** What the tabs cost (estimates): a small label and bar per card, and the "Cost" sort. Empty = off. */
+    costs: com.voluene.monobrowser.cost.CostSnapshot = com.voluene.monobrowser.cost.CostSnapshot(),
+    /** Devices rows of a tab's menu ([com.voluene.monobrowser.handoff.HandoffMenu.tabEntries]) and what a tap runs. */
+    devices: (Tab) -> List<com.voluene.monobrowser.handoff.DevicesEntry> = { emptyList() },
+    onDevice: (Tab, com.voluene.monobrowser.handoff.DevicesEntry) -> Unit = { _, _ -> },
 ) {
     val scheme = MaterialTheme.colorScheme
     var optionsFor by remember { mutableStateOf<Long?>(null) }
@@ -159,7 +165,14 @@ fun TabSwitcher(
     var undoTitle by remember { mutableStateOf<String?>(null) }
     var undoKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
-    val shown = remember(tabs, query) { tabs.filter { tabMatches(it, query) } }
+    // "Cost": the most expensive tab first (by the battery it has used so far); the order of the list stays untouched.
+    var sortByCost by remember { mutableStateOf(false) }
+    val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val shown = remember(tabs, query, sortByCost, costs) {
+        val matching = tabs.filter { tabMatches(it, query) }
+        if (sortByCost) matching.sortedByDescending { costs.tabs[it.id]?.totalMah ?: -1.0 } else matching
+    }
+    val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (tabs.indexOfFirst { it.id == activeId } - 2).coerceAtLeast(0))
     val untitled = stringResource(R.string.tab_untitled)
 
@@ -176,7 +189,7 @@ fun TabSwitcher(
     // scrolls (speed in dp/s, time-based: the same on any refresh rate).
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val canReorder by rememberUpdatedState(query.isEmpty())
+    val canReorder by rememberUpdatedState(query.isEmpty() && !sortByCost)
     val moveTab by rememberUpdatedState(onMoveTab)
     fun followPointer(p: Offset) {
         val id = drag.id ?: return
@@ -219,6 +232,9 @@ fun TabSwitcher(
                 tabs.size.toString(), color = scheme.onBackground.copy(alpha = 0.55f), fontSize = 20.sp,
                 modifier = Modifier.padding(start = 8.dp).weight(1f),
             )
+            if (costs.tabs.isNotEmpty()) {
+                MonoButton(stringResource(R.string.tabs_sort_cost), { sortByCost = !sortByCost }, Modifier.padding(end = 4.dp), inverted = sortByCost, horizontalPadding = 10.dp)
+            }
             IconButton(onClick = onReopen, enabled = canReopen) {
                 Icon(
                     com.voluene.monobrowser.ui.browser.MenuIcons.Restore, stringResource(R.string.tab_reopen_closed),
@@ -294,6 +310,9 @@ fun TabSwitcher(
                                 thumbnail = thumbnails[tab.id],
                                 untitled = untitled,
                                 audible = tab.id in audible,
+                                cost = costs.tabs[tab.id]?.let { view ->
+                                    CardCost(com.voluene.monobrowser.cost.CostFormat.tabLine(view, costs.capacityMah, costLocale), com.voluene.monobrowser.cost.CostFormat.barFraction(view.totalMah, maxMah), view.slowed)
+                                },
                                 lifted = dragged,
                                 onClick = { onSwitch(tab.id) },
                                 onClose = { close(tab) },
@@ -334,7 +353,9 @@ fun TabSwitcher(
                 TabMenuCalls(
                     onOpenSplit = onOpenSplit, onCloseSplit = onCloseSplit, onSetPinned = onSetPinned, onSetMuted = onSetMuted,
                     onSetNeverSleep = onSetNeverSleep, onMoveToWorkspace = onMoveTabToWorkspace, onClose = { close(it) },
+                    onDevice = onDevice,
                 ),
+                devices(tab),
             )
             BrowserMenu(entries, onDismiss = { optionsFor = null }, header = tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url).ifBlank { untitled } })
         }
@@ -518,6 +539,7 @@ private fun TabCard(
     thumbnail: ImageBitmap?,
     untitled: String,
     audible: Boolean,
+    cost: CardCost?,
     lifted: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -528,11 +550,12 @@ private fun TabCard(
     val fg = if (tab.isPrivate) scheme.background else scheme.onBackground
     val key = TopSites.hostKey(tab.url)
     val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
+    val cardShape = com.voluene.monobrowser.ui.theme.MonoShape.medium
     Column(
-        Modifier.fillMaxWidth().aspectRatio(ratio).background(bg)
+        Modifier.fillMaxWidth().aspectRatio(ratio).clip(cardShape).background(bg)
             .border(
                 if (active || lifted) 3.dp else if (splitSide != null) 2.dp else 1.dp,
-                if (active || lifted || splitSide != null) scheme.onBackground else scheme.outline, RectangleShape,
+                if (active || lifted || splitSide != null) scheme.onBackground else scheme.outline, cardShape,
             )
             // The long press (menu / drag to reorder) is handled by the grid item around the card.
             .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
@@ -547,7 +570,7 @@ private fun TabCard(
                 // Shown in the split view: its pane (the focused one is filled).
                 val paneLabel = stringResource(if (splitSide == SplitSide.LEFT) R.string.split_left_pane else R.string.split_right_pane)
                 Box(
-                    Modifier.padding(end = 4.dp).size(20.dp).background(if (active) fg else bg).border(1.dp, fg, RectangleShape)
+                    Modifier.padding(end = 4.dp).size(20.dp).background(if (active) fg else bg, com.voluene.monobrowser.ui.theme.MonoShape.small).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.small)
                         .semantics { contentDescription = paneLabel },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -603,6 +626,7 @@ private fun TabCard(
                 if (tab.desktopMode) add(stringResource(R.string.tab_desktop_badge))
                 if (tab.neverSleep) add(stringResource(R.string.tab_never_sleep_badge))
                 if (tab.sleeping) add(stringResource(R.string.tab_sleeping_badge))
+                if (cost?.slowed == true) add(stringResource(R.string.tab_slowed_badge))
                 if (tab.blockedCount > 0) add(stringResource(R.string.tab_blocked_count, tab.blockedCount).uppercase())
             }
             if (badges.isNotEmpty()) {
@@ -612,8 +636,21 @@ private fun TabCard(
                 )
             }
         }
+        if (cost != null) {
+            // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
+            Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                Text(cost.text, color = fg.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(2.dp).background(fg.copy(alpha = 0.2f))) {
+                    Box(Modifier.fillMaxWidth(cost.fraction.coerceIn(0f, 1f)).height(2.dp).background(fg))
+                }
+            }
+        }
     }
 }
+
+/** The cost line of a tab card: its text, the length of its bar (0..1) and whether the tab is being slowed down. */
+private data class CardCost(val text: String, val fraction: Float, val slowed: Boolean)
 
 /** Preview of a sleeping tab (no live WebView): desaturated. */
 private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })

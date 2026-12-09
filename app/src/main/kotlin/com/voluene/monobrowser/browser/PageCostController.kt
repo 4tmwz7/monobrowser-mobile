@@ -1,0 +1,291 @@
+package com.voluene.monobrowser.browser
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.os.BatteryManager
+import android.os.Process
+import android.os.SystemClock
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import com.voluene.monobrowser.R
+import com.voluene.monobrowser.adblock.HostUtils
+import com.voluene.monobrowser.cost.AppTotals
+import com.voluene.monobrowser.cost.CostCounters
+import com.voluene.monobrowser.cost.CostModel
+import com.voluene.monobrowser.cost.CostScript
+import com.voluene.monobrowser.cost.CostSnapshot
+import com.voluene.monobrowser.cost.PageReport
+import com.voluene.monobrowser.cost.SiteCostPanel
+import com.voluene.monobrowser.cost.SiteCostStore
+import com.voluene.monobrowser.cost.SiteTotal
+import com.voluene.monobrowser.cost.TabMeter
+import com.voluene.monobrowser.cost.ThrottleDecision
+import com.voluene.monobrowser.cost.ThrottleInput
+import com.voluene.monobrowser.cost.ThrottlePolicy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** What the cost controller asks of the facade: what is on screen and what plays. */
+internal interface PageCostHost {
+    /** Tabs on screen: the active one and, in a shown split, the other pane. Never slowed down. */
+    val visibleTabIds: Set<Long>
+    val floatingTabId: Long?
+    val audibleTabs: Set<Long>
+    val appVisible: Boolean
+
+    /** The tab plays media the media controller knows of (notification / floating window). */
+    fun keepsPlaying(id: Long): Boolean
+}
+
+/**
+ * What each tab costs (data, CPU, battery) and the slowdown of greedy background tabs. All WebViews share one renderer
+ * process, so Android cannot say what a single tab uses; each page measures itself ([CostScript]) and reports here.
+ * The numbers are estimates ([CostModel]); only the app-wide ones in [appTotals] are Android's own.
+ *
+ * Normal tabs add to the per-site store ([SiteCostStore]); private tabs are measured in memory only (their [TabMeter]
+ * dies with the tab) and never reach disk. Slowing a tab down is a number the pages poll in every report
+ * ([CostBridge.report] returns it), so it reaches frames too; it never applies to a tab on screen, playing media,
+ * pinned / "never sleep" or exempted by the user ([ThrottlePolicy]). Main thread, except the bridge.
+ */
+internal class PageCostController(
+    private val core: TabCore,
+    private val store: SiteCostStore,
+    private val host: PageCostHost,
+) {
+    private val meters = HashMap<Long, TabMeter>()
+
+    /** Tabs being slowed down: replaced as a whole on the main thread, read by the bridge on WebView threads. */
+    @Volatile private var slow: Set<Long> = emptySet()
+
+    /** Tabs the user asked not to slow down (until the app closes). */
+    private val exempt = HashSet<Long>()
+
+    /** Tabs slowed while the app was in the background: announced when it comes back. */
+    private val notices = LinkedHashSet<Long>()
+
+    private val startNetwork = networkNow()
+
+    private var cellularAt = Long.MIN_VALUE
+    private var cellular = false
+    private var capacityAt = Long.MIN_VALUE
+    private var capacity = CostModel.DEFAULT_CAPACITY_MAH
+
+    init {
+        core.scope.launch {
+            while (isActive) {
+                delay(TICK_MS)
+                tick()
+            }
+        }
+    }
+
+    private val enabled: Boolean get() = core.settings.pageCostEnabled
+
+    // --- Wiring ---
+
+    /** A WebView was made: its pages report through the bridge, the script runs from the start. */
+    fun wire(tabId: Long, webView: WebView) {
+        webView.addJavascriptInterface(CostBridge(tabId), CostScript.BRIDGE)
+        if (core.documentStartScripts) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CostScript.SOURCE, setOf("*")) }
+        }
+    }
+
+    /** Without document-start scripts the script goes in once the page has loaded (it is idempotent, observers are buffered). */
+    fun injectFallback(tabId: Long) {
+        if (core.documentStartScripts || !enabled) return
+        core.webViews[tabId]?.let { runCatching { it.evaluateJavascript(CostScript.SOURCE, null) } }
+    }
+
+    /** The page's side of the bridge; its methods run on a WebView thread, so they only parse and hand over. */
+    inner class CostBridge(private val tabId: Long) {
+        @JavascriptInterface
+        fun report(json: String?): Int {
+            if (json == null || !enabled) return 0
+            PageReport.parse(json)?.let { report ->
+                val at = SystemClock.elapsedRealtime()
+                core.mainHandler.post { ingest(tabId, report, at) }
+            }
+            return if (tabId in slow) ThrottlePolicy.SLOW_INTERVAL_MS else 0
+        }
+    }
+
+    // --- Measuring ---
+
+    private fun ingest(id: Long, report: PageReport, at: Long) {
+        if (!enabled) return
+        val tab = core.tab(id) ?: return
+        if (core.webViews[id] == null) return // released meanwhile
+        val meter = meters.getOrPut(id) { TabMeter(tab.isPrivate) }
+        val change = meter.ingest(report, at, isCellular(at), id in host.audibleTabs) ?: return
+        if (!meter.isPrivate && !change.delta.isEmpty) {
+            val site = HostUtils.normalizeHost(change.host) ?: HostUtils.normalizeHost(tab.url)
+            if (site != null) store.add(site, change.delta)
+        }
+        if (report.top == 1) evaluate(id, tab, meter, at)
+    }
+
+    private fun isCellular(now: Long): Boolean {
+        if (cellularAt == Long.MIN_VALUE || now - cellularAt > NETWORK_CACHE_MS) {
+            cellularAt = now
+            cellular = runCatching {
+                val cm = core.app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            }.getOrDefault(false)
+        }
+        return cellular
+    }
+
+    // --- Slowing down ---
+
+    private val throttleOn: Boolean get() = core.settings.let { it.pageCostEnabled && it.throttleBackgroundTabs }
+
+    private fun evaluate(id: Long, tab: Tab, meter: TabMeter, now: Long) {
+        val input = ThrottleInput(
+            background = id !in host.visibleTabIds && id != host.floatingTabId,
+            hiddenBusy = meter.hiddenBusy,
+            hiddenWakesPerSec = meter.hiddenWakesPerSec,
+            hiddenObservedMs = meter.hiddenObservedMs,
+            playingMedia = id in host.audibleTabs || host.keepsPlaying(id) || meter.mediaPlaying(now),
+            keepAlive = tab.neverSleep || tab.pinned,
+            exempt = id in exempt || !throttleOn,
+            slowed = id in slow,
+        )
+        when (ThrottlePolicy.decide(input)) {
+            ThrottleDecision.SLOW -> slowDown(id, tab)
+            ThrottleDecision.RELEASE -> release(id)
+            ThrottleDecision.KEEP -> Unit
+        }
+    }
+
+    private fun slowDown(id: Long, tab: Tab) {
+        slow = slow + id
+        if (host.appVisible) announce(listOf(id)) else notices += id
+    }
+
+    /** "X was slowed down to save battery" in the message bar, with an action to undo it; a private tab is not named. */
+    private fun announce(ids: List<Long>) {
+        val tabs = ids.mapNotNull { core.tab(it) }
+        val first = tabs.firstOrNull() ?: return
+        if (tabs.size > 1) {
+            core.showMessage(core.str(R.string.cost_slowed_many, tabs.size))
+            return
+        }
+        val name = if (first.isPrivate) core.str(R.string.cost_slowed_private_name) else first.title.ifBlank { HostUtils.hostOfUrl(first.url) ?: first.url }
+        core.showMessage(core.str(R.string.cost_slowed, name.take(60)), core.str(R.string.cost_slowed_undo)) {
+            exempt += first.id
+            release(first.id)
+        }
+    }
+
+    private fun release(id: Long) {
+        if (id !in slow) return
+        slow = slow - id
+        notices -= id
+        // The main frame at once; frames and the rest follow with their next report (which a tab coming to the screen triggers).
+        core.webViews[id]?.let { runCatching { it.evaluateJavascript(RELEASE_JS, null) } }
+    }
+
+    /** The tabs on screen changed: what is shown is no longer slowed, and what is learned about hidden time starts afresh. */
+    fun onVisibilityChanged() {
+        val shown = host.visibleTabIds + listOfNotNull(host.floatingTabId)
+        shown.forEach { id ->
+            meters[id]?.shown()
+            release(id)
+        }
+    }
+
+    fun onAppVisible(visible: Boolean) {
+        if (!visible || notices.isEmpty()) return
+        val ids = notices.filter { it in slow }
+        notices.clear()
+        if (ids.isNotEmpty()) announce(ids)
+    }
+
+    /** The WebView of [id] goes away (sleep, rebuild): its documents are over; the totals stay. */
+    fun onReleasing(id: Long) {
+        meters[id]?.released()
+        slow = slow - id
+        notices -= id
+    }
+
+    fun forgetTab(id: Long) {
+        meters.remove(id)
+        exempt -= id
+        notices -= id
+        slow = slow - id
+    }
+
+    private fun tick() {
+        if (meters.isEmpty() && slow.isEmpty()) return
+        meters.keys.filter { core.tab(it) == null }.forEach(::forgetTab)
+        if (slow.isNotEmpty()) {
+            if (!throttleOn) slow.toList().forEach(::release) else onVisibilityChanged()
+        }
+    }
+
+    // --- What the screens ask ---
+
+    /** The tabs' costs now. */
+    fun snapshot(): CostSnapshot = CostSnapshot(
+        tabs = meters.mapNotNull { (id, meter) -> if (meter.totals.isEmpty) null else id to meter.view(id in slow) }.toMap(),
+        capacityMah = capacityMah(),
+    )
+
+    fun topSites(spanDays: Int, limit: Int): List<SiteTotal> = store.top(spanDays, limit)
+
+    /** The cost of a tab's page and its site today, for the Site information sheet. */
+    fun panel(tabId: Long): SiteCostPanel {
+        val tab = core.tab(tabId)
+        val view = meters[tabId]?.takeIf { !it.totals.isEmpty }?.view(tabId in slow)
+        val site = if (tab == null || tab.isPrivate) null else HostUtils.normalizeHost(tab.url)?.let { store.siteTotal(it, 1) }
+        return SiteCostPanel(view, site, capacityMah())
+    }
+
+    /** Real numbers of the whole app (Android's own counters), against which the per-tab estimates can be judged. */
+    fun appTotals(): AppTotals {
+        val now = networkNow()
+        val network = if (now != null && startNetwork != null) (now - startNetwork).coerceAtLeast(0) else null
+        return AppTotals(network, Process.getElapsedCpuTime())
+    }
+
+    /** Settings -> reset: the saved per-site numbers and the tabs' totals go. */
+    fun reset() {
+        store.reset()
+        meters.values.forEach { it.resetTotals() }
+    }
+
+    private fun networkNow(): Long? {
+        val uid = Process.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid)
+        val tx = TrafficStats.getUidTxBytes(uid)
+        return if (rx < 0 || tx < 0) null else rx + tx
+    }
+
+    /** The battery's size from the charge counter and level (no permission needed), refreshed every few minutes. */
+    private fun capacityMah(): Double {
+        val now = SystemClock.elapsedRealtime()
+        if (capacityAt == Long.MIN_VALUE || now - capacityAt > CAPACITY_CACHE_MS) {
+            capacityAt = now
+            runCatching {
+                val bm = core.app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                capacity = CostModel.capacityMah(
+                    bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                )
+            }
+        }
+        return capacity
+    }
+
+    private companion object {
+        const val TICK_MS = 5_000L
+        const val NETWORK_CACHE_MS = 10_000L
+        const val CAPACITY_CACHE_MS = 300_000L
+        const val RELEASE_JS = "window.__monoSlow&&window.__monoSlow(0)"
+    }
+}

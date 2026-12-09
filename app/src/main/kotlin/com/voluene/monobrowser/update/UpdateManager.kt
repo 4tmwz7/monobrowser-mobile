@@ -159,8 +159,20 @@ class UpdateManager(context: Context) {
         }
     }
 
+    /**
+     * Set by the browser UI: asks for the notification permission (Android 13+) and then runs the block, so the "updated, tap
+     * to open" notification can be shown after the install. Not set (or the system screen for installing is needed
+     * first): the update starts right away.
+     */
+    @Volatile var notificationGate: ((() -> Unit) -> Unit)? = null
+
     /** "Update": permission check, download, SHA-256 + package check, install session. */
     fun startUpdate() {
+        val gate = notificationGate
+        if (gate == null || !canInstall() || _status.value.phase.isBusy) beginUpdate() else gate { beginUpdate() }
+    }
+
+    private fun beginUpdate() {
         val s = _status.value
         val release = s.release ?: return
         if (!enabled || s.phase.isBusy || s.phase == UpdatePhase.CHECKING) return
@@ -178,7 +190,7 @@ class UpdateManager(context: Context) {
                 val file = ready ?: download(release)
                 if (file == null) return@launch // cancelled
                 readyFile = file
-                install(file)
+                install(file, release.version)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: UpdateException) {
@@ -197,12 +209,14 @@ class UpdateManager(context: Context) {
         job?.cancel()
         job = null
         abandonSession()
+        UpdateNoticeStore.clear(context)
         runCatching { updatesDir.deleteRecursively() }
         readyFile = null
         _status.update { if (it.release != null) it.copy(phase = UpdatePhase.AVAILABLE, error = null, errorDetail = null) else it }
     }
 
     private fun fail(error: UpdateError, detail: String? = null) {
+        UpdateNoticeStore.clear(context)
         _status.update { it.copy(phase = UpdatePhase.FAILED, error = error, errorDetail = detail) }
         if (error != UpdateError.INSTALL_CANCELLED) {
             runCatching { updatesDir.deleteRecursively() }
@@ -277,7 +291,7 @@ class UpdateManager(context: Context) {
     private fun versionCodeOf(info: android.content.pm.PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
-    private fun install(file: File) {
+    private fun install(file: File, version: String) {
         if (!canInstall()) {
             _status.update { it.copy(phase = UpdatePhase.NEEDS_PERMISSION) }
             return
@@ -304,9 +318,12 @@ class UpdateManager(context: Context) {
                 val pending = android.app.PendingIntent.getBroadcast(
                     context, id, intent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE,
                 )
+                // The system replaces the app and kills it: the marker lets UpdatedReceiver announce the new version.
+                UpdateNoticeStore.mark(context, version)
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
+            UpdateNoticeStore.clear(context)
             abandonSession()
             throw e
         }

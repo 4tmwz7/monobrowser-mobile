@@ -565,7 +565,7 @@ internal fun BlockedBadge(tab: Tab, fg: Color, count: (Tab) -> Int) {
     if (blocked <= 0) return
     val description = stringResource(R.string.tab_blocked_count, blocked)
     Box(
-        Modifier.padding(start = 6.dp).border(1.dp, fg, RectangleShape)
+        Modifier.padding(start = 6.dp).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
             .semantics { contentDescription = description }.padding(horizontal = 4.dp),
     ) { Text(blocked.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(11f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(11f), fontWeight = FontWeight.Bold, maxLines = 1) }
 }

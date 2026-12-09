@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug override of src/main/res/xml/shortcuts.xml: the debug applicationId has the ".dev" suffix and a shortcut
+     intent needs the exact package. Keep the two files in sync. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_tab"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_new_tab"
+        android:shortcutShortLabel="@string/shortcut_new_tab">
+        <intent
+            android:action="com.voluene.monobrowser.action.NEW_TAB"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser.dev" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_private_tab"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_private_tab"
+        android:shortcutShortLabel="@string/shortcut_new_private_tab">
+        <intent
+            android:action="com.voluene.monobrowser.action.NEW_PRIVATE_TAB"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser.dev" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.voluene.monobrowser.action.SEARCH"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser.dev" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_private_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_private_search"
+        android:shortcutShortLabel="@string/shortcut_search_private">
+        <intent
+            android:action="com.voluene.monobrowser.action.SEARCH_PRIVATE"
+            android:targetClass="com.voluene.monobrowser.MainActivity"
+            android:targetPackage="com.voluene.monobrowser.dev" />
+    </shortcut>
+</shortcuts>

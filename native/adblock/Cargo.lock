@@ -333,6 +333,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "android_logger",
+ "base64",
  "jni",
  "log",
  "serde_json",

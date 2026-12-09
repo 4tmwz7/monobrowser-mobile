@@ -49,7 +49,7 @@ import kotlinx.coroutines.withContext
 @Composable
 private fun PlainTextEditor(text: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Box(modifier.border(1.dp, scheme.outline, RectangleShape).padding(10.dp)) {
+    Box(modifier.border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(10.dp)) {
         BasicTextField(
             value = text,
             onValueChange = onChange,
@@ -185,6 +185,81 @@ internal fun FilterListsPage(manager: TabManager, onBack: () -> Unit) {
             stringResource(R.string.adblock_custom_add), "https://", stringResource(R.string.adblock_custom_placeholder), stringResource(R.string.dialog_ok),
             { url -> manager.updateSettings { s -> s.copy(customFilterLists = (s.customFilterLists + url.trim()).distinct()) } }, { adding = false },
             validate = SettingsCodec::isValidFilterListUrl, keyboardType = KeyboardType.Uri,
+        )
+    }
+}
+
+// ---- site identities ----
+
+/** Settings → Privacy → Linked sites: the groups of sites that share one identity (the built-in ones are listed, not editable). */
+@Composable
+internal fun IdentityLinksPage(manager: TabManager, onBack: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val settings by manager.settings.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    SubPage(stringResource(R.string.settings_identity_links), onBack) {
+        Text(stringResource(R.string.identity_links_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        MonoButton(stringResource(R.string.identity_links_add), { adding = true }, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
+        Box(Modifier.height(12.dp))
+        if (settings.identityLinks.isEmpty()) {
+            Text(stringResource(R.string.identity_links_empty), color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(16.dp))
+        }
+        settings.identityLinks.forEachIndexed { index, group ->
+            SettingRow(com.voluene.monobrowser.browser.IdentityGroups.label(group), null, onClick = null) {
+                MonoButton(stringResource(R.string.settings_remove), {
+                    manager.updateSettings { s -> s.copy(identityLinks = com.voluene.monobrowser.browser.IdentityGroups.unlink(s.identityLinks, index)) }
+                })
+            }
+        }
+        com.voluene.monobrowser.browser.IdentityGroups.BUILT_IN.forEach { group ->
+            val shown = group.filterNot(com.voluene.monobrowser.browser.IdentityGroups::isWildcard).take(4)
+            SettingRow(stringResource(R.string.identity_links_builtin, com.voluene.monobrowser.browser.IdentityGroups.label(shown)), null, onClick = null)
+        }
+    }
+    if (adding) {
+        TextInputDialog(
+            stringResource(R.string.identity_links_add_title), "", stringResource(R.string.identity_links_add_hint), stringResource(R.string.dialog_ok),
+            { text ->
+                val group = com.voluene.monobrowser.browser.IdentityGroups.parseGroup(text) ?: return@TextInputDialog
+                manager.updateSettings { s -> s.copy(identityLinks = com.voluene.monobrowser.browser.IdentityGroups.sanitizeLinks(s.identityLinks + listOf(group))) }
+            },
+            { adding = false },
+            validate = { com.voluene.monobrowser.browser.IdentityGroups.parseGroup(it) != null }, keyboardType = KeyboardType.Uri,
+        )
+    }
+}
+
+/** Settings → Privacy → Fingerprint exceptions: the sites that never get the noise. */
+@Composable
+internal fun FingerprintExceptionsPage(manager: TabManager, onBack: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val settings by manager.settings.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    SubPage(stringResource(R.string.settings_fingerprint_exceptions), onBack) {
+        Text(stringResource(R.string.fingerprint_exceptions_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        MonoButton(
+            stringResource(R.string.fingerprint_exceptions_add), { adding = true }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+            enabled = settings.fingerprintExceptions.size < com.voluene.monobrowser.settings.AppSettings.MAX_FINGERPRINT_EXCEPTIONS,
+        )
+        Box(Modifier.height(12.dp))
+        if (settings.fingerprintExceptions.isEmpty()) {
+            Text(stringResource(R.string.fingerprint_exceptions_empty), color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(16.dp))
+        }
+        settings.fingerprintExceptions.forEach { site ->
+            SettingRow(site, null, onClick = null) {
+                MonoButton(stringResource(R.string.settings_remove), { manager.updateSettings { s -> s.copy(fingerprintExceptions = s.fingerprintExceptions - site) } })
+            }
+        }
+    }
+    if (adding) {
+        TextInputDialog(
+            stringResource(R.string.fingerprint_exceptions_add), "", stringResource(R.string.fingerprint_exceptions_add_hint), stringResource(R.string.dialog_ok),
+            { text ->
+                val site = com.voluene.monobrowser.browser.SiteKey.ofInput(text) ?: return@TextInputDialog
+                manager.updateSettings { s -> s.copy(fingerprintExceptions = (s.fingerprintExceptions + site).distinct()) }
+            },
+            { adding = false },
+            validate = { com.voluene.monobrowser.browser.SiteKey.ofInput(it) != null }, keyboardType = KeyboardType.Uri,
         )
     }
 }

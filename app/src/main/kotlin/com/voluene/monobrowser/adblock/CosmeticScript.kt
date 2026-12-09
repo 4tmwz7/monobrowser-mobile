@@ -36,10 +36,18 @@ object CosmeticScript {
             "var st=document.getElementById('__mono_adblock_css');if(!st){st=document.createElement('style');st.id='__mono_adblock_css';" +
             "(document.head||document.documentElement).appendChild(st);}st.textContent=css;}catch(e){}})();"
 
+    /** Runs [js] (scriptlets from the engine) as one function: its helpers stay out of the page, a failure stays silent. */
+    fun wrapScriptlets(js: String): String = "(function(){try{\n" + js + "\n}catch(e){}})();"
+
     /**
      * Static document-start script (runs in every frame before page scripts). Asks the native bridge
      * (`window.MonoAdblock`, see [RustAdBlocker]) for hostname CSS, then keeps asking for generic
      * class/id selectors as the DOM grows. The bridge returns "" when blocking is off for the site.
+     *
+     * Scriptlets (`##+js`) run first, in the page's own world and before any page script, through an indirect `eval`:
+     * a document-start script is not subject to the page's CSP, but `eval` is, so a strict `script-src` without
+     * `unsafe-eval` makes it throw. Then the main frame asks the bridge to run them with `evaluateJavascript` (not
+     * subject to CSP, a moment later); frames of such pages get no scriptlets.
      */
     val DOCUMENT_START: String = """
 (function(){
@@ -49,6 +57,13 @@ object CosmeticScript {
     var href = location.href;
     if (!/^https?:/i.test(href)) return;
     window.__monoAdblock = true;
+    try {
+      var js = b.injectedScript ? b.injectedScript(href) : '';
+      if (js) {
+        try { (0, eval)('(function(){try{\n' + js + '\n}catch(e){}})();'); }
+        catch (e) { if (window === window.top && b.scriptletsRefused) b.scriptletsRefused(); }
+      }
+    } catch (e) {}
     var sheet = null, fallback = null, sheetText = '';
     function apply(css) {
       if (!css) return;

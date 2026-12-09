@@ -16,6 +16,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.voluene.monobrowser.adblock.AdBlocker
+import com.voluene.monobrowser.adblock.BlockDecision
 import com.voluene.monobrowser.adblock.ResourceType
 import com.voluene.monobrowser.util.Network
 import com.voluene.monobrowser.adblock.CosmeticScript
@@ -74,6 +75,8 @@ class MonoWebViewClient(
             request.method.equals("GET", true) && (view as? MonoWebView)?.consumeCtrlClick() == true &&
             ui.openLinkInBackground(tabId, url)
         ) return true
+        // Separate identities: a page of another site is loaded by a WebView on that site's profile.
+        if (request.isForMainFrame && action == LinkAction.Load && ui.interceptCrossSite(tabId, url, request.method, request.requestHeaders.orEmpty())) return true
         // HTTPS-Only: an http:// page (a link, a redirect) is loaded over https instead, or the warning page is shown.
         if (request.isForMainFrame && action == LinkAction.Load && ui.upgradeNavigation(tabId, url, request.isRedirect)) return true
         if (request.isForMainFrame && action == LinkAction.Load) events.onNavigationRequest(tabId, url)
@@ -104,7 +107,15 @@ class MonoWebViewClient(
      * back / forward from the cache starts no page): a repeat counts once and skips the engine.
      */
     private val blockedUrls = com.voluene.monobrowser.adblock.BlockedUrlSet()
+
+    /** The part of [blockedUrls] that was answered with a `$redirect` resource: a repeat must get the resource again. */
+    private val redirectedUrls = com.voluene.monobrowser.adblock.BlockedUrlSet()
     private var blockedHost: String? = null
+
+    private fun clearBlocked() {
+        blockedUrls.clear()
+        redirectedUrls.clear()
+    }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (request.isForMainFrame) return null
@@ -112,37 +123,47 @@ class MonoWebViewClient(
         val type = ResourceTypes.guess(false, request.url.path, request.requestHeaders.orEmpty())
         // Already blocked in this load (a script retrying its blocked request in a loop): answered again without the
         // JNI call into the engine, and not counted again. The live switches still win: blocking turned off, or the
-        // page's site excepted, since the first block lets the request through.
-        if (blockedUrls.contains(url, type)) return if (adBlocker.isEnabledFor(sourceUrl)) blockedResponse() else null
-        if (!adBlocker.shouldBlock(url, sourceUrl, type)) return null
+        // page's site excepted, since the first block lets the request through. A redirected URL asks the engine again
+        // (the answer carries the resource).
+        if (blockedUrls.contains(url, type) && !redirectedUrls.contains(url, type)) {
+            return if (adBlocker.isEnabledFor(sourceUrl)) blockedResponse() else null
+        }
+        val decision = adBlocker.decide(url, sourceUrl, type)
+        if (decision is BlockDecision.Allow) return null
+        if (decision is BlockDecision.Redirect) redirectedUrls.add(url, type)
         if (blockedUrls.add(url, type)) {
             blockStats?.record(type)
             events.onBlocked(tabId)
         }
-        return blockedResponse()
+        return if (decision is BlockDecision.Redirect) redirectResponse(decision) else blockedResponse()
     }
 
     /** An empty answer (204). A fresh stream each time: a response owns its stream. */
     private fun blockedResponse() = WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
+    /** The stand-in resource of a `$redirect` rule (an empty script, a 1x1 gif, ...). */
+    private fun redirectResponse(r: BlockDecision.Redirect) =
+        WebResourceResponse(r.mimeType, r.encoding, 200, "OK", r.headers, ByteArrayInputStream(r.body))
+
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         sourceUrl = url
-        blockedUrls.clear()
+        clearBlocked()
         blockedHost = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
-        injectCosmetic(view, url) // adblock: cosmetic
+        injectCosmetic(view, url, scriptlets = true) // adblock: cosmetic + scriptlets
         events.onPageStarted(tabId, url)
         events.onNavState(tabId, url, view.canGoBack(), view.canGoForward())
     }
 
     // adblock: cosmetic (fallback when the document-start script is unavailable; otherwise a no-op)
     override fun onPageCommitVisible(view: WebView, url: String) {
-        injectCosmetic(view, url)
+        injectCosmetic(view, url, scriptlets = false)
         events.onPageCommitVisible(tabId)
     }
 
-    // adblock: cosmetic
-    private fun injectCosmetic(view: WebView, url: String) {
+    // adblock: cosmetic + scriptlets (scriptlets only once per page: at its start)
+    private fun injectCosmetic(view: WebView, url: String, scriptlets: Boolean) {
         if (adBlocker.cosmeticAtDocumentStart) return
+        if (scriptlets) adBlocker.injectedScript(url)?.let { view.evaluateJavascript(CosmeticScript.wrapScriptlets(it), null) }
         adBlocker.cosmeticCss(url)?.let { view.evaluateJavascript(CosmeticScript.inject(it), null) }
     }
 
@@ -157,7 +178,7 @@ class MonoWebViewClient(
         // The same site (a reload, an in-page route change) keeps the set.
         val host = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
         if (host != blockedHost) {
-            blockedUrls.clear()
+            clearBlocked()
             blockedHost = host
         }
         events.onNavigationRequest(tabId, url) // history navigations (back/forward, bfcache) may not report a page start

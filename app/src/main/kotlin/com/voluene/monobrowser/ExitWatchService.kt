@@ -41,6 +41,10 @@ class ExitWatchService : Service() {
         if (plan.cookies) runCatching { CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() } }
         if (plan.siteStorage) runCatching { WebStorage.getInstance().deleteAllData() }
         if (plan.cache) runCatching { WebView(app).apply { clearCache(true); destroy() } }
+        // The profiles of separate site identities (nothing alive here: no WebView of the browser is running).
+        if (plan.cookies) com.voluene.monobrowser.browser.ProfileData.removeCookies { }
+        if (plan.siteStorage) com.voluene.monobrowser.browser.ProfileData.deleteStorage()
+        if (plan.cache) com.voluene.monobrowser.browser.ProfileData.clearCaches(app) { null }
         if (plan.history) app.persistScope.launch {
             runCatching { com.voluene.monobrowser.data.HistoryDb(app).use { it.clear() } }
             runCatching { com.voluene.monobrowser.browser.FaviconStore(java.io.File(app.filesDir, "favicons")).clear() }

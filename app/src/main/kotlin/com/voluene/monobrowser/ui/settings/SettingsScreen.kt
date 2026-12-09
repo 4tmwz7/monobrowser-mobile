@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.ui.settings
 
 import com.voluene.monobrowser.ui.common.handCursor
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,7 +62,9 @@ import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.NewTabPage
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsCodec
+import com.voluene.monobrowser.settings.CustomThemes
 import com.voluene.monobrowser.settings.Themes
+import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.common.ChoiceDialog
 import com.voluene.monobrowser.ui.common.ConfirmDialog
 import com.voluene.monobrowser.ui.common.HairLine
@@ -87,7 +90,7 @@ internal fun settingMatches(query: String, title: String, subtitle: String?): Bo
     return com.voluene.monobrowser.ui.palette.PaletteEngine.fold(query).split(' ').filter { it.isNotBlank() }.all { haystack.contains(it) }
 }
 
-internal enum class Page { Theme, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup }
+internal enum class Page { Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
 
 internal const val WEBSITE = "https://monobrowser.vercel.app"
 
@@ -99,9 +102,10 @@ private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLoc
  * rows of one category on a page pushed over it (sub-pages such as the bar layout are pushed over that). Back goes up one level.
  */
 @Composable
-fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: () -> Unit) {
-    var category by remember { mutableStateOf<SettingsCategory?>(null) }
-    var page by remember { mutableStateOf<Page?>(null) }
+fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: () -> Unit, startCategory: SettingsCategory? = null, startPage: Boolean = false) {
+    var category by remember { mutableStateOf(startCategory) }
+    var page by remember { mutableStateOf<Page?>(if (startPage) Page.Pairing else null) }
+    var device by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
@@ -117,9 +121,11 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
         showClearOnExit = { clearOnExitDialog = true },
         showSyncSetup = { syncSetup = true },
         showSyncStop = { syncStop = true },
+        showDevice = { device = it },
         names = rememberSettingsNames(),
     )
-    val back = { page = null }
+    // The colour editor goes back to the theme list, every other sub-page to its category.
+    val back = { page = if (page == Page.ThemeEditor) Page.Theme else null }
     val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     if (window.twoPaneSettings) {
         // Tablets, unfolded landscape, DeX: the category list beside the open category (the first one at the start);
@@ -137,7 +143,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
             Box(Modifier.fillMaxHeight().width(1.dp).background(scheme.outline))
             Box(Modifier.weight(1f).fillMaxHeight().consumeWindowInsets(side.only(WindowInsetsSides.Start))) {
                 androidx.compose.runtime.key(shownCategory) { CategoryPage(shownCategory, env, showClose = false) {} }
-                com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) }
+                com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) { page = it } }
             }
         }
     } else {
@@ -148,7 +154,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
         com.voluene.monobrowser.ui.common.PushedPage(category, onBack = { category = null }, backEnabled = page == null) { shown ->
             CategoryPage(shown, env) { category = null }
         }
-        com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) }
+        com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) { page = it } }
     }
     // Dialogs are drawn last: over every page. `currentDialog` reads the LIVE dialog key: ChoiceDialog runs its
     // selection and its dismissal in one handler, so a chain (engine -> custom address, new tab -> homepage)
@@ -157,6 +163,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
     if (clearDialog) ClearDataDialog(manager) { clearDialog = false }
     if (clearOnExitDialog) ClearOnExitDialog(manager) { clearOnExitDialog = false }
     if (syncSetup) SyncSetupDialog(manager) { syncSetup = false }
+    device?.let { DeviceDialogs(manager.handoff, it) { device = null } }
     if (syncStop) {
         ConfirmDialog(
             stringResource(R.string.sync_stop), stringResource(R.string.sync_stop_message), stringResource(R.string.sync_stop_confirm),
@@ -170,9 +177,10 @@ private const val TWO_PANE_LIST_DP = 360
 
 /** A sub-page of a setting (theme list, bar layout, ...). */
 @Composable
-private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit) {
+private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit, open: (Page) -> Unit) {
         when (shown) {
-            Page.Theme -> ThemePage(manager, back)
+            Page.Theme -> ThemePage(manager, back, open)
+            Page.ThemeEditor -> ThemeEditorPage(manager, back)
             Page.SiteThemes -> SiteThemesPage(manager, back)
             Page.Exceptions -> ExceptionsPage(manager, back)
             Page.Permissions -> PermissionsPage(manager, back)
@@ -186,7 +194,11 @@ private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit) 
             }
             Page.Userscripts -> UserscriptsPage(manager, back)
             Page.FilterLists -> FilterListsPage(manager, back)
+            Page.IdentityLinks -> IdentityLinksPage(manager, back)
+            Page.FingerprintExceptions -> FingerprintExceptionsPage(manager, back)
             Page.Backup -> BackupPage(manager, back)
+            Page.Pairing -> PairingPage(manager, back)
+            Page.Cost -> SubPage(stringResource(R.string.cost_title), back) { com.voluene.monobrowser.ui.cost.PageCostBody(manager) }
             Page.Tips -> SubPage(stringResource(R.string.tips_title), back) {
                 com.voluene.monobrowser.ui.onboarding.GestureTips(Modifier.padding(20.dp))
             }
@@ -256,8 +268,10 @@ private fun categoryTitle(category: SettingsCategory): String = stringResource(
         SettingsCategory.APPEARANCE -> R.string.settings_cat_appearance
         SettingsCategory.TABS_GESTURES -> R.string.settings_cat_tabs
         SettingsCategory.PAGES -> R.string.settings_cat_pages
+        SettingsCategory.AI -> R.string.settings_cat_ai
         SettingsCategory.PRIVACY -> R.string.settings_cat_privacy
         SettingsCategory.SYNC -> R.string.settings_cat_sync
+        SettingsCategory.DEVICES -> R.string.settings_cat_devices
         SettingsCategory.ABOUT -> R.string.settings_cat_about
     },
 )
@@ -270,8 +284,10 @@ private fun categorySummary(category: SettingsCategory): String = stringResource
         SettingsCategory.APPEARANCE -> R.string.settings_cat_appearance_hint
         SettingsCategory.TABS_GESTURES -> R.string.settings_cat_tabs_hint
         SettingsCategory.PAGES -> R.string.settings_cat_pages_hint
+        SettingsCategory.AI -> R.string.settings_cat_ai_hint
         SettingsCategory.PRIVACY -> R.string.settings_cat_privacy_hint
         SettingsCategory.SYNC -> R.string.settings_cat_sync_hint
+        SettingsCategory.DEVICES -> R.string.settings_cat_devices_hint
         SettingsCategory.ABOUT -> R.string.settings_cat_about_hint
     },
 )
@@ -282,8 +298,10 @@ private fun categoryIcon(category: SettingsCategory): ImageVector = when (catego
     SettingsCategory.APPEARANCE -> MenuIcons.Contrast
     SettingsCategory.TABS_GESTURES -> MenuIcons.Tabs
     SettingsCategory.PAGES -> MenuIcons.Article
+    SettingsCategory.AI -> MenuIcons.Sparkle
     SettingsCategory.PRIVACY -> Icons.Filled.Lock
     SettingsCategory.SYNC -> Icons.Filled.Refresh
+    SettingsCategory.DEVICES -> MenuIcons.Desktop
     SettingsCategory.ABOUT -> Icons.Filled.Info
 }
 
@@ -362,6 +380,7 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             // Custom needs an address first.
             if (choice == SearchEngine.CUSTOM) env.showDialog("customUrl")
         }, { if (currentDialog() == "engine") dismiss() })
+        "agentDetails" -> com.voluene.monobrowser.ui.ai.AgentDetailsDialog(env.manager, dismiss)
         "startup" -> ChoiceDialog(stringResource(R.string.settings_startup), names.startup.toList(), settings.startupMode, { c -> update { it.copy(startupMode = c) } }, dismiss)
         "newtab" -> ChoiceDialog(stringResource(R.string.settings_newtab_page), names.newTab.toList(), settings.newTabPage, { c ->
             update { it.copy(newTabPage = c) }
@@ -381,6 +400,20 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             AppSettings.PRIVATE_LOCK_DELAYS.map { it to privateLockDelayLabel(it) }, settings.privateLockDelaySec,
             { c -> update { it.copy(privateLockDelaySec = c) } }, dismiss,
         )
+        "identityKeep" -> ChoiceDialog(
+            stringResource(R.string.settings_identity_keep),
+            AppSettings.IDENTITY_KEEP_DAYS.map { it to identityKeepLabel(it) }, settings.identityKeepDays,
+            { c -> update { it.copy(identityKeepDays = c) } }, dismiss,
+        )
+        "identityMax" -> ChoiceDialog(
+            stringResource(R.string.settings_identity_max),
+            AppSettings.IDENTITY_MAX_PROFILES.map { it to stringResource(R.string.settings_identity_count, it) }, settings.identityMaxProfiles,
+            { c -> update { it.copy(identityMaxProfiles = c) } }, dismiss,
+        )
+        "identityClearAll" -> ConfirmDialog(
+            stringResource(R.string.settings_identity_clear_all), stringResource(R.string.settings_identity_clear_all_hint, env.manager.identityProfileCount()),
+            stringResource(R.string.settings_remove), { env.manager.clearAllIdentities() }, dismiss,
+        )
         "mode" -> ChoiceDialog(stringResource(R.string.settings_mode), names.modes.toList(), settings.themeMode, { c -> update { it.copy(themeMode = c) } }, dismiss)
         "pageMode" -> ChoiceDialog(stringResource(R.string.settings_page_theme), names.modes.toList(), settings.pageThemeMode, { c -> update { it.copy(pageThemeMode = c) } }, dismiss)
         "customUrl" -> TextInputDialog(
@@ -389,6 +422,7 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             { v -> update { it.copy(customSearchUrl = v.trim(), searchEngine = SearchEngine.CUSTOM) } }, dismiss,
             validate = SettingsCodec::isValidSearchUrl, keyboardType = KeyboardType.Uri,
         )
+        "deviceName" -> DeviceNameDialog(env.manager.handoff, dismiss)
         "homepage" -> TextInputDialog(
             stringResource(R.string.settings_homepage_url), settings.homepageUrl, stringResource(R.string.settings_homepage_hint),
             stringResource(R.string.dialog_ok),
@@ -445,9 +479,10 @@ private fun ClearDataDialog(manager: TabManager, onDismiss: () -> Unit) {
 // ---- theme page ----
 
 @Composable
-private fun ThemePage(manager: TabManager, onBack: () -> Unit) {
+private fun ThemePage(manager: TabManager, onBack: () -> Unit, open: (Page) -> Unit) {
     val settings by manager.settings.collectAsState()
     val scheme = MaterialTheme.colorScheme
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     SubPage(stringResource(R.string.settings_theme), onBack) {
         Text(stringResource(R.string.settings_theme_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         ThemeRow(stringResource(R.string.settings_theme_default), null, settings.themeId == Themes.DEFAULT_ID) {
@@ -456,23 +491,40 @@ private fun ThemePage(manager: TabManager, onBack: () -> Unit) {
         Themes.PRESETS.forEach { preset ->
             ThemeRow(preset.name, preset, settings.themeId == preset.id) { manager.updateSettings { it.copy(themeId = preset.id) } }
         }
+        // Custom: starts from the colours of the theme in use (or the custom colours saved earlier) and opens the editor.
+        val custom = settings.customTheme ?: CustomThemes.fromTokens(Themes.tokens(settings.themeId, settings.themeMode, systemDark))
+        ThemeRow(
+            stringResource(R.string.settings_theme_custom), null, settings.themeId == CustomThemes.ID,
+            swatch = listOf(custom.bg, custom.fg, custom.accent, custom.danger), detail = stringResource(R.string.settings_theme_custom_hint),
+        ) {
+            manager.updateSettings { s ->
+                s.copy(themeId = CustomThemes.ID, customTheme = s.customTheme ?: CustomThemes.fromTokens(Themes.tokens(s.themeId, s.themeMode, systemDark)))
+            }
+            open(Page.ThemeEditor)
+        }
     }
 }
 
 @Composable
-private fun ThemeRow(name: String, preset: com.voluene.monobrowser.settings.ThemePreset?, selected: Boolean, onClick: () -> Unit) {
+private fun ThemeRow(
+    name: String, preset: com.voluene.monobrowser.settings.ThemePreset?, selected: Boolean,
+    swatch: List<String>? = null, detail: String? = null, onClick: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(18.dp).border(2.dp, scheme.outline, RectangleShape).padding(3.dp)) {
+        Box(Modifier.size(18.dp).border(2.dp, scheme.outline, MonoShape.small).padding(3.dp)) {
             if (selected) Box(Modifier.fillMaxSize().background(scheme.onBackground))
         }
-        Text(name, color = scheme.onBackground, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(name, color = scheme.onBackground, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+            if (detail != null) Text(detail, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
         // Swatch: background / text / accent / danger as flat squares.
-        val colors = preset?.tokens?.let { listOf(it.bg, it.fg, it.accent, it.danger) } ?: listOf("#ffffff", "#000000", "#999999", "#333333")
-        Row(Modifier.border(1.dp, scheme.outline, RectangleShape)) {
+        val colors = swatch ?: preset?.tokens?.let { listOf(it.bg, it.fg, it.accent, it.danger) } ?: listOf("#ffffff", "#000000", "#999999", "#333333")
+        Row(Modifier.clip(MonoShape.small).border(1.dp, scheme.outline, MonoShape.small)) {
             colors.forEach { Box(Modifier.size(20.dp).background(hexColor(it))) }
         }
     }

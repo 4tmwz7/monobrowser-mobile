@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.reader
 
+import androidx.compose.ui.draw.clip
 import com.voluene.monobrowser.ui.common.cutoutPadding
 
 import androidx.compose.foundation.background
@@ -216,8 +217,8 @@ private fun Block(block: ReaderBlock, fontSize: Int, family: FontFamily) {
         }
         BlockKind.CODE -> Text(
             block.text, color = fg, fontFamily = FontFamily.Monospace, fontSize = (fontSize * 0.8f).sp, lineHeight = (fontSize * 1.2f).sp,
-            modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth().background(scheme.surfaceVariant)
-                .border(1.dp, scheme.outlineVariant, RectangleShape).padding(12.dp),
+            modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(scheme.surfaceVariant)
+                .border(1.dp, scheme.outlineVariant, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(12.dp),
         )
     }
 }
@@ -235,7 +236,7 @@ private fun ToolButton(
     val fg = MaterialTheme.colorScheme.onBackground
     Box(
         Modifier.padding(horizontal = 2.dp).size(width = width, height = 36.dp)
-            .then(if (active) Modifier.border(1.dp, fg, RectangleShape) else Modifier)
+            .then(if (active) Modifier.border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium) else Modifier)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,

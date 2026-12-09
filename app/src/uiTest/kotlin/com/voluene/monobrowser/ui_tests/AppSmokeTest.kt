@@ -60,7 +60,7 @@ class AppSmokeTest {
         }
         compose.setContent {
             val settings by manager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(manager) }
+            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners) { BrowserScreen(manager) }
         }
         fun open(label: String, shot: String) {
             compose.onNodeWithContentDescription("Menu").performClick()
@@ -137,7 +137,7 @@ class AppSmokeTest {
         org.junit.Assert.assertEquals(1, manager.readingList.items.value.size)
         compose.setContent {
             val settings by manager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(manager) }
+            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners) { BrowserScreen(manager) }
         }
         save("reading_start")
         compose.onNodeWithText("Saved article title").performClick()
@@ -159,7 +159,7 @@ class AppSmokeTest {
         }
         compose.setContent {
             val settings by manager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(manager) }
+            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners) { BrowserScreen(manager) }
         }
         // Session restore is asynchronous: wait until the start tab exists.
         val until = System.currentTimeMillis() + 5000
@@ -197,7 +197,7 @@ class AppSmokeTest {
         }
         compose.setContent {
             val settings by manager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode) { BrowserScreen(manager) }
+            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners) { BrowserScreen(manager) }
         }
         save("app_start")
         compose.onNodeWithContentDescription("Menu").performClick()

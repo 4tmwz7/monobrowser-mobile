@@ -192,4 +192,20 @@ class BackupCodecTest {
         assertEquals("||a^\n||b^\n", BackupCodec.mergeRules("||a^\n", "||b^\n||a^"))
         assertEquals("||a^\n", BackupCodec.mergeRules("||a^\n", "||a^"))
     }
+
+    @Test fun highlightsRoundTripAndAreValidatedOnRead() {
+        val page = com.voluene.monobrowser.highlights.PageHighlights(
+            "example.com/a", "https://example.com/a", "T", "n-1",
+            listOf(com.voluene.monobrowser.highlights.Highlight("h1", "quote", "p", "s", "note", 5)), 9,
+        )
+        val data = com.voluene.monobrowser.highlights.HighlightData(pages = listOf(page))
+        val file = BackupFile(highlights = BackupCodec.exportHighlights(data))
+        val read = BackupCodec.read(BackupCodec.encode(file)) as BackupRead.Ok
+        assertEquals(data, read.content.highlights)
+        // a backup without the section leaves highlights alone
+        assertNull((BackupCodec.read(BackupCodec.encode(BackupFile())) as BackupRead.Ok).content.highlights)
+        // a page whose key does not match its address is dropped
+        val bad = BackupFile(highlights = BackupCodec.exportHighlights(data.copy(pages = listOf(page.copy(key = "evil.com/")))))
+        assertEquals(0, (BackupCodec.read(BackupCodec.encode(bad)) as BackupRead.Ok).content.highlights!!.pages.size)
+    }
 }

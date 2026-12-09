@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.ui.theme.MonoShape
 
 /** Rectangular text button: outlined, or filled when [inverted]. */
 @Composable
@@ -88,19 +89,20 @@ fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 fun Scrim(onDismiss: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable ModalScope.() -> Unit) =
     ModalHost(onDismiss, modifier, content)
 
-/** Centered rectangular dialog with a hard border (no rounded corners, no shadow); pops in with a soft spring. */
+/** Centered dialog with a hard border (rectangular unless "Rounded corners" is on; no shadow); pops in with a soft spring. */
 @Composable
 fun MonoDialog(onDismiss: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val window = rememberWindowClass()
+    val containerShape = MonoShape.container
     Scrim(onDismiss) {
         Column(
             // A card of readable width on tablets / DeX (not a strip across the monitor), centred.
             // Kept clear of the status/navigation bars, a cutout and the keyboard; content that does not fit (large
             // fonts, short landscape windows) scrolls inside the border instead of being clipped off-screen.
             Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp).maxWidth(window.dialogMaxWidthDp).dialogMotion()
-                .background(scheme.background).border(2.dp, scheme.outline, RectangleShape)
+                .background(scheme.background, containerShape).border(2.dp, scheme.outline, containerShape)
                 // Swallow taps so they do not reach the scrim.
                 .clickable(interactionSource = source, indication = null) {}
                 .verticalScroll(rememberScrollState())
@@ -212,7 +214,7 @@ fun MonoTextField(
 ) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, scheme.outline, RectangleShape).padding(horizontal = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, scheme.outline, MonoShape.medium).padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         BasicTextField(

@@ -27,7 +27,7 @@ import com.voluene.monobrowser.ui.start.monogram
 @Composable
 fun SiteMonogram(url: String, modifier: Modifier = Modifier, size: Dp = 32.dp, color: Color = MaterialTheme.colorScheme.onBackground) {
     val key = TopSites.hostKey(url)
-    Box(modifier.size(size).border(1.dp, color, RectangleShape), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).border(1.dp, color, com.voluene.monobrowser.ui.theme.MonoShape.small), contentAlignment = Alignment.Center) {
         if (key == null) {
             Canvas(Modifier.size(size * 0.5f)) {
                 val stroke = (size.toPx() * 0.09f).coerceAtLeast(1f)

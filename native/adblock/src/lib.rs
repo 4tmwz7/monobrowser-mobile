@@ -4,4 +4,5 @@
 //! `com.voluene.monobrowser.adblock.NativeAdblock` through a handle (pointer-as-jlong) API.
 
 pub mod engine;
+mod resources;
 mod jni_api;

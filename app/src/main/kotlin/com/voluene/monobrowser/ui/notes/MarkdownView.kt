@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.notes
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -62,7 +63,7 @@ fun MarkdownView(markdown: String, onLink: (String) -> Unit, modifier: Modifier 
                     )
                 }
                 is MdBlock.Code -> Box(
-                    Modifier.fillMaxWidth().background(scheme.surfaceVariant).border(1.dp, scheme.outlineVariant, RectangleShape)
+                    Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(scheme.surfaceVariant).border(1.dp, scheme.outlineVariant, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                         .horizontalScroll(rememberScrollState()).padding(10.dp),
                 ) { Text(block.text, color = fg, fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false) }
                 MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))

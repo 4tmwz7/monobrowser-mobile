@@ -130,14 +130,39 @@ object Themes {
         outline = "#ffffff", outlineVariant = "#333333", error = "#ffffff", onError = "#000000",
     )
 
-    /** Settings -> concrete colours. The default theme follows [mode] (system = [systemDark]); presets are fixed. */
-    fun resolve(themeId: String, mode: ThemeMode, systemDark: Boolean): ResolvedTheme {
-        val preset = find(themeId)
-        if (preset == null) {
-            val dark = when (mode) { ThemeMode.SYSTEM -> systemDark; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
-            return if (dark) DEFAULT_DARK else DEFAULT_LIGHT
+    /** The default theme as tokens (what the custom theme editor starts from when the default theme is selected). */
+    private val DEFAULT_LIGHT_TOKENS = ThemeTokens(
+        dark = false, bg = "#ffffff", surface = "#f2f2f2", surface2 = "#e6e6e6", fg = "#000000", muted = "#333333",
+        accent = "#000000", onAccent = "#ffffff", border = "#e6e6e6", danger = "#000000",
+    )
+    private val DEFAULT_DARK_TOKENS = ThemeTokens(
+        dark = true, bg = "#000000", surface = "#1a1a1a", surface2 = "#333333", fg = "#ffffff", muted = "#e6e6e6",
+        accent = "#ffffff", onAccent = "#000000", border = "#333333", danger = "#ffffff",
+    )
+
+    private fun defaultDark(mode: ThemeMode, systemDark: Boolean) =
+        when (mode) { ThemeMode.SYSTEM -> systemDark; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
+
+    /**
+     * The colours of the theme in use as tokens: the editor's prefill. [custom] is used when [themeId] is
+     * [CustomThemes.ID]; the default theme follows [mode].
+     */
+    fun tokens(themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null): ThemeTokens {
+        if (themeId == CustomThemes.ID && custom != null) return CustomThemes.toTokens(CustomThemes.sanitize(custom))
+        find(themeId)?.let { return it.tokens }
+        return if (defaultDark(mode, systemDark)) DEFAULT_DARK_TOKENS else DEFAULT_LIGHT_TOKENS
+    }
+
+    /**
+     * Settings -> concrete colours. The default theme follows [mode] (system = [systemDark]); presets and the
+     * custom theme ([custom], when [themeId] is [CustomThemes.ID]) are fixed.
+     */
+    fun resolve(themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null): ResolvedTheme {
+        val t = when {
+            themeId == CustomThemes.ID && custom != null -> CustomThemes.toTokens(CustomThemes.sanitize(custom))
+            else -> find(themeId)?.tokens
         }
-        val t = preset.tokens
+        if (t == null) return if (defaultDark(mode, systemDark)) DEFAULT_DARK else DEFAULT_LIGHT
         return ResolvedTheme(
             dark = t.dark, background = t.bg, onBackground = t.fg,
             surfaceVariant = t.surface, onSurfaceVariant = t.muted,

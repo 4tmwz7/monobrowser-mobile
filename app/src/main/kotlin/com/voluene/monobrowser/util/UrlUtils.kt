@@ -101,13 +101,15 @@ object UrlUtils {
     /**
      * Address-bar input -> URL to load, or null for blank input.
      * http(s) and about:blank pass through, host-like text becomes a URL, everything else a web search.
+     * Internal addresses (monobrowser://...) give null: they are screens, never loaded or searched.
      * Dangerous schemes (javascript:, file:, ...) are not navigated; they fall through to a search.
      */
     fun resolveInput(input: String, searchTemplate: String = DEFAULT_SEARCH_TEMPLATE): String? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
         recoverEmbeddedUrl(trimmed)?.let { return it }
-        if (isInternalSchemeInput(trimmed)) return null // TODO: internal pages (monobrowser://settings ...)
+        // monobrowser://<page> is not a URL: TabManager.navigate opens the app screen via InternalPages.parse before this is called.
+        if (isInternalSchemeInput(trimmed)) return null
         if (isHttpUrl(trimmed) && !WHITESPACE.containsMatchIn(trimmed)) return trimmed
         if (isAboutBlankUrl(trimmed)) return trimmed
         if (looksLikeHost(trimmed)) return hostInputToUrl(trimmed)

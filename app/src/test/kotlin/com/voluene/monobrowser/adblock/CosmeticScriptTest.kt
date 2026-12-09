@@ -26,4 +26,21 @@ class CosmeticScriptTest {
         assertTrue(js.contains("genericCss(href"))
         assertFalse(js.contains("\$BRIDGE_NAME"))
     }
+
+    @Test fun documentStartRunsScriptletsFirstAndFallsBackWhenEvalIsBlocked() {
+        val js = CosmeticScript.DOCUMENT_START
+        assertTrue(js.contains("b.injectedScript(href)"))
+        // Indirect eval (global scope, the page's own world), not `new Function` and not a <script> element.
+        assertTrue(js.contains("(0, eval)("))
+        // CSP without unsafe-eval: only the main frame asks the bridge to run them instead.
+        assertTrue(js.contains("window === window.top && b.scriptletsRefused"))
+        assertTrue(js.indexOf("b.injectedScript(href)") in 0 until js.indexOf("apply(b.cosmeticCss(href))"))
+    }
+
+    @Test fun wrapScriptletsKeepsHelpersLocalAndSilencesFailures() {
+        val wrapped = CosmeticScript.wrapScriptlets("function f(){}\nf();")
+        assertTrue(wrapped.startsWith("(function(){try{"))
+        assertTrue(wrapped.contains("function f(){}\nf();"))
+        assertTrue(wrapped.endsWith("}catch(e){}})();"))
+    }
 }
