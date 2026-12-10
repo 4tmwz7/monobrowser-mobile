@@ -5,7 +5,7 @@ A minimalist, strictly monochrome browser for Android — the native mobile sibl
 - **Stack:** Kotlin, Jetpack Compose, Android System WebView (`androidx.webkit`), and a native Rust ad blocker (`adblock-rust` over JNI)
 - **Design:** monochrome rectangular UI by default, light and dark, English and Polish, zero telemetry
 - **Compatibility:** Android 8.0+ (`minSdk 26`, `targetSdk 36`), package `com.voluene.monobrowser`
-- **Current release:** **0.4.1** ([latest release](https://github.com/4tmwz7/monobrowser-mobile/releases/latest) · [release notes](.github/release-notes/v0.4.1.md))
+- **Current release:** **0.4.2** ([latest release](https://github.com/4tmwz7/monobrowser-mobile/releases/latest) · [release notes](.github/release-notes/v0.4.2.md))
 
 ## Install and Updates
 
