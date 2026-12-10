@@ -4,11 +4,14 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 data class PairedDevice(
     val id: String,
@@ -21,10 +24,11 @@ data class PairedDevice(
     val lastSeen: Long? = null,
 )
 
-data class DiscoveredService(val id: String, val addrs: List<String>, val port: Int, val pairing: Boolean)
+/** [callback] is the `cb` TXT value: the tag of the code a device that is waiting for a pairing callback expects. */
+data class DiscoveredService(val id: String, val addrs: List<String>, val port: Int, val pairing: Boolean, val callback: String? = null)
 
 interface Discovery {
-    fun publish(id: String, port: Int, pairing: Boolean)
+    fun publish(id: String, port: Int, pairing: Boolean, callback: String? = null)
     /** Reports services as they appear/disappear; returns a function that stops this browse. */
     fun browse(onUp: (DiscoveredService) -> Unit, onDown: (String) -> Unit): () -> Unit
     fun stop()
@@ -66,9 +70,33 @@ class HandoffManager(
     private val onPortChosen: (Int) -> Unit = {},
     private val addressFilter: (String) -> Boolean = Pairing::isUsableAddress,
     private val now: () -> Long = System::currentTimeMillis,
+    /** How long a scanner waits for the pairing callback after its own dial failed. */
+    private val callbackWaitMs: Long = 60_000,
+    /** The larger device id dials a paired peer only after this delay (the smaller id dials at once). */
+    private val fallbackDialDelayMs: Long = 5000,
+    /** First reconnect delay of the smaller id; the larger id starts at three times this (doubling up to 60 s). */
+    private val reconnectBaseMs: Long = 2000,
 ) {
     private class Live(val channel: SecureChannel, @Volatile var hello: Message.Hello? = null)
-    private class PairingWindow(val code: String, val expiresAt: Long, var failures: Int = 0, var timer: ScheduledFuture<*>? = null)
+    private class PairingWindow(val code: String, val expiresAt: Long, var failures: Int = 0, var timer: ScheduledFuture<*>? = null) {
+        val tag: String = Pairing.callbackTag(code)
+        /** Ids of the services already dialed back for this window (guarded by the manager lock). */
+        val calledBack = HashSet<String>()
+    }
+
+    /**
+     * A scanner / typed-code device whose dial failed and which now waits (advertising `cb`) for the code's owner to dial
+     * it. [result] is completed by the accept thread that claimed the callback, or failed with [error] on cancel.
+     */
+    private class CallbackWait(
+        val code: String, val tag: String, val expectedKey: ByteArray?, val ports: Map<String, Int>,
+        val onSas: (String) -> Unit, val error: Throwable,
+    ) {
+        val result = CompletableFuture<PairedDevice>()
+    }
+
+    /** No dial reached the peer at TCP level: the only failure for which the callback is worth waiting for. */
+    private class NoChannel(val error: Throwable) : Exception(error.message, error)
 
     private val lock = Any()
     private var devices: MutableList<PairedDevice> = initialDevices.toMutableList()
@@ -78,7 +106,9 @@ class HandoffManager(
     private val services = HashMap<String, DiscoveredService>()
     private val connecting = HashSet<String>()
     private val reconnect = HashMap<String, Pair<ScheduledFuture<*>, Long>>()
+    private val fallbackDial = HashMap<String, ScheduledFuture<*>>()
     private var pairing: PairingWindow? = null
+    private var callbackWait: CallbackWait? = null
     private var stopBrowse: (() -> Unit)? = null
     private var pendingSockets = 0
     private val listeners = CopyOnWriteArrayList<HandoffListener>()
@@ -123,6 +153,8 @@ class HandoffManager(
             stopBrowse = null
             reconnect.values.forEach { it.first.cancel(false) }
             reconnect.clear()
+            fallbackDial.values.forEach { it.cancel(false) }
+            fallbackDial.clear()
             toClose = live.values.toList()
             live.clear()
             services.clear()
@@ -139,8 +171,9 @@ class HandoffManager(
     private fun publish() {
         val p: Int
         val pairingNow: Boolean
-        synchronized(lock) { if (server == null) return; p = port; pairingNow = pairing != null }
-        discovery.publish(identity.id, p, pairingNow)
+        val tag: String?
+        synchronized(lock) { if (server == null) return; p = port; pairingNow = pairing != null; tag = callbackWait?.tag }
+        discovery.publish(identity.id, p, pairingNow, tag)
     }
 
     private fun acceptLoop(socket: ServerSocket) {
@@ -160,16 +193,36 @@ class HandoffManager(
         } finally {
             synchronized(lock) { pendingSockets-- }
         }
-        if (channel.info.mode == ChannelMode.PAIR) adoptPairing(channel) else adopt(channel)
+        if (channel.info.mode != ChannelMode.PAIR) { adopt(channel); return }
+        val wait = synchronized(lock) { callbackWait }
+        if (wait == null) showerSide(channel, null) else acceptCallback(channel, wait)
+    }
+
+    /** A pair channel arrived while we wait for a callback: the code's owner dialed us, we are the scanner side. */
+    private fun acceptCallback(channel: SecureChannel, wait: CallbackWait) {
+        if (wait.expectedKey != null && !channel.info.remoteKey.contentEquals(wait.expectedKey)) { channel.close(); return }
+        val claimed = synchronized(lock) { (callbackWait === wait).also { if (it) callbackWait = null } }
+        if (!claimed) { channel.close(); return }
+        publish()
+        try {
+            wait.result.complete(scannerSide(channel, channel.remoteAddress, wait.ports[channel.info.remoteId], wait.onSas))
+        } catch (e: Throwable) {
+            wait.result.completeExceptionally(e)
+        }
     }
 
     private val acceptHooks = object : AcceptHooks {
         override val identity: Identity get() = this@HandoffManager.identity
-        override fun pairingCode(): String? = synchronized(lock) { pairing?.takeIf { now() < it.expiresAt }?.code }
+        override fun pairingCode(): String? = synchronized(lock) {
+            callbackWait?.code ?: pairing?.takeIf { now() < it.expiresAt }?.code
+        }
         override fun isPaired(publicKey: ByteArray): Boolean = synchronized(lock) { devices.any { it.id == Pairing.deviceId(publicKey) && it.key == Pairing.toBase64Url(publicKey) } }
         override fun onPairFailure() {
-            val close = synchronized(lock) { pairing?.let { it.failures += 1; it.failures >= PAIRING_MAX_FAILURES } ?: false }
-            if (close) cancelPairing()
+            // While waiting for a callback a wrong handshake only fails itself; it never counts against an own window.
+            val close = synchronized(lock) {
+                if (callbackWait != null) false else pairing?.let { it.failures += 1; it.failures >= PAIRING_MAX_FAILURES } ?: false
+            }
+            if (close) closeWindow()
         }
     }
 
@@ -201,6 +254,7 @@ class HandoffManager(
             devices.removeAll { it.id == id }
             channel = live.remove(id)?.channel
             reconnect.remove(id)?.first?.cancel(false)
+            fallbackDial.remove(id)?.cancel(false)
         }
         channel?.close()
         save()
@@ -251,87 +305,154 @@ class HandoffManager(
         cancelPairing()
         val code = Pairing.generateCode()
         val window = PairingWindow(code, now() + PAIRING_WINDOW_MS)
-        window.timer = scheduler.schedule({ cancelPairing() }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
+        window.timer = scheduler.schedule({ closeWindow(window) }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
         synchronized(lock) { pairing = window }
         publish()
         emitState()
         return PairingOffer(identity.id, deviceName(), identity.publicKey, code, listenPort, localAddresses().filter(addressFilter))
     }
 
+    /** Ends our own pairing window and a pending wait for a callback (the waiting call fails with its original error). */
     fun cancelPairing() {
-        val window = synchronized(lock) { pairing.also { pairing = null } } ?: return
+        cancelCallbackWait()
+        closeWindow()
+    }
+
+    /** Closes the own pairing window ([expected] = only that one). False when there was nothing to close. */
+    private fun closeWindow(expected: PairingWindow? = null): Boolean {
+        val window = synchronized(lock) {
+            pairing?.takeIf { expected == null || it === expected }?.also { pairing = null }
+        } ?: return false
         window.timer?.cancel(false)
         publish()
         emitState()
+        return true
+    }
+
+    private fun cancelCallbackWait() {
+        val wait = synchronized(lock) { callbackWait.also { callbackWait = null } } ?: return
+        wait.result.completeExceptionally(wait.error)
+        publish()
     }
 
     // ---- pairing: scanner / code side ----
 
-    /** Result of [pairWithOffer]/[pairWithCode]: the new device. SAS shown to the user is reported through [onSas]. */
-    fun pairWithOffer(offer: PairingOffer, onSas: (String) -> Unit = {}): PairedDevice =
-        pairVia(offer.addrs.map { it to offer.port }, offer.code, onSas) { it.contentEquals(offer.key) }
+    /**
+     * Result of [pairWithOffer]/[pairWithCode]: the new device. SAS shown to the user is reported through [onSas]. When no
+     * address can be dialed at all (a firewalled code owner) we advertise a callback tag and wait for the owner to dial us.
+     */
+    fun pairWithOffer(offer: PairingOffer, onSas: (String) -> Unit = {}): PairedDevice {
+        cancelCallbackWait()
+        return try {
+            pairVia(offer.addrs.map { it to offer.port }, offer.code, onSas) { it.contentEquals(offer.key) }
+        } catch (e: NoChannel) {
+            awaitCallback(offer.code, offer.key, mapOf(offer.id to offer.port), onSas, e.error)
+        }
+    }
 
     /** Typed-code pairing: tries every service that currently advertises an open pairing window. */
     fun pairWithCode(input: String, searchMs: Long = 6000, onSas: (String) -> Unit = {}): PairedDevice {
         val code = Pairing.normalizeCode(input) ?: throw HandoffException("bad pairing code")
+        cancelCallbackWait()
         val found = java.util.concurrent.ConcurrentHashMap<String, DiscoveredService>()
         val stop = discovery.browse({ if (it.pairing && it.id != identity.id) found[it.id] = it }, {})
+        val ports = HashMap<String, Int>()
+        var lastError: Throwable = HandoffException("no device is showing a pairing code")
+        var onlyConnectFailures = true
         try {
             val deadline = now() + searchMs
-            var lastError: Throwable = HandoffException("no device is showing a pairing code")
             val tried = HashSet<String>()
             while (now() < deadline) {
                 for (service in found.values.toList()) {
                     if (!tried.add(service.id)) continue
                     try {
                         return pairVia(service.addrs.map { it to service.port }, code, onSas) { true }
+                    } catch (e: NoChannel) {
+                        lastError = e.error
+                        ports[service.id] = service.port
                     } catch (e: Throwable) {
                         lastError = e
+                        onlyConnectFailures = false
                     }
                 }
                 Thread.sleep(250)
             }
-            throw lastError
         } finally {
             stop()
         }
+        if (!onlyConnectFailures) throw lastError
+        return awaitCallback(code, null, ports, onSas, lastError)
     }
 
+    /** Dials the candidates in order. [NoChannel] when none could even be reached; other failures are thrown as they are. */
     private fun pairVia(candidates: List<Pair<String, Int>>, code: String, onSas: (String) -> Unit, verifyKey: (ByteArray) -> Boolean): PairedDevice {
         var lastError: Throwable = HandoffException("no reachable address")
+        var connectOnly = true
         for ((host, port) in candidates) {
             val channel = try {
                 SecureChannel.dial(host, port, identity, ChannelMode.PAIR, code, verifyRemote = verifyKey)
             } catch (e: Throwable) {
                 lastError = e
+                if (e !is DialConnectException) connectOnly = false
                 continue
             }
-            val result = java.util.concurrent.LinkedBlockingQueue<Any>()
-            var hello: Message.Hello? = null
-            var confirmed = false
-            // The confirm and the responder's hello can arrive in either order; wait for both before storing.
-            fun completeIfReady() {
-                val h = hello ?: return
-                if (confirmed) result.put(addDevice(channel.info.remoteKey, h.name, listOf(host), port))
-            }
-            channel.start({ message ->
-                when (message) {
-                    is Message.Hello -> if (hello == null) { hello = message; completeIfReady() }
-                    is Message.PairConfirm -> {
-                        if (!message.ok) result.put(HandoffException("pairing was declined"))
-                        else { confirmed = true; completeIfReady() }
-                    }
-                    else -> Unit
-                }
-            }, { result.offer(HandoffException("pairing was declined")) })
-            channel.send(helloMessage())
-            onSas(Pairing.shortAuthString(channel.info.handshakeHash))
-            val outcome = result.poll(120, TimeUnit.SECONDS) ?: HandoffException("pairing timed out")
-            if (outcome is PairedDevice) { channel.end(); return outcome }
-            channel.close()
-            throw outcome as Throwable
+            return scannerSide(channel, host, port, onSas)
         }
+        if (connectOnly) throw NoChannel(lastError)
         throw lastError
+    }
+
+    /** Waits up to [callbackWaitMs] for the code's owner to dial us; on timeout or cancel fails with the original [error]. */
+    private fun awaitCallback(code: String, expectedKey: ByteArray?, ports: Map<String, Int>, onSas: (String) -> Unit, error: Throwable): PairedDevice {
+        val normalized = Pairing.normalizeCode(code) ?: throw error
+        val wait = CallbackWait(normalized, Pairing.callbackTag(normalized), expectedKey, ports, onSas, error)
+        val previous = synchronized(lock) {
+            if (server == null) throw error
+            callbackWait.also { callbackWait = wait }
+        }
+        previous?.result?.completeExceptionally(previous.error)
+        publish()
+        try {
+            return wait.result.get(callbackWaitMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            val stillWaiting = synchronized(lock) { (callbackWait === wait).also { if (it) callbackWait = null } }
+            if (stillWaiting) { publish(); throw error }
+            // The callback was claimed in the meantime: its pairing finishes (or fails) by itself.
+            try { return wait.result.get() } catch (inner: ExecutionException) { throw inner.cause ?: inner }
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        } finally {
+            val cleared = synchronized(lock) { (callbackWait === wait).also { if (it) callbackWait = null } }
+            if (cleared) publish()
+        }
+    }
+
+    /** What the scanner / typed-code device does on an open pair channel, whoever dialed it. Blocking. */
+    private fun scannerSide(channel: SecureChannel, address: String?, port: Int?, onSas: (String) -> Unit): PairedDevice {
+        val result = java.util.concurrent.LinkedBlockingQueue<Any>()
+        var hello: Message.Hello? = null
+        var confirmed = false
+        // The confirm and the responder's hello can arrive in either order; wait for both before storing.
+        fun completeIfReady() {
+            val h = hello ?: return
+            if (confirmed) result.put(addDevice(channel.info.remoteKey, h.name, listOfNotNull(address), port))
+        }
+        channel.start({ message ->
+            when (message) {
+                is Message.Hello -> if (hello == null) { hello = message; completeIfReady() }
+                is Message.PairConfirm -> {
+                    if (!message.ok) result.put(HandoffException("pairing was declined"))
+                    else { confirmed = true; completeIfReady() }
+                }
+                else -> Unit
+            }
+        }, { result.offer(HandoffException("pairing was declined")) })
+        channel.send(helloMessage())
+        onSas(Pairing.shortAuthString(channel.info.handshakeHash))
+        val outcome = result.poll(120, TimeUnit.SECONDS) ?: HandoffException("pairing timed out")
+        if (outcome is PairedDevice) { channel.end(); return outcome }
+        channel.close()
+        throw outcome as Throwable
     }
 
     // ---- connections ----
@@ -344,8 +465,10 @@ class HandoffManager(
         val replaced: Live?
         synchronized(lock) {
             val existing = live[id]
-            if (existing != null && existing.channel.isOpen && existing.hello != null) {
-                // Two simultaneous connections: keep the one initiated by the lexicographically smaller device id.
+            if (existing != null && existing.channel.isOpen && existing.channel.info.initiator != channel.info.initiator) {
+                // Two connections in opposite directions (both devices dialed): both sides keep the one initiated by
+                // the lexicographically smaller device id, so they never close both. A second connection in the same
+                // direction is a restarted peer: it replaces the old one.
                 val keepNew = if (channel.info.initiator) identity.id < id else id < identity.id
                 if (!keepNew) { channel.close(); return }
             }
@@ -377,9 +500,13 @@ class HandoffManager(
         channel.send(helloMessage())
     }
 
-    private fun adoptPairing(channel: SecureChannel) {
-        // We are the QR/code side: the window is single-use whatever happens next.
-        cancelPairing()
+    /**
+     * What the QR/code side does on an open pair channel, whoever dialed it ([port] = the peer's service port when we dialed
+     * it back, null when it connected to us).
+     */
+    private fun showerSide(channel: SecureChannel, port: Int?) {
+        // The window is single-use whatever happens next.
+        closeWindow()
         var hello: Message.Hello? = null
         val timer = scheduler.schedule({ channel.close() }, 120, TimeUnit.SECONDS)
         // Send our hello before the reader starts: the peer may answer our hello with the confirm immediately,
@@ -394,7 +521,7 @@ class HandoffManager(
                 val decide: (Boolean) -> Unit = decide@{ ok ->
                     synchronized(decideLock) { if (decided) return@decide; decided = true }
                     channel.send(Message.PairConfirm(ok))
-                    if (ok) addDevice(channel.info.remoteKey, message.name, listOfNotNull(channel.remoteAddress), null)
+                    if (ok) addDevice(channel.info.remoteKey, message.name, listOfNotNull(channel.remoteAddress), port)
                     channel.end()
                     listeners.forEach { it.onPairDone(ok, message.name) }
                 }
@@ -466,6 +593,29 @@ class HandoffManager(
             emitPeers()
             maybeAutoConnect(service.id)
         }
+        maybeCallbackDial(service)
+    }
+
+    /** A device that cannot dial us asks (by its `cb` tag) to be dialed: dial it with our window's code. */
+    private fun maybeCallbackDial(service: DiscoveredService) {
+        val tag = service.callback ?: return
+        val window = synchronized(lock) {
+            val w = pairing?.takeIf { now() < it.expiresAt && it.tag == tag } ?: return
+            if (!w.calledBack.add(service.id)) return
+            w
+        }
+        io.execute {
+            for (host in service.addrs.filter(addressFilter)) {
+                val channel = try {
+                    SecureChannel.dial(host, service.port, identity, ChannelMode.PAIR, window.code, verifyRemote = { true })
+                } catch (e: Throwable) {
+                    continue
+                }
+                // Single use: if the window was taken by another channel meanwhile, drop this one.
+                if (closeWindow(window)) showerSide(channel, service.port) else channel.close()
+                return@execute
+            }
+        }
     }
 
     private fun onServiceDown(id: String) {
@@ -473,21 +623,41 @@ class HandoffManager(
         emitPeers()
     }
 
-    /** The device with the smaller id dials; the other waits (or dials on demand through [connect]). */
+    /**
+     * The device with the smaller id dials at once. The larger one dials too, but only after [fallbackDialDelayMs] and only
+     * when the peer is still neither online nor connecting (the smaller one may be unable to reach us: a firewall).
+     */
     private fun maybeAutoConnect(id: String) {
-        val skip = synchronized(lock) { server == null || live[id]?.hello != null || id in connecting }
-        if (skip || identity.id >= id) return
-        io.execute {
-            try { connect(id); synchronized(lock) { reconnect.remove(id) } } catch (e: Throwable) { scheduleReconnect(id) }
+        val smaller = identity.id < id
+        val skip = synchronized(lock) {
+            server == null || live[id]?.hello != null || id in connecting || (!smaller && id in fallbackDial)
+        }
+        if (skip) return
+        if (smaller) {
+            io.execute {
+                try { connect(id); synchronized(lock) { reconnect.remove(id) } } catch (e: Throwable) { scheduleReconnect(id) }
+            }
+            return
+        }
+        synchronized(lock) {
+            if (server == null || id in fallbackDial) return
+            fallbackDial[id] = scheduler.schedule({
+                val due = synchronized(lock) {
+                    fallbackDial.remove(id)
+                    server != null && findDevice(id) != null && live[id]?.hello == null && id !in connecting
+                }
+                if (due) io.execute { try { connect(id) } catch (e: Throwable) { scheduleReconnect(id) } }
+            }, fallbackDialDelayMs, TimeUnit.MILLISECONDS)
         }
     }
 
     private fun scheduleReconnect(id: String) {
         synchronized(lock) {
-            if (server == null || findDevice(id) == null || identity.id >= id || id !in services) return
+            if (server == null || findDevice(id) == null || id !in services) return
             val previous = reconnect[id]
             previous?.first?.cancel(false)
-            val delay = minOf(60_000L, if (previous != null) previous.second * 2 else 2000L)
+            val base = if (identity.id < id) reconnectBaseMs else reconnectBaseMs * 3
+            val delay = minOf(60_000L, if (previous != null) previous.second * 2 else base)
             val future = scheduler.schedule({
                 synchronized(lock) { reconnect.remove(id) }
                 val still = synchronized(lock) { id in services }

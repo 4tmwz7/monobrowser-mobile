@@ -17,6 +17,9 @@ class Identity(val privateKey: ByteArray, val publicKey: ByteArray) {
     }
 }
 
+/** The TCP connect of [SecureChannel.dial] failed (refused, timed out, unreachable): the peer was never reached. Same message as the cause. */
+class DialConnectException(cause: IOException) : IOException(cause.message, cause)
+
 enum class ChannelMode(val byte: Int) { SESSION(Pairing.MODE_SESSION), PAIR(Pairing.MODE_PAIR) }
 
 class ChannelInfo(val mode: ChannelMode, val remoteKey: ByteArray, val handshakeHash: ByteArray, val initiator: Boolean) {
@@ -195,7 +198,7 @@ class SecureChannel private constructor(
             val socket = Socket()
             try {
                 socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                try { socket.connect(InetSocketAddress(host, port), connectTimeoutMs) } catch (e: IOException) { throw DialConnectException(e) }
                 socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                 val normalized = if (mode == ChannelMode.PAIR) Pairing.normalizeCode(code ?: "") ?: throw HandshakeException("bad pairing code") else null
                 val handshake = NoiseHandshake(true, Pairing.prologue(mode.byte), identity.privateKey, normalized?.let { Pairing.pairPsk(it) }, ephemeralPrivate)

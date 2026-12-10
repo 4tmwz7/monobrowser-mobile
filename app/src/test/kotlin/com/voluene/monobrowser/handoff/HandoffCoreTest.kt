@@ -33,6 +33,12 @@ class NoiseTest {
         assertEquals("yo", a.receive.decryptWithAd(ByteArray(0), back).decodeToString())
     }
 
+    @Test fun callbackTagVector() {
+        // Same vector as the desktop test: HMAC-SHA256("monobrowser-pair-callback-v1", code)[0..8] in lowercase hex.
+        assertEquals("8332f7143f30cf1a", Pairing.callbackTag("ABCDEFGHJKMN"))
+        assertEquals(16, Pairing.callbackTag(Pairing.generateCode()).length)
+    }
+
     @Test fun pskMismatchFailsInMessageThree() {
         val a = Pairing.pairPsk("ABCDEFGHJKMN"); val b = Pairing.pairPsk("ABCDEFGHJKMP")
         run(a, a)

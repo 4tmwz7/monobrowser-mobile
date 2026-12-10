@@ -305,6 +305,10 @@ private fun PairingOutcomeBlock(ok: Boolean, deviceName: String?, message: Strin
             else -> stringResource(R.string.handoff_pair_failed)
         }
         Text(text, color = scheme.onBackground, fontSize = 15.sp, lineHeight = 21.sp)
+        // The technical cause of a generic failure (timeout, refused connection, handshake), so it can be reported.
+        if (!ok && message != null && message != "bad-code" && message != "disabled" && !message.contains("declined")) {
+            Text(stringResource(R.string.handoff_pair_failed_detail, message), color = scheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
+        }
         MonoButton(stringResource(R.string.dialog_ok), onDone, Modifier.fillMaxWidth(), inverted = ok)
     }
 }

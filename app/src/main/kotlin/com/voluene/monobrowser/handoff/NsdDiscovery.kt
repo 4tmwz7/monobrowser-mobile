@@ -81,23 +81,23 @@ class NsdDiscovery(context: Context) : Discovery {
 
     // ---- publishing ----
 
-    private data class Spec(val id: String, val port: Int, val pairing: Boolean)
+    private data class Spec(val id: String, val port: Int, val pairing: Boolean, val callback: String?)
 
     private var desired: Spec? = null
     private var registered: Pair<Spec, NsdManager.RegistrationListener>? = null
     private var publishBusy = false
 
-    override fun publish(id: String, port: Int, pairing: Boolean) {
+    override fun publish(id: String, port: Int, pairing: Boolean, callback: String?) {
         synchronized(lock) {
             acquireMulticast()
             ensureWifiWatchLocked()
-            desired = Spec(id, port, pairing)
+            desired = Spec(id, port, pairing, callback)
             publishFailures = 0
         }
         pumpPublish()
     }
 
-    /** One registration change at a time: unregister a stale one, then register the wanted one (the flag changed -> re-announce). */
+    /** One registration change at a time: unregister a stale one, then register the wanted one (the pairing flag or callback tag changed -> re-announce; NSD cannot update TXT in place). */
     private fun pumpPublish() {
         var unregister: NsdManager.RegistrationListener? = null
         var register: Spec? = null
@@ -122,7 +122,7 @@ class NsdDiscovery(context: Context) : Discovery {
                 serviceName = NsdRecords.serviceName(spec.id)
                 serviceType = Pairing.SERVICE_TYPE
                 port = spec.port
-                NsdRecords.txt(spec.id, spec.pairing).forEach { (k, v) -> setAttribute(k, v) }
+                NsdRecords.txt(spec.id, spec.pairing, spec.callback).forEach { (k, v) -> setAttribute(k, v) }
             }
             val listener = object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = registrationDone(spec to this)

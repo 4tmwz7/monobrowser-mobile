@@ -1055,6 +1055,7 @@
     <string name="handoff_pair_waiting_other">Sprawdź, czy drugie urządzenie pokazuje ten sam kod, i potwierdź tam…</string>
     <string name="handoff_pair_done">Sparowano z: %1$s.</string>
     <string name="handoff_pair_failed">Parowanie nie powiodło się. Sprawdź, czy oba urządzenia są w tej samej sieci i czy kod jest aktualny.</string>
+    <string name="handoff_pair_failed_detail">Szczegóły: %1$s</string>
     <string name="handoff_pair_bad_code">To nie jest poprawny kod parowania.</string>
     <string name="handoff_pair_declined">Parowanie odrzucono.</string>
     <string name="handoff_pair_off">Najpierw włącz Urządzenia.</string>

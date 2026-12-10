@@ -45,6 +45,14 @@ object Pairing {
 
     fun pairPsk(code: String): ByteArray = HandoffCrypto.hmacSha256(PAIR_PSK_KEY, code.toByteArray(Charsets.US_ASCII))
 
+    private val CALLBACK_KEY = "monobrowser-pair-callback-v1".toByteArray(Charsets.US_ASCII)
+
+    /**
+     * Public tag of a pairing code (first 8 bytes of HMAC-SHA256, 16 lowercase hex): advertised as TXT `cb` by a device that
+     * waits for the code's owner to dial it, without revealing the code. [code] must be normalized.
+     */
+    fun callbackTag(code: String): String = HandoffCrypto.hmacSha256(CALLBACK_KEY, code.toByteArray(Charsets.US_ASCII)).copyOf(8).toHex()
+
     const val MODE_SESSION = 1
     const val MODE_PAIR = 2
 

@@ -8,7 +8,8 @@ import org.junit.Test
 class NsdRecordsTest {
     private val id = "0123456789abcdef0123456789abcdef"
 
-    private fun attrs(v: String? = "1", id: String? = this.id, pair: String? = "0"): Map<String, ByteArray?> = buildMap {
+    private fun attrs(v: String? = "1", id: String? = this.id, pair: String? = "0", cb: String? = null): Map<String, ByteArray?> = buildMap {
+        cb?.let { put("cb", it.toByteArray()) }
         v?.let { put("v", it.toByteArray()) }
         id?.let { put("id", it.toByteArray()) }
         pair?.let { put("pair", it.toByteArray()) }
@@ -53,5 +54,26 @@ class NsdRecordsTest {
     @Test fun atMostFourAddressesAreKept() {
         val hosts = (1..9).map { "192.168.1.$it" }
         assertEquals(4, NsdRecords.parse(attrs(), hosts, 5000)!!.addrs.size)
+    }
+
+    @Test fun theCallbackTagIsPublishedOnlyWhenPresent() {
+        val tag = "8332f7143f30cf1a"
+        assertEquals(mapOf("v" to "1", "id" to id, "pair" to "0", "cb" to tag), NsdRecords.txt(id, false, tag))
+        assertTrue("cb" !in NsdRecords.txt(id, false))
+        assertTrue("cb" !in NsdRecords.txt(id, false, null))
+        assertTrue("cb" !in NsdRecords.txt(id, false, ""))
+    }
+
+    @Test fun theCallbackTagIsParsedOnlyAsSixteenLowercaseHexCharacters() {
+        val host = listOf("192.168.1.20")
+        assertEquals("8332f7143f30cf1a", NsdRecords.parse(attrs(cb = "8332f7143f30cf1a"), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(cb = ""), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(cb = "8332f7143f30cf1"), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(cb = "8332f7143f30cf1a0"), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(cb = "8332F7143F30CF1A"), host, 5000)!!.callback)
+        assertNull(NsdRecords.parse(attrs(cb = "8332f7143f30cf1g"), host, 5000)!!.callback)
+        // a bad cb never invalidates the service itself
+        assertEquals(DiscoveredService(id, host, 5000, false, null), NsdRecords.parse(attrs(cb = "zz"), host, 5000))
     }
 }

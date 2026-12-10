@@ -1049,6 +1049,7 @@
     <string name="handoff_pair_waiting_other">Check that the other device shows the same code and confirm there…</string>
     <string name="handoff_pair_done">Paired with %1$s.</string>
     <string name="handoff_pair_failed">Pairing failed. Check that both devices are on the same network and that the code is current.</string>
+    <string name="handoff_pair_failed_detail">Details: %1$s</string>
     <string name="handoff_pair_bad_code">That is not a valid pairing code.</string>
     <string name="handoff_pair_declined">Pairing was declined.</string>
     <string name="handoff_pair_off">Turn on Devices first.</string>

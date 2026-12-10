@@ -16,6 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -64,9 +65,14 @@ fun QrScanner(onResult: (String) -> Unit, onUnavailable: () -> Unit, modifier: M
     val resources = remember { ScannerResources() }
     DisposableEffect(resources) { onDispose { resources.close() } }
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.clipToBounds(),
         factory = { ctx ->
-            val preview = PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+            // TextureView (COMPATIBLE) instead of SurfaceView: a SurfaceView's scaled surface ignores the parent's clip,
+            // so FILL_CENTER spilled the 4:3 image over the buttons above and below the square frame.
+            val preview = PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+            }
             try {
                 val controller = LifecycleCameraController(ctx)
                 controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)

@@ -357,7 +357,7 @@ class HandoffService(private val app: Application) {
                 val device = run(m) { sas -> _state.update { s -> s.copy(pairingProgress = PairingProgress(sas, name)) } }
                 PairingOutcome(true, device.name, null)
             } catch (e: Throwable) {
-                PairingOutcome(false, name, e.message ?: "error")
+                PairingOutcome(false, name, e.message ?: e.javaClass.simpleName)
             }
         }
         return finishPairing(outcome)

@@ -9,9 +9,11 @@ object NsdRecords {
     /** Instance name: `mb-` and the first 12 characters of the device id. */
     fun serviceName(id: String): String = "mb-" + id.take(12)
 
-    /** The TXT attributes: version, device id and whether a pairing window is open. */
-    fun txt(id: String, pairing: Boolean): Map<String, String> =
-        linkedMapOf("v" to Pairing.PROTOCOL_VERSION.toString(), "id" to id, "pair" to if (pairing) "1" else "0")
+    /** The TXT attributes: version, device id, whether a pairing window is open and, when waiting for a callback, `cb`. */
+    fun txt(id: String, pairing: Boolean, callback: String? = null): Map<String, String> =
+        linkedMapOf("v" to Pairing.PROTOCOL_VERSION.toString(), "id" to id, "pair" to if (pairing) "1" else "0").apply {
+            if (!callback.isNullOrEmpty()) put("cb", callback)
+        }
 
     /**
      * What a resolved service means, or null for a record that does not follow the protocol (another version, a bad id,
@@ -32,7 +34,9 @@ object NsdRecords {
         val addresses = hosts.map { it.substringBefore('%') }.filter(Pairing::isUsableAddress).distinct()
             .sortedBy { if (it.contains(':')) 1 else 0 }.take(MAX_ADDRESSES)
         if (addresses.isEmpty()) return null
-        return DiscoveredService(id!!, addresses, port, pairing)
+        // `cb` counts only as exactly 16 lowercase hex characters, anything else means none.
+        val callback = text("cb")?.takeIf { it.length == 16 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+        return DiscoveredService(id!!, addresses, port, pairing, callback)
     }
 
     private const val MAX_ADDRESSES = 4
