@@ -42,12 +42,11 @@ Release builds check GitHub Releases for updates on startup and every 6 hours (c
 - **Picture-in-Picture & floating window:** system PiP (video-only or whole-page) and an in-app draggable floating video window; full-screen HDR video on supported displays.
 
 ### Page Cost and Background Throttling
-- **Page cost (`monobrowser://cost`):** per-tab and 30-day per-site estimates of battery, data, and CPU use (plus Android's app-wide counters), shown in the tab grid ("Cost" sort) and Site info.
+- **Page cost (`monobrowser://cost`):** per-tab and 30-day per-site estimates of battery, data, and CPU use (plus Android's app-wide counters), shown on the Page cost screen and in Site info.
 - **Background throttling:** slows script timers on hidden tabs that stay busy or wake excessively, while exempting visible, audible/media, pinned, and "Never sleep" tabs.
 
-### On-Device AI and Agent
-- **Summarize, Ask about page, and Agent:** powered by Gemini Nano via Android AICore / ML Kit GenAI. Everything runs locally on supported phones (e.g. Pixel 9+, Galaxy S25+); unsupported devices hide these entries and ML Kit is only initialized lazily when AI is used.
-- **Agent guardrails:** works across tabs, bookmarks, history, notes, tables/prices, and visible non-sensitive form fields (`@name`, `@email`, `@phone`, `@address` stored locally only). Always asks confirmation before closing tabs, filling forms, or navigating after reading web content, and never clicks or submits forms.
+### On-Device AI
+- **Page summaries:** powered by Gemini Nano via Android AICore / ML Kit GenAI. Everything runs locally on supported phones (e.g. Pixel 9+, Galaxy S25+); unsupported devices hide the entry and ML Kit is only initialized lazily when AI is used.
 
 ### Devices (LAN Handoff and Live Sharing)
 - **Opt-in local networking:** off by default; connects over LAN only (no accounts or relay servers) using Noise (`XX` / `XXpsk3`) with X25519 keys protected by Android Keystore.
@@ -126,7 +125,7 @@ app/src/main/kotlin/com/voluene/monobrowser/
   MainActivity.kt, MonoApp.kt    app entry, PiP, lifecycle, background services
   browser/                       TabManager and feature controllers, WebView clients/pool
   adblock/                       filter lists, Rust JNI wrapper, cosmetics, exceptions
-  ai/                            on-device AI abstraction, ML Kit GenAI backend, browsing agent
+  ai/                            on-device page summarization, ML Kit GenAI backend
   cost/                          page cost model, per-site store, throttling policy, probe script
   data/                          bookmarks, SQLite history (WAL), sessions, workspaces
   download/                      DownloadManager integration, blob/data downloads, Live Updates

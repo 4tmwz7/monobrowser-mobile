@@ -1,7 +1,6 @@
 package com.voluene.monobrowser.ai
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,29 +36,6 @@ class AiPromptsTest {
         val titleLine = long.lines().first { it.startsWith("Title: ") }
         assertTrue(titleLine.length <= 207)
         assertTrue(AiPrompts.summarize(page.copy(title = ""), "body", "en").contains("Title: (none)"))
-    }
-
-    @Test fun askPromptEndsWithTheQuestionAndKeepsOnlyTheLastFinishedExchanges() {
-        val history = listOf(
-            AiTurn("q1", "a1"), AiTurn("q2", "a2"), AiTurn("q3", "a3"),
-            AiTurn("q4", "half written", streaming = true), AiTurn("q5", ""),
-        )
-        val prompt = AiPrompts.ask(page, "excerpt", history, "  What   is\nthis? ", "en")
-        assertTrue(prompt.endsWith("Question: What is this?\nAnswer:"))
-        assertFalse(prompt.contains("Question: q1"))
-        assertTrue(prompt.contains("Question: q2\nAnswer: a2"))
-        assertTrue(prompt.contains("Question: q3\nAnswer: a3"))
-        assertFalse(prompt.contains("half written"))
-        assertTrue(prompt.indexOf("excerpt") < prompt.indexOf("Question: q2"))
-        assertTrue(prompt.contains("only from the page"))
-    }
-
-    @Test fun longAnswersInTheHistoryAndLongQuestionsAreCut() {
-        val prompt = AiPrompts.ask(page, "e", listOf(AiTurn("q", "x".repeat(2000))), "y".repeat(2000), "en")
-        assertTrue(prompt.length < 1700)
-        assertEquals(AiPrompts.MAX_QUESTION_CHARS, AiPrompts.cleanQuestion("y".repeat(2000)).length)
-        assertEquals(400 + 1 + 24, AiPrompts.historyChars(listOf(AiTurn("q", "x".repeat(2000)))))
-        assertEquals(0, AiPrompts.historyChars(listOf(AiTurn(null, "summary"), AiTurn("q", "", true))))
     }
 
     @Test fun budgetFollowsTheModelsLimitAndShrinksOnRetry() {

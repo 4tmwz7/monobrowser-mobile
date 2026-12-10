@@ -19,29 +19,27 @@ class AiSessionTest {
 
     private fun TestScope.rig(
         model: FakeOnDeviceModel = FakeOnDeviceModel(),
-        mode: AiMode = AiMode.SUMMARY,
         text: PageText? = page,
     ): Rig {
         val tracker = AiModelTracker({ model }, this)
         val extractions = intArrayOf(0)
-        val session = AiSession(model, tracker, this, mode, "pl") { extractions[0]++; text }
+        val session = AiSession(model, tracker, this, "pl") { extractions[0]++; text }
         return Rig(model, tracker, session, extractions)
     }
 
-    @Test fun summaryStreamsIntoOneTurnAndEnds() = runTest {
+    @Test fun summaryStreamsAndEnds() = runTest {
         val r = rig()
         r.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("- one\n", "- two"), pauseMs = 10)
         r.session.start()
         runCurrent()
         assertEquals(AiPhase.GENERATING, r.session.state.value.phase)
         advanceTimeBy(15)
-        assertEquals("- one\n", r.session.state.value.turns.single().answer)
-        assertTrue(r.session.state.value.turns.single().streaming)
+        assertEquals("- one\n", r.session.state.value.answer)
         advanceUntilIdle()
         val state = r.session.state.value
         assertEquals(AiPhase.DONE, state.phase)
-        assertEquals(listOf(AiTurn(null, "- one\n- two")), state.turns)
-        assertEquals("- one\n- two", state.lastAnswer)
+        assertEquals("- one\n- two", state.answer)
+        assertEquals("- one\n- two", state.answerText)
         assertEquals(1, r.extractions[0])
         val request = r.model.requests.single()
         assertEquals(AiTask.SUMMARIZE, request.task)
@@ -97,7 +95,7 @@ class AiSessionTest {
         advanceUntilIdle()
         assertEquals(1, model.downloads)
         assertEquals(AiPhase.DONE, r.session.state.value.phase)
-        assertTrue(r.session.state.value.lastAnswer.startsWith("echo:"))
+        assertTrue(r.session.state.value.answerText.startsWith("echo:"))
     }
 
     @Test fun aFailedDownloadIsAFailureTheUserCanRetry() = runTest {
@@ -143,7 +141,7 @@ class AiSessionTest {
         r.session.start()
         advanceUntilIdle()
         assertEquals(AiPhase.DONE, r.session.state.value.phase)
-        assertEquals("ok", r.session.state.value.lastAnswer)
+        assertEquals("ok", r.session.state.value.answerText)
         val (first, second) = r.model.requests
         assertTrue(second.source!!.length < first.source!!.length * 0.7)
     }
@@ -167,7 +165,7 @@ class AiSessionTest {
         assertEquals(1, r.model.requests.size)
         advanceUntilIdle()
         assertEquals(2, r.model.requests.size)
-        assertEquals("done", r.session.state.value.lastAnswer)
+        assertEquals("done", r.session.state.value.answerText)
 
         val stuck = rig()
         repeat(10) { stuck.model.scripts += FakeOnDeviceModel.Script.Fail(AiFailure.BUSY) }
@@ -185,8 +183,7 @@ class AiSessionTest {
         val state = r.session.state.value
         assertEquals(AiPhase.FAILED, state.phase)
         assertEquals(AiFailure.QUOTA, state.failure)
-        assertEquals("partial", state.lastAnswer)
-        assertFalse(state.turns.single().streaming)
+        assertEquals("partial", state.answerText)
         assertEquals(1, r.model.requests.size)
     }
 
@@ -208,7 +205,7 @@ class AiSessionTest {
         r.session.retry()
         advanceUntilIdle()
         assertEquals(AiPhase.DONE, r.session.state.value.phase)
-        assertEquals(listOf(AiTurn(null, "second try")), r.session.state.value.turns)
+        assertEquals("second try", r.session.state.value.answerText)
         assertEquals(1, r.extractions[0])
     }
 
@@ -221,8 +218,7 @@ class AiSessionTest {
         advanceUntilIdle()
         val state = r.session.state.value
         assertEquals(AiPhase.DONE, state.phase)
-        assertEquals("a", state.lastAnswer)
-        assertFalse(state.turns.single().streaming)
+        assertEquals("a", state.answerText)
         // Stopped before anything was written: nothing to show, but a way to try again.
         val early = rig()
         early.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("x"), pauseMs = 100)
@@ -232,80 +228,7 @@ class AiSessionTest {
         advanceUntilIdle()
         assertEquals(AiPhase.FAILED, early.session.state.value.phase)
         assertEquals(AiFailure.CANCELLED, early.session.state.value.failure)
-        assertTrue(early.session.state.value.turns.isEmpty())
-    }
-
-    @Test fun questionsWaitForTheUserAndBuildAConversation() = runTest {
-        val r = rig(mode = AiMode.ASK)
-        r.session.start()
-        advanceUntilIdle()
-        assertEquals(AiPhase.READY, r.session.state.value.phase)
-        assertTrue(r.model.requests.isEmpty())
-        r.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("Soil ", "matters."))
-        r.session.ask("  What matters?  ")
-        advanceUntilIdle()
-        assertEquals(AiPhase.READY, r.session.state.value.phase)
-        assertEquals(listOf(AiTurn("What matters?", "Soil matters.")), r.session.state.value.turns)
-        r.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("Yes."))
-        r.session.ask("Really?")
-        advanceUntilIdle()
-        assertEquals(2, r.session.state.value.turns.size)
-        val second = r.model.requests[1]
-        assertEquals(AiTask.ASK, second.task)
-        assertTrue(second.prompt.contains("Question: What matters?\nAnswer: Soil matters."))
-        assertTrue(second.prompt.endsWith("Question: Really?\nAnswer:"))
-        assertEquals("What matters?\nSoil matters.\n\nReally?\nYes.", r.session.state.value.answerText)
-        assertEquals("Yes.", r.session.state.value.lastAnswer)
-        assertEquals(1, r.extractions[0])
-    }
-
-    @Test fun aQuestionIsIgnoredWhileAnswerIsBeingWrittenOrBlank() = runTest {
-        val r = rig(mode = AiMode.ASK)
-        r.session.start()
-        advanceUntilIdle()
-        r.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("a", "b"), pauseMs = 50)
-        r.session.ask("first")
-        runCurrent()
-        r.session.ask("second")
-        r.session.ask("   ")
-        advanceUntilIdle()
-        assertEquals(listOf("first"), r.session.state.value.turns.map { it.question })
-        // A summary session has no questions.
-        val summary = rig()
-        summary.session.start()
-        advanceUntilIdle()
-        summary.session.ask("hm?")
-        advanceUntilIdle()
-        assertEquals(1, summary.model.requests.size)
-    }
-
-    @Test fun questionPromptCarriesThePartOfALongPageThatMatches() = runTest {
-        val filler = (1..60).joinToString("\n\n") { "Paragraph $it talks about something else entirely and nothing more. ".repeat(3) }
-        val text = filler + "\n\nThe warranty lasts exactly 24 months.\n\n" + filler
-        val r = rig(mode = AiMode.ASK, text = page.copy(text = text))
-        r.session.start()
-        advanceUntilIdle()
-        r.session.ask("How long is the warranty?")
-        advanceUntilIdle()
-        val prompt = r.model.requests.single().prompt
-        assertTrue(prompt.contains("warranty lasts exactly 24 months"))
-        assertTrue(r.session.state.value.truncated)
-        assertTrue(AiText.estimateTokens(prompt) + AiBudget.DEFAULT_OUTPUT_TOKENS <= 4000)
-    }
-
-    @Test fun aFailedQuestionCanBeRetried() = runTest {
-        val r = rig(mode = AiMode.ASK)
-        r.session.start()
-        advanceUntilIdle()
-        r.model.scripts += FakeOnDeviceModel.Script.Fail(AiFailure.UNKNOWN)
-        r.session.ask("why?")
-        advanceUntilIdle()
-        assertEquals(AiPhase.FAILED, r.session.state.value.phase)
-        r.model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("because"))
-        r.session.retry()
-        advanceUntilIdle()
-        assertEquals(listOf(AiTurn("why?", "because")), r.session.state.value.turns)
-        assertEquals(AiPhase.READY, r.session.state.value.phase)
+        assertEquals("", early.session.state.value.answer)
     }
 
     @Test fun closingStopsEverythingAndLaterCallsDoNothing() = runTest {
@@ -315,9 +238,8 @@ class AiSessionTest {
         advanceTimeBy(150)
         r.session.close()
         advanceUntilIdle()
-        assertEquals("a", r.session.state.value.lastAnswer)
+        assertEquals("a", r.session.state.value.answerText)
         r.session.retry()
-        r.session.ask("x")
         advanceUntilIdle()
         assertEquals(1, r.model.requests.size)
         assertNull(r.session.state.value.failure)

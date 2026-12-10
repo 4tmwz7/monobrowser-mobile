@@ -4,7 +4,6 @@ import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.summarization.SummarizerOptions
 import com.voluene.monobrowser.ai.AiFailure
-import com.voluene.monobrowser.ai.AiTask
 import com.voluene.monobrowser.ai.ModelAvailability
 import com.voluene.monobrowser.ai.ModelStatus
 import com.voluene.monobrowser.ai.OnDeviceModelException
@@ -88,12 +87,12 @@ internal object MlKitMapping {
     enum class Backend { PROMPT, SUMMARIZER }
 
     /**
-     * Which model works on a request: the dedicated summarizer for summaries in a language it knows and only when it is ready
-     * to use (no second download for it); the general (prompt) model for everything else and whenever that one is usable. The
+     * Which model works on a summary: the dedicated summarizer in a language it knows and only when it is ready to use
+     * (no second download for it); the general (prompt) model for other languages and whenever that one is usable. The
      * summarizer alone is used on a phone that offers only that.
      */
-    fun choose(task: AiTask, summarizerLanguage: Boolean, summarizer: ModelStatus?, prompt: ModelStatus?): Backend {
-        if (task != AiTask.SUMMARIZE || !summarizerLanguage || summarizer == null) return Backend.PROMPT
+    fun choose(summarizerLanguage: Boolean, summarizer: ModelStatus?, prompt: ModelStatus?): Backend {
+        if (!summarizerLanguage || summarizer == null) return Backend.PROMPT
         if (summarizer == ModelStatus.AVAILABLE) return Backend.SUMMARIZER
         val promptUsable = prompt != null && prompt != ModelStatus.UNAVAILABLE
         if (promptUsable) return Backend.PROMPT

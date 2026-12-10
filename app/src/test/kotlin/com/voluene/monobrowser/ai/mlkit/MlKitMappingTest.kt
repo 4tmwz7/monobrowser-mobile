@@ -4,7 +4,6 @@ import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.summarization.SummarizerOptions
 import com.voluene.monobrowser.ai.AiFailure
-import com.voluene.monobrowser.ai.AiTask
 import com.voluene.monobrowser.ai.ModelAvailability
 import com.voluene.monobrowser.ai.ModelStatus
 import com.voluene.monobrowser.ai.UnavailableReason
@@ -96,20 +95,18 @@ class MlKitMappingTest {
     }
 
     @Test fun summariesGoToTheDedicatedModelOnlyWhenItIsReady() {
-        val s = AiTask.SUMMARIZE
-        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(s, true, ModelStatus.AVAILABLE, ModelStatus.AVAILABLE))
-        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(s, true, ModelStatus.AVAILABLE, ModelStatus.UNAVAILABLE))
+        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(true, ModelStatus.AVAILABLE, ModelStatus.AVAILABLE))
+        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(true, ModelStatus.AVAILABLE, ModelStatus.UNAVAILABLE))
         // Not ready: the general model, which would need the same download anyway.
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(s, true, ModelStatus.DOWNLOADABLE, ModelStatus.AVAILABLE))
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(s, true, ModelStatus.DOWNLOADABLE, ModelStatus.DOWNLOADABLE))
+        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(true, ModelStatus.DOWNLOADABLE, ModelStatus.AVAILABLE))
+        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(true, ModelStatus.DOWNLOADABLE, ModelStatus.DOWNLOADABLE))
         // A phone that has only the summarizer.
-        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(s, true, ModelStatus.DOWNLOADABLE, ModelStatus.UNAVAILABLE))
-        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(s, true, ModelStatus.DOWNLOADING, null))
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(s, true, ModelStatus.UNAVAILABLE, ModelStatus.UNAVAILABLE))
-        // Other tasks and languages never use it.
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(AiTask.ASK, true, ModelStatus.AVAILABLE, ModelStatus.AVAILABLE))
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(s, false, ModelStatus.AVAILABLE, ModelStatus.AVAILABLE))
-        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(s, true, null, ModelStatus.AVAILABLE))
+        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(true, ModelStatus.DOWNLOADABLE, ModelStatus.UNAVAILABLE))
+        assertEquals(MlKitMapping.Backend.SUMMARIZER, MlKitMapping.choose(true, ModelStatus.DOWNLOADING, null))
+        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(true, ModelStatus.UNAVAILABLE, ModelStatus.UNAVAILABLE))
+        // Unsupported languages and missing status fall back to the general model.
+        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(false, ModelStatus.AVAILABLE, ModelStatus.AVAILABLE))
+        assertEquals(MlKitMapping.Backend.PROMPT, MlKitMapping.choose(true, null, ModelStatus.AVAILABLE))
     }
 
     @Test fun streamedPiecesAreDeltasOrTheSummarySoFar() {

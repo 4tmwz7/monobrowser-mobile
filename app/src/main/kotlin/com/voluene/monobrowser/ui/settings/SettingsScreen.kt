@@ -393,7 +393,6 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             // Custom needs an address first.
             if (choice == SearchEngine.CUSTOM) env.showDialog("customUrl")
         }, { if (currentDialog() == "engine") dismiss() })
-        "agentDetails" -> com.voluene.monobrowser.ui.ai.AgentDetailsDialog(env.manager, dismiss)
         "startup" -> ChoiceDialog(stringResource(R.string.settings_startup), names.startup.toList(), settings.startupMode, { c -> update { it.copy(startupMode = c) } }, dismiss)
         "newtab" -> ChoiceDialog(stringResource(R.string.settings_newtab_page), names.newTab.toList(), settings.newTabPage, { c ->
             update { it.copy(newTabPage = c) }

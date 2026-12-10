@@ -56,50 +56,6 @@ class AiTextTest {
         assertEquals("Para one is a decent size.", AiText.head(text, 40).text)
     }
 
-    @Test fun splitKeepsParagraphsTogetherAndCutsLongOnes() {
-        val chunks = AiText.split("aaa\n\nbbb\n\nccc", 8)
-        assertEquals(listOf("aaa\n\nbbb", "ccc"), chunks)
-        val long = AiText.split("word ".repeat(100).trim(), 50)
-        assertTrue(long.all { it.length <= 50 })
-        assertEquals(100, long.joinToString(" ").split(" ").size)
-        assertEquals(emptyList<String>(), AiText.split("  ", 10))
-    }
-
-    @Test fun selectReturnsEverythingThatFits() {
-        assertEquals(AiText.Cut("tiny page", false), AiText.select("tiny page", "what?", 100))
-    }
-
-    @Test fun selectPicksTheChunksThatMatchTheQuestionInPageOrder() {
-        val filler = { n: Int -> "Filler paragraph number $n talks about nothing in particular at all. ".repeat(6).trim() }
-        val text = listOf(
-            "Intro: this page is about gardens.",
-            filler(1), filler(2),
-            "Tulips need well drained soil and plenty of sun in spring.",
-            filler(3), filler(4), filler(5),
-            "The warranty lasts 24 months from purchase.",
-            filler(6),
-        ).joinToString("\n\n")
-        val cut = AiText.select(text, "How long does the warranty last?", 500)
-        assertTrue(cut.truncated)
-        assertTrue(cut.text.length <= 500)
-        assertTrue(cut.text.contains("warranty lasts 24 months"))
-        assertTrue(cut.text.startsWith("Intro: this page is about gardens."))
-        assertFalse(cut.text.contains("Tulips"))
-    }
-
-    @Test fun selectMatchesInflectedPolishWordsWithoutAccents() {
-        val text = listOf("Wstep o ogrodzie.", "Gwarancja trwa dwadziescia cztery miesiace od zakupu produktu. ".repeat(8)) +
-            List(6) { "Zupelnie inny akapit numer $it bez znaczenia dla pytania. ".repeat(8) }
-        val cut = AiText.select(text.joinToString("\n\n"), "Jak długo trwa gwarancję?", 700)
-        assertTrue(cut.text.contains("Gwarancja trwa"))
-    }
-
-    @Test fun stemsFoldAccentsAndDropStopWords() {
-        assertEquals(setOf("gwara", "dlugo", "trwa"), AiText.stems("Jak długo trwa gwarancja?"))
-        assertTrue(AiText.stems("jak").isEmpty())
-        assertEquals(setOf("lodz"), AiText.stems("Łódź"))
-    }
-
     @Test fun speakableDropsListMarkersAndEmphasis() {
         assertEquals(listOf("First point", "Second b", "Plain"), AiText.speakable("- First point\n* **Second** __b__\n3. Plain\n\n"))
         assertEquals(listOf("A bold word", "next"), AiText.speakable("• A **bold** word\n\n2) next"))

@@ -4,7 +4,6 @@ import android.os.SystemClock
 import com.voluene.monobrowser.MonoApp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.HostUtils
-import com.voluene.monobrowser.ai.AiMode
 import com.voluene.monobrowser.ai.AiModelTracker
 import com.voluene.monobrowser.ai.AiPrompts
 import com.voluene.monobrowser.ai.AiSession
@@ -30,11 +29,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Whether this phone can run the on-device AI (asked once, lazily; see [AiController.refreshSupport]). */
 enum class AiSupport { UNKNOWN, SUPPORTED, UNSUPPORTED }
 
-/** The AI sheet on screen: one summary or conversation about [tabId]'s page. */
+/** The AI summary sheet on screen for [tabId]'s page. */
 class AiSheet internal constructor(
     val id: Long,
     val tabId: Long,
-    val mode: AiMode,
     val title: String,
     val url: String,
     /** Opened on a private tab: nothing of it is ever saved (the sheet has no save button). */
@@ -43,19 +41,16 @@ class AiSheet internal constructor(
     internal val language: String,
 ) {
     val state get() = session.state
-    fun ask(question: String) = session.ask(question)
     fun stop() = session.stop()
     fun retry() = session.retry()
     fun download() = session.download()
 }
 
 /**
- * On-device AI (Gemini Nano through ML Kit GenAI, see `ai/`): "Summarize page" and "Ask about this page" in a sheet that
- * streams the answer, and the model's status / download for the settings. Everything runs on the phone. The page text comes
- * from the reader extraction ([ReadingController.extractPageText]). Private tabs may use it (it is on-device) but nothing is
- * saved from them, and their sheet closes with the other private-scoped UI ([dismissPrivate]). Main thread only.
- *
- * A later agent that acts on tabs takes [model] (an [OnDeviceModel]), [tracker] and `core.tabs` / `TabCommands` from here.
+ * On-device AI (Gemini Nano through ML Kit GenAI, see `ai/`): "Summarize page" in a sheet that streams the summary,
+ * and the model's status / download for the settings. Everything runs on the phone. The page text comes from the reader
+ * extraction ([ReadingController.extractPageText]). Private tabs may use it (it is on-device) but nothing is saved from
+ * them, and their sheet closes with the other private-scoped UI ([dismissPrivate]). Main thread only.
  */
 internal class AiController(
     private val core: TabCore,
@@ -98,10 +93,8 @@ internal class AiController(
         supportChecking = true
         core.scope.launch {
             try {
-                val lang = language
-                val summary = tracker.check(AiTask.SUMMARIZE, lang)
-                val ask = tracker.check(AiTask.ASK, lang)
-                _support.value = if (summary.status != ModelStatus.UNAVAILABLE || ask.status != ModelStatus.UNAVAILABLE) AiSupport.SUPPORTED else AiSupport.UNSUPPORTED
+                val summary = tracker.check(AiTask.SUMMARIZE, language)
+                _support.value = if (summary.status != ModelStatus.UNAVAILABLE) AiSupport.SUPPORTED else AiSupport.UNSUPPORTED
                 supportCheckedAt = SystemClock.elapsedRealtime()
             } finally {
                 supportChecking = false
@@ -114,25 +107,25 @@ internal class AiController(
         val now = SystemClock.elapsedRealtime()
         if (now - modelCheckedAt < MODEL_RECHECK_MS) return
         modelCheckedAt = now
-        core.scope.launch { tracker.check(AiTask.ASK, language) }
+        core.scope.launch { tracker.check(AiTask.SUMMARIZE, language) }
     }
 
     /** Settings: downloads the model (Gemini Nano). */
     fun downloadModel() {
-        tracker.startDownload(AiTask.ASK, language)
+        tracker.startDownload(AiTask.SUMMARIZE, language)
     }
 
-    /** Opens the sheet for the page of [tabId] (a summary, or questions about it). */
-    fun open(mode: AiMode, tabId: Long) {
+    /** Opens the summary sheet for the page of [tabId]. */
+    fun open(tabId: Long) {
         if (!core.settings.aiEnabled) return
         val tab = core.tab(tabId) ?: return
         if (!UrlUtils.isHttpUrl(tab.url) || tabId in core.errorUrls) return core.toast(R.string.ai_page_unavailable)
         if (PrivateLock.redact(privateLocked(), tab.isPrivate)) return
         close()
         val lang = language
-        val session = AiSession(model, tracker, core.scope, mode, lang) { pageText(tabId) }
+        val session = AiSession(model, tracker, core.scope, lang) { pageText(tabId) }
         val title = tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url) }
-        _sheet.value = AiSheet(nextSheetId++, tabId, mode, title, tab.url, tab.isPrivate, session, lang)
+        _sheet.value = AiSheet(nextSheetId++, tabId, title, tab.url, tab.isPrivate, session, lang)
         session.start()
     }
 
@@ -169,10 +162,10 @@ internal class AiController(
         return true
     }
 
-    /** Reads the latest answer aloud through the read-aloud player (a private page stays private there). */
+    /** Reads the summary aloud through the read-aloud player (linked to the tab; private tabs stay private). */
     fun readAloud() {
         val sheet = _sheet.value ?: return
-        val paragraphs = AiText.speakable(sheet.state.value.lastAnswer)
+        val paragraphs = AiText.speakable(sheet.state.value.answerText)
         if (paragraphs.isEmpty()) return
         val article = ReaderArticle(
             title = sheet.title, site = HostUtils.hostOfUrl(sheet.url).orEmpty().removePrefix("www."), byline = "", url = sheet.url,
@@ -180,7 +173,7 @@ internal class AiController(
         )
         val player = monoApp.readAloud
         player.privateLocked = privateLocked()
-        player.play(article, 0, private = sheet.isPrivate)
+        player.play(article, 0, private = sheet.isPrivate, tabId = sheet.tabId)
         core.showMessage(core.str(R.string.read_aloud_started), core.str(R.string.read_aloud_stop)) { monoApp.readAloud.stop() }
     }
 

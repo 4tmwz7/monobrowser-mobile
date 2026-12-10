@@ -767,11 +767,8 @@
     <string name="read_aloud_stop">Zatrzymaj</string>
     <!-- AI na urządzeniu (Gemini Nano przez Android AICore) -->
     <string name="menu_ai_summarize">Podsumuj</string>
-    <string name="menu_ai_ask">Zapytaj o stronę</string>
     <string name="ai_palette_summarize">Podsumuj tę stronę (AI na urządzeniu)</string>
-    <string name="ai_palette_ask">Zapytaj o tę stronę (AI na urządzeniu)</string>
     <string name="ai_title_summary">Podsumowanie strony</string>
-    <string name="ai_title_ask">Zapytaj o tę stronę</string>
     <string name="ai_on_device">AI na urządzeniu · nic nie opuszcza telefonu</string>
     <string name="ai_private_note">Karta prywatna: nic nie jest zapisywane.</string>
     <string name="ai_checking">Sprawdzanie modelu na urządzeniu…</string>
@@ -783,8 +780,6 @@
     <string name="ai_downloading_pct">Pobieranie Gemini Nano… %1$d%%</string>
     <string name="ai_no_text">Ta strona nie ma tekstu, na którym można pracować.</string>
     <string name="ai_truncated">Na podstawie części strony: jest dłuższa, niż model na urządzeniu może przeczytać naraz.</string>
-    <string name="ai_question_hint">Zadaj pytanie o tę stronę</string>
-    <string name="ai_send">Zapytaj</string>
     <string name="ai_stop">Zatrzymaj</string>
     <string name="ai_copy">Kopiuj</string>
     <string name="ai_save_note">Zapisz w notatkach</string>
@@ -813,11 +808,11 @@
     <string name="ai_status_downloading_pct">Pobieranie Gemini Nano… %1$d%%</string>
     <string name="ai_status_download_failed">Pobieranie się nie udało. Dotknij, aby sprawdzić ponownie.</string>
     <string name="settings_cat_ai">AI na urządzeniu</string>
-    <string name="settings_cat_ai_hint">Podsumowania stron i pytania, na telefonie</string>
+    <string name="settings_cat_ai_hint">Podsumowania stron, na telefonie</string>
     <string name="settings_ai_enabled">AI na urządzeniu</string>
-    <string name="settings_ai_enabled_hint">Podsumuj stronę lub zadaj o nią pytanie. Działa na tym telefonie przez Gemini Nano, bez chmury.</string>
+    <string name="settings_ai_enabled_hint">Podsumowuj strony na tym telefonie przez Gemini Nano, bez chmury.</string>
     <string name="settings_ai_status">Stan modelu</string>
-    <string name="settings_ai_language">Język odpowiedzi</string>
+    <string name="settings_ai_language">Język podsumowań</string>
     <string name="settings_ai_language_value">%1$s (język aplikacji)</string>
     <string name="settings_ai_info">O AI na urządzeniu</string>
     <string name="settings_ai_info_text">Potrzebny telefon z Gemini Nano i Android AICore (np. Pixel 9 lub nowszy, Galaxy S25 lub nowszy). Długie strony są przycinane do tego, co model przeczyta naraz. Nic nie jest zapisywane, dopóki nie dotkniesz „Zapisz w notatkach”, a z kart prywatnych nigdy.</string>
@@ -1016,50 +1011,6 @@
     <string name="site_fingerprint">Losuj odcisk przeglądarki</string>
     <string name="site_fingerprint_hint">Szum w odczytach canvas, WebGL i dźwięku na tej witrynie. Wyłączenie wczytuje stronę ponownie.</string>
 
-    <!-- Agent przeglądania na urządzeniu -->
-    <string name="menu_ai_agent">Agent</string>
-    <string name="ai_palette_agent">Agent: wykonaj zadanie na kartach, zakładkach i notatkach (AI na urządzeniu)</string>
-    <string name="agent_title">Agent</string>
-    <string name="agent_task_hint">Co mam zrobić?</string>
-    <string name="agent_examples">Na przykład:\n• Porównaj ceny w tych kartach\n• Streść wszystkie karty tej przestrzeni\n• Znajdź coś o … w moich notatkach i zakładkach\n• Zamknij wszystkie karty o …\n• Wypełnij formularz na tej stronie moimi danymi</string>
-    <string name="agent_run">Start</string>
-    <string name="agent_stop">Zatrzymaj</string>
-    <string name="agent_working">Pracuję…</string>
-    <string name="agent_step_n">Krok %1$d…</string>
-    <string name="agent_new_task">Nowe zadanie</string>
-    <string name="agent_log">Kroki (%1$d)</string>
-    <string name="agent_log_hide">Ukryj kroki</string>
-    <string name="agent_status_error">nie udało się</string>
-    <string name="agent_status_declined">odrzucone przez Ciebie</string>
-    <string name="agent_status_invalid">odrzucone</string>
-    <string name="agent_confirm_close">Zamknąć te karty?</string>
-    <string name="agent_confirm_open">Otworzyć tę stronę w nowej karcie?</string>
-    <string name="agent_confirm_switch">Przełączyć na tę kartę?</string>
-    <string name="agent_confirm_fill">Wpisać to w formularz na %1$s?</string>
-    <string name="agent_confirm_fill_note">Nic nie jest wysyłane: przycisk naciskasz sam.</string>
-    <string name="agent_confirm_web_hint">Agent zaproponował to po przeczytaniu treści z internetu. Zezwól tylko, jeśli to dokładnie to, o co prosiłeś.</string>
-    <string name="agent_from_details">z Moich danych</string>
-    <string name="agent_allow">Zezwól</string>
-    <string name="agent_deny">Nie zezwalaj</string>
-    <string name="agent_forced">Agentowi skończyły się kroki, więc odpowiedział tym, co znalazł.</string>
-    <string name="agent_partial">Model nie trzymał się formatu akcji. Jego ostatnia odpowiedź, niesprawdzona:</string>
-    <string name="agent_fail_bad_output">Model na urządzeniu nie podał poprawnej akcji. Spróbuj prostszego lub mniejszego zadania.</string>
-    <string name="agent_fail_step_limit">Brak odpowiedzi w limicie kroków. Spróbuj mniejszego zadania.</string>
-    <string name="agent_fail_timeout">Model odpowiadał zbyt długo.</string>
-    <string name="agent_stopped">Zatrzymano.</string>
-    <string name="agent_disclaimer">Agent korzysta z małego modelu i może się mylić lub coś pominąć. Nigdy nie wysyła formularzy ani nie klika za Ciebie. Sprawdź, co zrobił.</string>
-    <string name="agent_private_note">Uruchomiony z karty prywatnej: agent widzi karty prywatne i nic nie jest zapisywane.</string>
-    <string name="agent_note_title">Agent: %1$s</string>
-    <string name="settings_ai_details">Moje dane (dla agenta)</string>
-    <string name="settings_ai_details_set">Zapisano: %1$d. Tylko na tym telefonie: nie trafiają do kopii zapasowej ani synchronizacji.</string>
-    <string name="settings_ai_details_empty">Imię i nazwisko, e-mail, telefon, adres do formularzy, które agent wypełnia po Twoim potwierdzeniu</string>
-    <string name="agent_details_title">Moje dane</string>
-    <string name="agent_details_name">Imię i nazwisko</string>
-    <string name="agent_details_email">E-mail</string>
-    <string name="agent_details_phone">Telefon</string>
-    <string name="agent_details_address">Adres</string>
-    <string name="agent_details_note">Zapisane tylko na tym telefonie: nigdy w kopii zapasowej ani pliku synchronizacji. Model nigdy nie widzi tych wartości: wybiera pole, a Ty potwierdzasz podgląd, zanim cokolwiek zostanie wpisane.</string>
-    <string name="agent_details_save">Zapisz</string>
     <!-- Urządzenia: przekazywanie kart i wspólne przeglądanie na żywo ze sparowanymi urządzeniami (Ustawienia -> Urządzenia) -->
     <string name="settings_cat_devices">Urządzenia</string>
     <string name="settings_cat_devices_hint">Wysyłaj karty i udostępniaj przestrzenie w sieci</string>

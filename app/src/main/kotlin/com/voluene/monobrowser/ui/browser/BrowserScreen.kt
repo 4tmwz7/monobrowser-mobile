@@ -203,7 +203,6 @@ fun BrowserScreen(manager: TabManager) {
     val currentWorkspaceId by manager.currentWorkspaceId.collectAsState()
     val glance by manager.glance.collectAsState()
     val aiSheet by manager.aiSheet.collectAsState()
-    val agentSheet by manager.agentSheet.collectAsState()
     val aiSupport by manager.aiSupport.collectAsState()
     /** The on-device AI is on and this phone can run it: its menu entries are shown (hidden otherwise). */
     val aiAvailable = settings.aiEnabled && aiSupport == com.voluene.monobrowser.browser.AiSupport.SUPPORTED
@@ -388,7 +387,6 @@ fun BrowserScreen(manager: TabManager) {
     BackHandler(enabled = textSizeOpen) { textSizeOpen = false }
     BackHandler(enabled = siteInfo != null) { siteInfo = null }
     BackHandler(enabled = aiSheet != null) { manager.closeAi() }
-    BackHandler(enabled = agentSheet != null) { manager.closeAgent() }
     // The AI sheet belongs to the page it was opened on; the first use of the menu (and a little after start) learns whether this phone has the on-device AI.
     LaunchedEffect(activeId) { manager.onAiActiveTab(activeId) }
     LaunchedEffect(overlay) { if (overlay == Overlay.Menu || overlay == Overlay.Palette) manager.refreshAiSupport() }
@@ -540,9 +538,7 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.PAGE_THEME to MenuTile(R.string.menu_page_theme, MenuIcons.Contrast, enabled = isWeb && siteHost != null) { pageThemeDialog = true },
             MenuId.READ_ALOUD to MenuTile(R.string.menu_read_aloud, MenuIcons.VolumeUp, enabled = isWeb && !tab.isLoading) { manager.readAloudPage(tab.id) },
             MenuId.HIGHLIGHTS to MenuTile(R.string.menu_highlights, MenuIcons.Highlight, enabled = isWeb) { manager.openHighlightList(tab.id) },
-            MenuId.AI_SUMMARIZE to if (aiAvailable) MenuTile(R.string.menu_ai_summarize, MenuIcons.Sparkle, enabled = isWeb && !tab.isLoading) { manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, tab.id) } else null,
-            MenuId.AI_ASK to if (aiAvailable) MenuTile(R.string.menu_ai_ask, MenuIcons.Sparkle, enabled = isWeb && !tab.isLoading) { manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, tab.id) } else null,
-            MenuId.AI_AGENT to if (aiAvailable) MenuTile(R.string.menu_ai_agent, MenuIcons.Sparkle) { manager.openAgent(tab.id) } else null,
+            MenuId.AI_SUMMARIZE to if (aiAvailable) MenuTile(R.string.menu_ai_summarize, MenuIcons.Sparkle, enabled = isWeb && !tab.isLoading) { manager.openAi(tab.id) } else null,
             MenuId.SPLIT_VIEW to if (splitFits) MenuTile(
                 if (splitPair != null) R.string.split_close else R.string.split_view, MenuIcons.Split, active = splitPair != null,
             ) { manager.toggleSplit() } else null,
@@ -597,11 +593,9 @@ fun BrowserScreen(manager: TabManager) {
             add(PaletteAction(PaletteActionId.PRINT, stringResource(R.string.menu_print), "drukuj print pdf zapisz save"))
             if (aiAvailable) {
                 add(PaletteAction(PaletteActionId.AI_SUMMARIZE, stringResource(R.string.ai_palette_summarize), "podsumuj streszczenie streszcz summarize summary tldr ai sztuczna inteligencja gemini"))
-                add(PaletteAction(PaletteActionId.AI_ASK, stringResource(R.string.ai_palette_ask), "zapytaj pytanie o strone ask question chat ai sztuczna inteligencja gemini"))
             }
             add(PaletteAction(PaletteActionId.TRANSLATE, stringResource(R.string.translate_page), "tlumacz przetlumacz translate jezyk language"))
         }
-        if (aiAvailable) add(PaletteAction(PaletteActionId.AI_AGENT, stringResource(R.string.ai_palette_agent), "agent zadanie asystent karty zakladki historia notatki task assistant tabs bookmarks history notes compare porownaj ai sztuczna inteligencja gemini"))
         add(PaletteAction(PaletteActionId.TEXT_SIZE, stringResource(R.string.menu_text_size), "rozmiar tekstu czcionka text size font zoom powiekszenie"))
         add(PaletteAction(PaletteActionId.READING_LIST, stringResource(R.string.reading_list), "do przeczytania czytaj pozniej offline reading list read later zapisane"))
         // Private tabs never write to disk (like the reader's save button).
@@ -707,9 +701,7 @@ fun BrowserScreen(manager: TabManager) {
             PaletteActionId.SPLIT_VIEW -> manager.openSplit()
             PaletteActionId.SWAP_SPLIT -> manager.swapSplit()
             PaletteActionId.CLOSE_SPLIT -> manager.closeSplit()
-            PaletteActionId.AI_SUMMARIZE -> manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, tab.id)
-            PaletteActionId.AI_ASK -> manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, tab.id)
-            PaletteActionId.AI_AGENT -> manager.openAgent(tab.id)
+            PaletteActionId.AI_SUMMARIZE -> manager.openAi(tab.id)
             PaletteActionId.DEVICES_SEND -> runDevices(DevicesEntry(DevicesAction.SEND, action.arg), tab.id)
             PaletteActionId.DEVICES_CONTINUE -> runDevices(DevicesEntry(DevicesAction.CONTINUE, action.arg), tab.id)
             PaletteActionId.DEVICES_SHARE -> runDevices(DevicesEntry(DevicesAction.SHARE, action.arg), tab.id)
@@ -749,7 +741,7 @@ fun BrowserScreen(manager: TabManager) {
      * (settings dialogs, sub-pages). The same conditions the UI below uses to show them.
      */
     fun somethingElseOpen(): Boolean =
-        glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null || aiSheet != null || agentSheet != null ||
+        glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null || aiSheet != null ||
             siteOptions != null || startBookmarkOptions != null || startFolderOptions != null || textSizeOpen ||
             (pageThemeDialog && siteHost != null) || creatingWorkspace || visibleDialog != null || highlightUi != null
     fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None
@@ -1677,8 +1669,7 @@ fun BrowserScreen(manager: TabManager) {
                         com.voluene.monobrowser.browser.PageMenuAction.PRINT -> MenuEntry(R.string.page_menu_save_print) { focusPane(menuTab); printPage() }
                         com.voluene.monobrowser.browser.PageMenuAction.TRANSLATE -> MenuEntry(R.string.translate_page) { manager.translatePage(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.READ_ALOUD -> MenuEntry(R.string.menu_read_aloud) { manager.readAloudPage(menuTab.id) }
-                        com.voluene.monobrowser.browser.PageMenuAction.AI_SUMMARIZE -> MenuEntry(R.string.menu_ai_summarize) { manager.openAi(com.voluene.monobrowser.ai.AiMode.SUMMARY, menuTab.id) }
-                        com.voluene.monobrowser.browser.PageMenuAction.AI_ASK -> MenuEntry(R.string.menu_ai_ask) { manager.openAi(com.voluene.monobrowser.ai.AiMode.ASK, menuTab.id) }
+                        com.voluene.monobrowser.browser.PageMenuAction.AI_SUMMARIZE -> MenuEntry(R.string.menu_ai_summarize) { manager.openAi(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.ADD_TO_NOTE -> MenuEntry(R.string.page_menu_add_to_note) { manager.addPageToNote(menuTab.id) }
                         com.voluene.monobrowser.browser.PageMenuAction.COPY_PAGE_LINK -> MenuEntry(R.string.page_menu_copy_link) { manager.copyToClipboard(menuTab.url) }
                         com.voluene.monobrowser.browser.PageMenuAction.PAGE_INFO -> MenuEntry(R.string.page_menu_page_info) { siteInfo = manager.siteInfo(menuTab.id) }
@@ -1856,15 +1847,6 @@ fun BrowserScreen(manager: TabManager) {
                 onSave = { manager.saveAiToNotes() },
                 onReadAloud = manager::readAiAloud,
                 onDismiss = manager::closeAi,
-                anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
-            )
-        }
-        Presence(agentSheet) { sheet ->
-            com.voluene.monobrowser.ui.ai.AgentSheetView(
-                sheet = sheet,
-                onCopy = manager::copyToClipboard,
-                onSave = { manager.saveAgentToNotes() },
-                onDismiss = manager::closeAgent,
                 anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
             )
         }

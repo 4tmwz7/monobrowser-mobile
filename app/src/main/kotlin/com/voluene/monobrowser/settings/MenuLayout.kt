@@ -12,10 +12,8 @@ enum class MenuId {
     FIND, DOWNLOADS, READER, REOPEN_CLOSED, NOTES, NOTE_ADD, DESKTOP_SITE, PAGE_THEME,
     /** Reads any page aloud (the article when reader view finds one, otherwise the page's visible text). */
     READ_ALOUD,
-    /** On-device AI: a summary of the page / questions about it (only where the phone supports it and the setting is on). */
-    AI_SUMMARIZE, AI_ASK,
-    /** The browsing agent: a task over the tabs, bookmarks, history and notes (same conditions). */
-    AI_AGENT,
+    /** On-device AI: a summary of the page (only where the phone supports it and the setting is on). */
+    AI_SUMMARIZE,
     /** Two tabs side by side: starts the split view / closes it (wide windows only). */
     SPLIT_VIEW,
     /** Swaps the two panes (only while a split view is shown). */

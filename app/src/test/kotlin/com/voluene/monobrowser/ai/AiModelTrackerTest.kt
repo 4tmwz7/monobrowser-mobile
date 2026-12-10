@@ -15,9 +15,9 @@ class AiModelTrackerTest {
         val model = FakeOnDeviceModel(ModelAvailability.DOWNLOADABLE)
         val tracker = AiModelTracker({ model }, this)
         assertNull(tracker.state.value.availability)
-        assertEquals(ModelAvailability.DOWNLOADABLE, tracker.check(AiTask.ASK, "pl"))
+        assertEquals(ModelAvailability.DOWNLOADABLE, tracker.check(AiTask.SUMMARIZE, "pl"))
         assertEquals(ModelAvailability.DOWNLOADABLE, tracker.state.value.availability)
-        assertEquals(listOf(AiTask.ASK to "pl"), model.availabilityCalls)
+        assertEquals(listOf(AiTask.SUMMARIZE to "pl"), model.availabilityCalls)
     }
 
     @Test fun aModelThatThrowsIsUnavailable() = runTest {

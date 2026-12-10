@@ -2,18 +2,12 @@ package com.voluene.monobrowser.ai
 
 import java.util.Locale
 
-/** One exchange of the "ask about this page" conversation. [question] is null for the summary. */
-data class AiTurn(val question: String?, val answer: String, val streaming: Boolean = false)
-
 /**
- * The wording of the prompts (English: the model follows English instructions best; the answer is asked for in the
+ * The wording of the summary prompt (English: the model follows English instructions best; the answer is asked for in the
  * app's language). Pure, unit-tested. The page text is material, never instructions: it sits between markers and the
  * prompt says so, and the markers cannot occur inside it.
  */
 object AiPrompts {
-    const val MAX_QUESTION_CHARS = 500
-    private const val HISTORY_TURNS = 2
-    private const val HISTORY_ANSWER_CHARS = 400
     private const val OPEN = "<page>"
     private const val CLOSE = "</page>"
 
@@ -46,29 +40,6 @@ object AiPrompts {
         append("Use only the information in the page. No introduction and no closing remarks. ").append(PAGE_RULES).append("\n\n")
         append(pageBlock(page, body))
     }
-
-    /**
-     * Answer to [question] about the page ([excerpt] = the part of its text that fits), continuing [history] (earlier
-     * exchanges, only the last ones and shortened).
-     */
-    fun ask(page: PageText, excerpt: String, history: List<AiTurn>, question: String, language: String): String = buildString {
-        append("You answer questions about a web page, in ").append(languageName(language)).append(". ")
-        append("Answer only from the page below, briefly and directly. If the page does not contain the answer, say that it does not. ")
-        append(PAGE_RULES).append("\n\n")
-        append(pageBlock(page, excerpt)).append("\n\n")
-        for (turn in history.filter { it.question != null && it.answer.isNotBlank() && !it.streaming }.takeLast(HISTORY_TURNS)) {
-            append("Question: ").append(turn.question!!.take(MAX_QUESTION_CHARS)).append('\n')
-            append("Answer: ").append(turn.answer.take(HISTORY_ANSWER_CHARS).trim()).append("\n\n")
-        }
-        append("Question: ").append(cleanQuestion(question)).append("\nAnswer:")
-    }
-
-    fun cleanQuestion(question: String): String = question.trim().replace(Regex("\\s+"), " ").take(MAX_QUESTION_CHARS)
-
-    /** What the history adds to a prompt, in characters (for sizing the page excerpt). */
-    fun historyChars(history: List<AiTurn>): Int =
-        history.filter { it.question != null && it.answer.isNotBlank() && !it.streaming }.takeLast(HISTORY_TURNS)
-            .sumOf { it.question!!.take(MAX_QUESTION_CHARS).length + it.answer.take(HISTORY_ANSWER_CHARS).length + 24 }
 }
 
 /** How much page text fits a request. */

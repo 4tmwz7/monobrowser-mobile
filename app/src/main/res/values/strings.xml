@@ -761,11 +761,8 @@
     <string name="read_aloud_stop">Stop</string>
     <!-- On-device AI (Gemini Nano through Android AICore) -->
     <string name="menu_ai_summarize">Summarize</string>
-    <string name="menu_ai_ask">Ask about page</string>
     <string name="ai_palette_summarize">Summarize this page (AI on this device)</string>
-    <string name="ai_palette_ask">Ask about this page (AI on this device)</string>
     <string name="ai_title_summary">Page summary</string>
-    <string name="ai_title_ask">Ask about this page</string>
     <string name="ai_on_device">AI on this device · nothing leaves your phone</string>
     <string name="ai_private_note">Private tab: nothing is saved.</string>
     <string name="ai_checking">Checking the model on this device…</string>
@@ -777,8 +774,6 @@
     <string name="ai_downloading_pct">Downloading Gemini Nano… %1$d%%</string>
     <string name="ai_no_text">This page has no text to work with.</string>
     <string name="ai_truncated">Based on part of the page: it is longer than the model on this device can read at once.</string>
-    <string name="ai_question_hint">Ask a question about this page</string>
-    <string name="ai_send">Ask</string>
     <string name="ai_stop">Stop</string>
     <string name="ai_copy">Copy</string>
     <string name="ai_save_note">Save to notes</string>
@@ -807,11 +802,11 @@
     <string name="ai_status_downloading_pct">Downloading Gemini Nano… %1$d%%</string>
     <string name="ai_status_download_failed">The download failed. Tap to check again.</string>
     <string name="settings_cat_ai">AI on this device</string>
-    <string name="settings_cat_ai_hint">Page summaries and questions, on your phone</string>
+    <string name="settings_cat_ai_hint">Page summaries, on your phone</string>
     <string name="settings_ai_enabled">AI on this device</string>
-    <string name="settings_ai_enabled_hint">Summarize a page or ask about it. Runs on this phone with Gemini Nano, no cloud.</string>
+    <string name="settings_ai_enabled_hint">Summarize pages on this phone with Gemini Nano, no cloud.</string>
     <string name="settings_ai_status">Model status</string>
-    <string name="settings_ai_language">Language of answers</string>
+    <string name="settings_ai_language">Summary language</string>
     <string name="settings_ai_language_value">%1$s (the app\'s language)</string>
     <string name="settings_ai_info">About AI on this device</string>
     <string name="settings_ai_info_text">Needs a phone with Gemini Nano and Android AICore (for example Pixel 9 or newer, Galaxy S25 or newer). Long pages are cut to what the model can read at once. Nothing is saved unless you tap Save to notes, and never from private tabs.</string>
@@ -1010,50 +1005,6 @@
     <string name="site_fingerprint">Randomize fingerprint</string>
     <string name="site_fingerprint_hint">Noise on canvas, WebGL and audio readouts for this site. Turning it off reloads the page.</string>
 
-    <!-- On-device browsing agent -->
-    <string name="menu_ai_agent">Agent</string>
-    <string name="ai_palette_agent">Agent: do a task with your tabs, bookmarks and notes (AI on this device)</string>
-    <string name="agent_title">Agent</string>
-    <string name="agent_task_hint">What should I do?</string>
-    <string name="agent_examples">For example:\n• Compare the prices in these tabs\n• Summarize all tabs in this workspace\n• Find something about … in my notes and bookmarks\n• Close all tabs about …\n• Fill in the form on this page with my details</string>
-    <string name="agent_run">Start</string>
-    <string name="agent_stop">Stop</string>
-    <string name="agent_working">Working…</string>
-    <string name="agent_step_n">Step %1$d…</string>
-    <string name="agent_new_task">New task</string>
-    <string name="agent_log">Steps (%1$d)</string>
-    <string name="agent_log_hide">Hide steps</string>
-    <string name="agent_status_error">failed</string>
-    <string name="agent_status_declined">declined by you</string>
-    <string name="agent_status_invalid">rejected</string>
-    <string name="agent_confirm_close">Close these tabs?</string>
-    <string name="agent_confirm_open">Open this page in a new tab?</string>
-    <string name="agent_confirm_switch">Switch to this tab?</string>
-    <string name="agent_confirm_fill">Type this into the form on %1$s?</string>
-    <string name="agent_confirm_fill_note">Nothing is submitted: you press the button yourself.</string>
-    <string name="agent_confirm_web_hint">The agent suggested this after reading web content. Allow it only if it is what you asked for.</string>
-    <string name="agent_from_details">from My details</string>
-    <string name="agent_allow">Allow</string>
-    <string name="agent_deny">Don\'t allow</string>
-    <string name="agent_forced">The agent ran out of steps and answered with what it had found.</string>
-    <string name="agent_partial">The model did not keep to the action format. Its last reply, not checked:</string>
-    <string name="agent_fail_bad_output">The model on this device did not give a valid action. Try a simpler or smaller task.</string>
-    <string name="agent_fail_step_limit">No answer within the step limit. Try a smaller task.</string>
-    <string name="agent_fail_timeout">The model took too long to answer.</string>
-    <string name="agent_stopped">Stopped.</string>
-    <string name="agent_disclaimer">The agent works with a small model and can be wrong or miss things. It never submits forms or clicks for you. Check what it did.</string>
-    <string name="agent_private_note">Started from a private tab: the agent can see private tabs, and nothing is saved.</string>
-    <string name="agent_note_title">Agent: %1$s</string>
-    <string name="settings_ai_details">My details (for the agent)</string>
-    <string name="settings_ai_details_set">%1$d saved. Stored on this phone only: not in backups or sync.</string>
-    <string name="settings_ai_details_empty">Name, email, phone, address for forms the agent fills in after you confirm</string>
-    <string name="agent_details_title">My details</string>
-    <string name="agent_details_name">Name</string>
-    <string name="agent_details_email">Email</string>
-    <string name="agent_details_phone">Phone</string>
-    <string name="agent_details_address">Address</string>
-    <string name="agent_details_note">Stored only on this phone: never in backups or the sync file. The model never sees these values: it picks the field and you confirm a preview before anything is typed.</string>
-    <string name="agent_details_save">Save</string>
     <!-- Devices: handoff of tabs and live co-browsing with paired devices (Settings -> Devices) -->
     <string name="settings_cat_devices">Devices</string>
     <string name="settings_cat_devices_hint">Send tabs and share workspaces on your network</string>

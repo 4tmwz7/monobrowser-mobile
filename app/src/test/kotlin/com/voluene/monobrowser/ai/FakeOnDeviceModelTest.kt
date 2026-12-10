@@ -12,14 +12,14 @@ class FakeOnDeviceModelTest {
     @Test fun streamsThePiecesOfTheScriptAndRecordsTheRequest() = runTest {
         val model = FakeOnDeviceModel()
         model.scripts += FakeOnDeviceModel.Script.Pieces(listOf("Hel", "lo"))
-        val request = GenerationRequest(AiTask.GENERIC, "hi")
+        val request = GenerationRequest(AiTask.SUMMARIZE, "hi")
         assertEquals(listOf("Hel", "lo"), model.generate(request).toList())
         assertEquals("Hello", FakeOnDeviceModel().apply { scripts += FakeOnDeviceModel.Script.Pieces(listOf("Hel", "lo")) }.generateText(request))
         assertEquals(listOf(request), model.requests)
     }
 
     @Test fun echoesWhenNothingIsScripted() = runTest {
-        assertEquals("echo: last line", FakeOnDeviceModel().generateText(GenerationRequest(AiTask.ASK, "first\nlast line")))
+        assertEquals("echo: last line", FakeOnDeviceModel().generateText(GenerationRequest(AiTask.SUMMARIZE, "first\nlast line")))
     }
 
     @Test fun failsAfterTheScriptedPiecesWithTheFailure() = runTest {
@@ -27,7 +27,7 @@ class FakeOnDeviceModelTest {
         model.scripts += FakeOnDeviceModel.Script.Fail(AiFailure.BUSY, listOf("a"), retryAfterMs = 5)
         val got = StringBuilder()
         try {
-            model.generate(GenerationRequest(AiTask.GENERIC, "x")).collect { got.append(it) }
+            model.generate(GenerationRequest(AiTask.SUMMARIZE, "x")).collect { got.append(it) }
             fail("expected a failure")
         } catch (e: OnDeviceModelException) {
             assertEquals(AiFailure.BUSY, e.failure)

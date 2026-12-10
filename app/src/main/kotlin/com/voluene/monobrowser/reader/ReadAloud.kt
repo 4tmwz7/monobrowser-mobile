@@ -25,6 +25,8 @@ data class ReadAloudState(
      * screen, Now Bar or watch), and it does not play while private tabs are locked.
      */
     val private: Boolean = false,
+    /** Tab that started this read-aloud (null = saved offline article, or nothing loaded). */
+    val tabId: Long? = null,
 )
 
 /**
@@ -38,6 +40,7 @@ class ReadAloud(context: Context) {
     private val app = context.applicationContext
     private var current: ReaderArticle? = null
     private var currentPrivate = false
+    private var currentTabId: Long? = null
 
     /** Private tabs are locked (set by TabManager): a private article does not play meanwhile (lock screen, Now Bar included). */
     @Volatile var privateLocked = false
@@ -76,14 +79,16 @@ class ReadAloud(context: Context) {
     /**
      * Speaks [article] from block [from] on (and shows the media controls). [private]: it comes from a private tab (see
      * [ReadAloudState.private]); TabManager.readAloud starts every article, so a private one is always marked.
+     * [tabId]: live tab this reading belongs to (null for offline saved articles); closing that tab stops playback.
      */
-    fun play(article: ReaderArticle, from: Int, private: Boolean) {
+    fun play(article: ReaderArticle, from: Int, private: Boolean, tabId: Long? = null) {
         if (private && privateLocked) return
         current = article
         currentPrivate = private
+        currentTabId = tabId
         _state.value = _state.value.copy(
             articleUrl = article.url, title = if (private) "" else article.title, site = if (private) "" else article.site,
-            finished = false, private = private,
+            finished = false, private = private, tabId = tabId,
         )
         runCatching {
             androidx.core.content.ContextCompat.startForegroundService(app, android.content.Intent(app, com.voluene.monobrowser.ReadAloudService::class.java))
@@ -105,6 +110,7 @@ class ReadAloud(context: Context) {
 
     /** Stops speaking; [resumeFrom] tells play where to continue. */
     fun pause() {
+        pendingStart = null
         tts.stop()
         _state.value = _state.value.copy(speaking = false)
     }
@@ -113,7 +119,7 @@ class ReadAloud(context: Context) {
 
     /** Continues the loaded article where it paused. */
     fun resume() {
-        current?.let { play(it, resumeFrom, currentPrivate) }
+        current?.let { play(it, resumeFrom, currentPrivate, currentTabId) }
     }
 
     /** Next / previous paragraph (headings and list items count; code is skipped). */
@@ -122,13 +128,23 @@ class ReadAloud(context: Context) {
         val blocks = Speech.chunks(article, Int.MAX_VALUE).map { it.first }.distinct()
         val at = _state.value.block.coerceAtLeast(0)
         val target = if (forward) blocks.firstOrNull { it > at } else blocks.lastOrNull { it < at }
-        if (target != null) play(article, target, currentPrivate) else if (!forward) play(article, 0, currentPrivate)
+        if (target != null) play(article, target, currentPrivate, currentTabId)
+        else if (!forward) play(article, 0, currentPrivate, currentTabId)
+    }
+
+    /** Stops reading if the loaded article belongs to [tabId] (closing that tab ends its read-aloud). */
+    fun stopIfTab(tabId: Long): Boolean {
+        if (!Speech.belongsToTab(currentTabId, tabId)) return false
+        stop()
+        return true
     }
 
     /** Stops and forgets the article (the media controls go away). */
     fun stop() {
+        pendingStart = null
         current = null
         currentPrivate = false
+        currentTabId = null
         runCatching { tts.stop() }
         _state.value = ReadAloudState(rate = _state.value.rate, available = _state.value.available)
     }
@@ -138,11 +154,14 @@ class ReadAloud(context: Context) {
         val next = Speech.nextRate(_state.value.rate)
         _state.value = _state.value.copy(rate = next)
         val article = current
-        if (_state.value.speaking && article != null) play(article, resumeFrom, currentPrivate)
+        if (_state.value.speaking && article != null) play(article, resumeFrom, currentPrivate, currentTabId)
     }
 
     fun shutdown() {
         pendingStart = null
+        current = null
+        currentPrivate = false
+        currentTabId = null
         runCatching { tts.stop(); tts.shutdown() }
     }
 
@@ -164,6 +183,9 @@ object Speech {
     val RATES = listOf(0.8f, 1f, 1.25f, 1.5f)
 
     fun nextRate(current: Float): Float = RATES.firstOrNull { it > current + 0.01f } ?: RATES.first()
+
+    /** Whether read-aloud linked to [playingTabId] must stop when [closedTabId] closes (offline articles stay null). */
+    fun belongsToTab(playingTabId: Long?, closedTabId: Long): Boolean = playingTabId != null && playingTabId == closedTabId
 
     /**
      * The article as (block index, text) pieces no longer than [max] characters, split at sentence ends (or spaces)

@@ -25,29 +25,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
-import com.voluene.monobrowser.ai.AiMode
 import com.voluene.monobrowser.ai.AiPhase
 import com.voluene.monobrowser.ai.AiState
 import com.voluene.monobrowser.browser.AiSheet
 import com.voluene.monobrowser.ui.common.IconButton
 import com.voluene.monobrowser.ui.common.MonoButton
-import com.voluene.monobrowser.ui.common.MonoTextField
 import com.voluene.monobrowser.ui.common.Scrim
 import com.voluene.monobrowser.ui.common.SheetAnchor
 import com.voluene.monobrowser.ui.common.cutoutPadding
@@ -57,9 +50,9 @@ import com.voluene.monobrowser.ui.common.rememberWindowClass
 import com.voluene.monobrowser.ui.theme.ShapeSize
 
 /**
- * The AI sheet (summary of a page, or questions about it): streams the answer, offers copy, save to notes (never on a
- * private tab) and read aloud. Monochrome, same card as the other sheets. [onCopy] / [onSave] / [onReadAloud] act on the text
- * the sheet shows; the sheet itself never touches storage.
+ * The AI summary sheet: streams the summary of the page, offers copy, save to notes (never on a private tab) and read
+ * aloud. Monochrome, same card as the other sheets. [onCopy] / [onSave] / [onReadAloud] act on the text the sheet shows;
+ * the sheet itself never touches storage.
  */
 @Composable
 fun AiSheetView(
@@ -86,7 +79,7 @@ fun AiSheetView(
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        stringResource(if (sheet.mode == AiMode.SUMMARY) R.string.ai_title_summary else R.string.ai_title_ask),
+                        stringResource(R.string.ai_title_summary),
                         color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     )
                     Text(sheet.title, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -131,27 +124,20 @@ private fun AiBody(sheet: AiSheet, state: AiState) {
         AiPhase.NO_TEXT -> Text(stringResource(R.string.ai_no_text), color = fg, fontSize = 15.sp, lineHeight = 21.sp)
         else -> Unit
     }
-    // The summary / the conversation (also while it is still being written).
-    if (state.turns.isNotEmpty()) {
+    // The summary (also while it is still being written).
+    if (state.answer.isNotBlank()) {
         SelectionContainer {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                state.turns.forEach { turn ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        turn.question?.let { Text(it, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 21.sp) }
-                        if (turn.answer.isNotBlank()) Text(turn.answer.trim(), color = fg, fontSize = 15.sp, lineHeight = 22.sp)
-                    }
-                }
-            }
+            Text(state.answerText, color = fg, fontSize = 15.sp, lineHeight = 22.sp)
         }
     }
     if (state.phase == AiPhase.GENERATING) Status(stringResource(R.string.ai_generating), busy = true)
-    if (state.truncated && state.turns.isNotEmpty()) {
+    if (state.truncated && state.answer.isNotBlank()) {
         Text(stringResource(R.string.ai_truncated), color = fg.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 16.sp)
     }
     if (state.phase == AiPhase.FAILED) {
         Text(stringResource(failureRes(state.failure)), color = fg, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
     }
-    if (state.turns.any { it.answer.isNotBlank() } && !state.busy) {
+    if (state.answer.isNotBlank() && !state.busy) {
         Text(stringResource(R.string.ai_disclaimer), color = fg.copy(alpha = 0.5f), fontSize = 11.sp, lineHeight = 15.sp)
     }
 }
@@ -190,20 +176,7 @@ private fun IndeterminateLine() {
 
 @Composable
 private fun AiFooter(sheet: AiSheet, state: AiState, onCopy: (String) -> Unit, onSave: () -> Unit, onReadAloud: () -> Unit) {
-    var question by remember { mutableStateOf("") }
-    val hasAnswer = state.turns.any { it.answer.isNotBlank() }
-    val askable = sheet.mode == AiMode.ASK && (state.phase == AiPhase.READY || state.phase == AiPhase.DONE || state.phase == AiPhase.FAILED)
-    if (sheet.mode == AiMode.ASK && state.phase != AiPhase.UNAVAILABLE && state.phase != AiPhase.NO_TEXT && state.phase != AiPhase.NEEDS_DOWNLOAD && state.phase != AiPhase.DOWNLOADING) {
-        fun send() {
-            if (!askable || question.isBlank()) return
-            sheet.ask(question)
-            question = ""
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            MonoTextField(question, { question = it }, stringResource(R.string.ai_question_hint), Modifier.weight(1f), imeAction = ImeAction.Send, onDone = ::send)
-            MonoButton(stringResource(R.string.ai_send), ::send, inverted = true, enabled = askable && question.isNotBlank())
-        }
-    }
+    val hasAnswer = state.answer.isNotBlank()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (state.phase == AiPhase.GENERATING) {
             MonoButton(stringResource(R.string.ai_stop), sheet::stop, Modifier.weight(1f))

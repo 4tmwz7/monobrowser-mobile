@@ -55,8 +55,8 @@ data class PageMenuHit(
 enum class PageMenuAction {
     BACK, FORWARD, RELOAD, PRINT, TRANSLATE, READ_ALOUD, ADD_TO_NOTE, COPY_PAGE_LINK, PAGE_INFO, SELECT_ALL,
     COPY_SELECTION, SEARCH_SELECTION, OPEN_SELECTION_LINK, READ_SELECTION, HIGHLIGHT_SELECTION, ADD_SELECTION_TO_NOTE,
-    /** On-device AI (only offered where the phone supports it): summary of the page, questions about it. */
-    AI_SUMMARIZE, AI_ASK,
+    /** On-device AI (only offered where the phone supports it): summary of the page. */
+    AI_SUMMARIZE,
 }
 
 /** What a right click leads to. */
@@ -139,10 +139,7 @@ object PageMenuLogic {
             add(PageMenuAction.PRINT)
             add(PageMenuAction.TRANSLATE)
             add(PageMenuAction.READ_ALOUD)
-            if (ai) {
-                add(PageMenuAction.AI_SUMMARIZE)
-                add(PageMenuAction.AI_ASK)
-            }
+            if (ai) add(PageMenuAction.AI_SUMMARIZE)
             // Notes are on disk: never from a private tab.
             if (!isPrivate) add(PageMenuAction.ADD_TO_NOTE)
             add(PageMenuAction.COPY_PAGE_LINK)

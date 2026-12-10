@@ -15,10 +15,8 @@ enum class PaletteActionId {
     READER, DESKTOP_SITE, PRINT, TEXT_SIZE, READING_LIST, SAVE_FOR_LATER, TRANSLATE,
     /** Split view of two tabs: start (or open the partner), swap the panes, close it. */
     SPLIT_VIEW, SWAP_SPLIT, CLOSE_SPLIT,
-    /** On-device AI: summary of the page / questions about it. */
-    AI_SUMMARIZE, AI_ASK,
-    /** The browsing agent. */
-    AI_AGENT,
+    /** On-device AI: summary of the page. */
+    AI_SUMMARIZE,
     /** What each tab costs (battery, data, CPU). */
     OPEN_COST,
     /** Devices (handoff, live sharing); [PaletteAction.arg] = device id where one is named (see handoff/HandoffCapture.kt). */

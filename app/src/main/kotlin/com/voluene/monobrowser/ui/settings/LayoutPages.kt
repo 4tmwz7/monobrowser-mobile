@@ -83,8 +83,6 @@ internal fun menuItemLabel(id: MenuId): String = stringResource(
         MenuId.PAGE_THEME -> R.string.menu_page_theme
         MenuId.READ_ALOUD -> R.string.menu_read_aloud
         MenuId.AI_SUMMARIZE -> R.string.menu_ai_summarize
-        MenuId.AI_ASK -> R.string.menu_ai_ask
-        MenuId.AI_AGENT -> R.string.menu_ai_agent
         MenuId.SPLIT_VIEW -> R.string.split_view
         MenuId.SWAP_PANES -> R.string.split_swap
         MenuId.HIGHLIGHTS -> R.string.menu_highlights

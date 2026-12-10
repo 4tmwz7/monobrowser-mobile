@@ -5,9 +5,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * A scripted [OnDeviceModel] for tests (of the AI features and, later, of an agent): [availability] is a variable, every
- * [generate] call plays the next [Script] (an echo of the prompt's last line once the scripts are used up), every request
- * is recorded in [requests]. A download plays [downloadSteps] and then makes the model available.
+ * A scripted [OnDeviceModel] for tests of page summarization: [availability] is a variable, every [generate] call plays
+ * the next [Script] (an echo of the prompt's last line once the scripts are used up), every request is recorded in
+ * [requests]. A download plays [downloadSteps] and then makes the model available.
  */
 class FakeOnDeviceModel(
     var availability: ModelAvailability = ModelAvailability.AVAILABLE,

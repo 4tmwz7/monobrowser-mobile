@@ -33,8 +33,8 @@ class AiModelTracker(private val model: () -> OnDeviceModel, private val scope: 
     val state: StateFlow<ModelState> = _state.asStateFlow()
     private var download: Job? = null
 
-    /** Asks the model; [task] / [language] pick the feature (a summary in English may use another model than a question). */
-    suspend fun check(task: AiTask = AiTask.GENERIC, language: String = "en"): ModelAvailability {
+    /** Asks the model; [task] / [language] pick the feature (a summary in English may use the dedicated summarizer). */
+    suspend fun check(task: AiTask = AiTask.SUMMARIZE, language: String = "en"): ModelAvailability {
         val availability = try {
             model().availability(task, language)
         } catch (e: CancellationException) {
@@ -50,7 +50,7 @@ class AiModelTracker(private val model: () -> OnDeviceModel, private val scope: 
     }
 
     /** Starts the download of the model of [task] unless one is running. */
-    fun startDownload(task: AiTask = AiTask.GENERIC, language: String = "en") {
+    fun startDownload(task: AiTask = AiTask.SUMMARIZE, language: String = "en") {
         if (download?.isActive == true) return
         _state.update { it.copy(downloading = true, downloadedBytes = 0, totalBytes = 0, downloadFailure = null, availability = ModelAvailability.DOWNLOADING) }
         download = scope.launch {

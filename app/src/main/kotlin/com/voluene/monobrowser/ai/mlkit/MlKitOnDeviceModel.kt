@@ -53,7 +53,7 @@ class MlKitOnDeviceModel(context: Context) : OnDeviceModel {
         }
         val summarizerAvail = summarizerFor(summarizerLanguage).availability()
         val generalAvail = prompt.availability()
-        val chosen = MlKitMapping.choose(task, true, summarizerAvail.status, generalAvail.status)
+        val chosen = MlKitMapping.choose(true, summarizerAvail.status, generalAvail.status)
         val avail = if (chosen == MlKitMapping.Backend.SUMMARIZER) summarizerAvail else generalAvail
         return chosen to avail
     }

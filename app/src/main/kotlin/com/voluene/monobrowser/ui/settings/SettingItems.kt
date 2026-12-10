@@ -263,15 +263,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val language = java.util.Locale.forLanguageTag(manager.aiLanguage).let { it.getDisplayLanguage(it).replaceFirstChar { c -> c.titlecase(it) } }
             SettingRow(stringResource(R.string.settings_ai_language), stringResource(R.string.settings_ai_language_value, language))
         }
-        SettingsItem.AI_DETAILS -> if (settings.aiEnabled) {
-            val details by manager.agentDetails.collectAsState()
-            val count = details.keys.size
-            SettingRow(
-                stringResource(R.string.settings_ai_details),
-                if (count > 0) stringResource(R.string.settings_ai_details_set, count) else stringResource(R.string.settings_ai_details_empty),
-                onClick = { env.showDialog("agentDetails") },
-            )
-        }
         SettingsItem.AI_INFO -> SettingRow(stringResource(R.string.settings_ai_info), stringResource(R.string.settings_ai_info_text))
 
         // ---- Privacy and blocking ----

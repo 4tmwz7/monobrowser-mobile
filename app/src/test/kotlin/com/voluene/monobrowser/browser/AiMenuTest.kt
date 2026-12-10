@@ -10,22 +10,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiMenuTest {
-    @Test fun pageMenuOffersTheAiEntriesOnlyOnWebPagesWhereItIsAvailable() {
+    @Test fun pageMenuOffersTheAiEntryOnlyOnWebPagesWhereItIsAvailable() {
         val with = PageMenuLogic.pageActions(isWeb = true, isPrivate = false, ai = true)
-        assertTrue(PageMenuAction.AI_SUMMARIZE in with && PageMenuAction.AI_ASK in with)
+        assertTrue(PageMenuAction.AI_SUMMARIZE in with)
         assertTrue(with.indexOf(PageMenuAction.AI_SUMMARIZE) > with.indexOf(PageMenuAction.READ_ALOUD))
-        assertFalse(PageMenuAction.AI_ASK in PageMenuLogic.pageActions(isWeb = true, isPrivate = false))
-        assertFalse(PageMenuAction.AI_ASK in PageMenuLogic.pageActions(isWeb = false, isPrivate = false, ai = true))
+        assertFalse(PageMenuAction.AI_SUMMARIZE in PageMenuLogic.pageActions(isWeb = true, isPrivate = false))
+        assertFalse(PageMenuAction.AI_SUMMARIZE in PageMenuLogic.pageActions(isWeb = false, isPrivate = false, ai = true))
         // On-device, so private tabs may use it.
         assertTrue(PageMenuAction.AI_SUMMARIZE in PageMenuLogic.pageActions(isWeb = true, isPrivate = true, ai = true))
     }
 
-    @Test fun aiTilesAreInTheDefaultMenuAndAnOldStoredOrderGetsThemAtTheEnd() {
+    @Test fun aiTileIsInTheDefaultMenuAndAnOldStoredOrderGetsItAtTheEnd() {
         val visible = MenuLayout.visible(emptyList(), emptyList())
-        assertTrue(MenuId.AI_SUMMARIZE in visible && MenuId.AI_ASK in visible)
-        val old = MenuLayout.order(MenuId.entries.filter { it != MenuId.AI_SUMMARIZE && it != MenuId.AI_ASK }.map { it.name })
-        assertEquals(listOf(MenuId.AI_SUMMARIZE, MenuId.AI_ASK), old.takeLast(2))
-        assertFalse(MenuId.AI_ASK.mandatory)
+        assertTrue(MenuId.AI_SUMMARIZE in visible)
+        val old = MenuLayout.order(MenuId.entries.filter { it != MenuId.AI_SUMMARIZE }.map { it.name })
+        assertEquals(MenuId.AI_SUMMARIZE, old.last())
+        assertFalse(MenuId.AI_SUMMARIZE.mandatory)
+        // Removed entries from older settings files are silently ignored.
+        val migrated = MenuLayout.order(listOf("AI_ASK", "AI_AGENT", MenuId.SETTINGS.name))
+        assertEquals(MenuId.SETTINGS, migrated.first())
     }
 
     @Test fun aiIsOnByDefaultAndTheSwitchSurvivesTheCodec() {

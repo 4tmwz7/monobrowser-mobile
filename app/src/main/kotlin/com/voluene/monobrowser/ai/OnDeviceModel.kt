@@ -4,9 +4,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.fold
 
 /**
- * An AI model that runs on this device (no network, nothing leaves the phone). The browser's AI features (summary, questions
- * about a page, and later an agent working on tabs) only talk to this interface; [com.voluene.monobrowser.ai.mlkit.MlKitOnDeviceModel]
- * is the real one (Gemini Nano through Android AICore), `FakeOnDeviceModel` (tests) a scripted one.
+ * An AI model that runs on this device (no network, nothing leaves the phone). Page summarization only talks to this
+ * interface; [com.voluene.monobrowser.ai.mlkit.MlKitOnDeviceModel] is the real one (Gemini Nano through Android AICore),
+ * `FakeOnDeviceModel` (tests) a scripted one.
  *
  * Contract: nothing here throws except [kotlinx.coroutines.CancellationException] and, from [generate] / [download], an
  * [OnDeviceModelException]; [availability] never throws (an error is an unavailable model). Cancelling the collector of
@@ -14,10 +14,10 @@ import kotlinx.coroutines.flow.fold
  */
 interface OnDeviceModel {
     /** What the model can do right now for [task] answering in [language] (BCP-47 tag). */
-    suspend fun availability(task: AiTask = AiTask.GENERIC, language: String = "en"): ModelAvailability
+    suspend fun availability(task: AiTask = AiTask.SUMMARIZE, language: String = "en"): ModelAvailability
 
     /** Downloads what [availability] reported as [ModelStatus.DOWNLOADABLE]; completes (or fails) with the last [DownloadState]. */
-    fun download(task: AiTask = AiTask.GENERIC, language: String = "en"): Flow<DownloadState>
+    fun download(task: AiTask = AiTask.SUMMARIZE, language: String = "en"): Flow<DownloadState>
 
     /** Streams the answer to [request] as text pieces (deltas, concatenate them). Cold: collecting starts the inference. */
     fun generate(request: GenerationRequest): Flow<String>
@@ -37,12 +37,6 @@ suspend fun OnDeviceModel.generateText(request: GenerationRequest): String =
 enum class AiTask {
     /** A summary of a page ([GenerationRequest.source] is the page text). */
     SUMMARIZE,
-
-    /** An answer about a page. */
-    ASK,
-
-    /** Anything else (an agent step, a classification ...): only [GenerationRequest.prompt] counts. */
-    GENERIC,
 }
 
 /**

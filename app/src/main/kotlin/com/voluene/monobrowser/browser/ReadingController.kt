@@ -87,21 +87,27 @@ internal class ReadingController(
         val tab = core.tab(tabId)
         if (webView == null || tab == null || !UrlUtils.isHttpUrl(tab.url) || tabId in core.errorUrls) return core.toast(R.string.read_aloud_unavailable)
         extractPageText(tabId) { article ->
+            val liveTab = core.tab(tabId) ?: return@extractPageText
             if (article == null) return@extractPageText core.toast(R.string.read_aloud_unavailable)
-            readAloud(tab, article, 0)
+            readAloud(liveTab, article, 0)
             core.showMessage(core.str(R.string.read_aloud_started), core.str(R.string.read_aloud_stop)) { monoApp.readAloud.stop() }
         }
     }
 
     /**
-     * Every read-aloud start (menu, reader view): an article of a live private tab is marked private (title and site
-     * never reach the media notification, lock screen, Now Bar or watch; it does not play while private tabs are
-     * locked). [tab] null = a saved (offline) article, which is not private.
+     * Every read-aloud start (menu, reader view, summary): an article of a live private tab is marked private (title and
+     * site never reach the media notification, lock screen, Now Bar or watch; it does not play while private tabs are
+     * locked). [tab] null = a saved (offline) article, which is not private and is not tied to any tab.
      */
     fun readAloud(tab: Tab?, article: ReaderArticle, from: Int) {
         val player = monoApp.readAloud
         player.privateLocked = privateLocked()
-        player.play(article, from, private = tab?.isPrivate == true)
+        player.play(article, from, private = tab?.isPrivate == true, tabId = tab?.id)
+    }
+
+    /** Stops read-aloud when the tab whose page / selection / summary is being read closes. */
+    fun onTabClosing(tabId: Long) {
+        monoApp.readAloudIfStarted?.stopIfTab(tabId)
     }
 
     /** "Save for offline reading" without opening reader view. */

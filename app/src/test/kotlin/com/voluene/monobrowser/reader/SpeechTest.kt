@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.reader
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,5 +37,12 @@ class SpeechTest {
             (1..6).joinToString(",") { n -> """{"t":"p","x":"${"Lorem ipsum dolor sit amet $n ".repeat(4)}"}""" } + "]}"
         assertEquals("pl-PL", Reader.parse(raw)!!.language)
         assertEquals("", Reader.parse(raw.replace("pl-PL", "<script>"))!!.language)
+    }
+
+    @Test fun readAloudStopsOnlyWhenItsOwnTabCloses() {
+        assertTrue(Speech.belongsToTab(playingTabId = 7L, closedTabId = 7L))
+        assertFalse(Speech.belongsToTab(playingTabId = 7L, closedTabId = 8L))
+        // Offline reading-list articles have no live tab and keep playing when tabs close.
+        assertFalse(Speech.belongsToTab(playingTabId = null, closedTabId = 7L))
     }
 }

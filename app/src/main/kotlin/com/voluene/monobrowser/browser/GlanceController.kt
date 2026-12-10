@@ -19,6 +19,9 @@ internal interface GlanceHost {
     /** The last private tab or Glance closed: private data goes. */
     fun onPrivateSessionEnded()
 
+    /** The Glance is closing (not promoted into a tab): stop any read-aloud tied to it. */
+    fun onGlanceClosing(id: Long)
+
     /** The Glance became a tab: it gets the page's right-click bridge like any tab. */
     fun installMenuBridge(tabId: Long, webView: MonoWebView)
 }
@@ -60,6 +63,7 @@ internal class GlanceController(
         val glance = core.glance.value ?: return
         core.glance.value = null
         dialogControl.cancelFor(glance.id)
+        host.onGlanceClosing(glance.id)
         core.webViews.remove(glance.id)?.let { pool.destroy(it, glance.isPrivate) }
         host.forgetBlocked(glance.id)
         core.errorUrls.remove(glance.id)

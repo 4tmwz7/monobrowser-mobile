@@ -24,7 +24,7 @@ enum class SettingsItem {
     PAGE_THEME, DARKEN_PAGES, SITE_THEMES, TEXT_SIZE, SITE_ZOOM, PIP, PIP_PAGE, HDR_VIDEO, USERSCRIPTS,
 
     // AI on this device
-    AI_ENABLED, AI_STATUS, AI_LANGUAGE, AI_DETAILS, AI_INFO,
+    AI_ENABLED, AI_STATUS, AI_LANGUAGE, AI_INFO,
 
     // Privacy and blocking
     ADBLOCK, EXCEPTIONS, ADBLOCK_STATUS, ADBLOCK_LISTS, ADBLOCK_LAST_UPDATE, ADBLOCK_UPDATE_NOW, ADBLOCK_WIFI_ONLY,
@@ -65,7 +65,7 @@ object SettingsStructure {
             SettingsItem.PAGE_THEME, SettingsItem.DARKEN_PAGES, SettingsItem.SITE_THEMES, SettingsItem.TEXT_SIZE,
             SettingsItem.SITE_ZOOM, SettingsItem.PIP, SettingsItem.PIP_PAGE, SettingsItem.HDR_VIDEO, SettingsItem.USERSCRIPTS,
         ),
-        SettingsCategory.AI to listOf(SettingsItem.AI_ENABLED, SettingsItem.AI_STATUS, SettingsItem.AI_LANGUAGE, SettingsItem.AI_DETAILS, SettingsItem.AI_INFO),
+        SettingsCategory.AI to listOf(SettingsItem.AI_ENABLED, SettingsItem.AI_STATUS, SettingsItem.AI_LANGUAGE, SettingsItem.AI_INFO),
         SettingsCategory.PRIVACY to listOf(
             SettingsItem.ADBLOCK, SettingsItem.EXCEPTIONS, SettingsItem.PERMISSIONS, SettingsItem.STRIP_TRACKING,
             SettingsItem.HTTPS_ONLY, SettingsItem.CLEAR_DATA, SettingsItem.RESET_STATS, SettingsItem.PAGE_COST_RESET, SettingsItem.CLEAR_ON_EXIT,

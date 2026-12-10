@@ -322,7 +322,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         pageMenus.dismissPrivate()
         highlightControl.dismissPrivate()
         ai.dismissPrivate()
-        agent.dismissPrivate()
         if (_glance.value?.isPrivate == true) closeGlance()
         if (tab(_activeTabId.value)?.isPrivate == true) closeFind()
     }
@@ -521,6 +520,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             override fun schedulePersist() = this@TabManager.schedulePersist()
             override fun forgetBlocked(id: Long) { pendingBlocked.remove(id); _blocked.update { it - id }; identity.forgetTab(id) }
             override fun onPrivateSessionEnded() = privateSessionEnded()
+            override fun onGlanceClosing(id: Long) = reading.onTabClosing(id)
             override fun installMenuBridge(tabId: Long, webView: MonoWebView) = pageMenus.installBridge(tabId, webView)
         },
     )
@@ -799,6 +799,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         cancelDialogsOf(id)
         media.onTabClosing(id)
+        reading.onTabClosing(id)
         previewCache.remove(id)
         _loadProgress.update { it - id }
         pendingBlocked.remove(id)
@@ -1439,7 +1440,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val privateTabsShareData: Boolean get() = pool.privateTabsShareData
 
     override fun onCleared() {
-        agent.shutdown()
         ai.shutdown()
         identity.close()
         backup.close()
@@ -2119,7 +2119,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Appends the selected text, with its page, to the most recent note (never from a private tab). */
     fun addSelectionToNote(tabId: Long, selection: String): Boolean = reading.addSelectionToNote(tabId, selection)
 
-    // --- On-device AI: summary / questions about the page, model status (see AiController) ---
+    // --- On-device AI: page summaries and model status (see AiController) ---
 
     private val ai = AiController(core, reading, notes, monoApp, privateLocked = { privateSession.locked.value })
 
@@ -2132,35 +2132,16 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** The model's status and download progress (settings). */
     val aiModel: StateFlow<com.voluene.monobrowser.ai.ModelState> get() = ai.tracker.state
 
-    /** Language the AI answers in (the app's language, a bare code such as `pl`). */
+    /** Language the AI summarizes in (the app's language, a bare code such as `pl`). */
     val aiLanguage: String get() = ai.language
     fun refreshAiSupport(force: Boolean = false) = ai.refreshSupport(force)
     fun refreshAiModel() = ai.refreshModel()
     fun downloadAiModel() = ai.downloadModel()
-    fun openAi(mode: com.voluene.monobrowser.ai.AiMode, tabId: Long) = ai.open(mode, tabId)
+    fun openAi(tabId: Long) = ai.open(tabId)
     fun closeAi() = ai.close()
     fun onAiActiveTab(tabId: Long) = ai.onActiveTab(tabId)
     fun saveAiToNotes(): Boolean = ai.saveToNotes()
     fun readAiAloud() = ai.readAloud()
-
-    // --- On-device browsing agent: tasks over the tabs, bookmarks, history and notes (see AgentController) ---
-
-    private val agent = AgentController(
-        core, commands, reading, notes, history, bookmarks = { bookmarkFile.value }, ai = ai,
-        openTab = { url, isPrivate, workspaceId -> newTab(isPrivate = isPrivate, url = url, background = true, workspaceId = workspaceId) },
-        wake = { id -> pool.webViewFor(id) }, sleepTab = { id -> pool.sleep(id) },
-        privateLocked = { privateSession.locked.value },
-    )
-
-    /** The agent sheet on screen (null = none). */
-    val agentSheet: StateFlow<AgentSheet?> get() = agent.sheet
-
-    /** "My details" for the agent's forms (stored on this phone only). */
-    val agentDetails: StateFlow<com.voluene.monobrowser.ai.agent.UserDetails> get() = agent.details
-    fun setAgentDetails(value: com.voluene.monobrowser.ai.agent.UserDetails) = agent.setDetails(value)
-    fun openAgent(fromTabId: Long) = agent.open(fromTabId)
-    fun closeAgent() = agent.close()
-    fun saveAgentToNotes(): Boolean = agent.saveToNotes()
 
     // --- Bookmarks ---
 
