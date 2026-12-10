@@ -288,7 +288,10 @@ internal class WebViewPool(
      * the scale it was created with. A plain window resize changes neither, so it never gets here.
      */
     fun onDisplayChanged(display: android.view.Display?, window: android.app.Activity? = null) {
-        if (window != null) windowOwner = java.lang.ref.WeakReference(window)
+        if (window != null) {
+            windowOwner = java.lang.ref.WeakReference(window)
+            core.webViews.values.forEach { (it.context as? PageThemeContext)?.attachActivity(window) }
+        }
         if (display == null) return
         val metrics = android.util.DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -298,6 +301,13 @@ internal class WebViewPool(
         if (scale == webViewScale) return
         webViewScale = scale
         if (core.webViews.isNotEmpty()) rebuildWebViews()
+    }
+
+    /** Detaches a destroyed Activity from every live [PageThemeContext] so WebViews in the ViewModel never leak it. */
+    fun detachActivity(activity: android.app.Activity) {
+        if (windowOwner?.get() === activity) windowOwner = null
+        val fallback = windowOwner?.get()?.takeUnless { it.isDestroyed || it.isFinishing }
+        core.webViews.values.forEach { (it.context as? PageThemeContext)?.attachActivity(fallback) }
     }
 
     /**
@@ -364,7 +374,8 @@ internal class WebViewPool(
      * [webViewProblem] then explains it on screen instead of the app crashing at every launch.
      */
     fun createWebView(tab: Tab): WebView? {
-        val pageContext = PageThemeContext(webViewBaseContext()) { windowOwner?.get()?.takeUnless { it.isDestroyed } }
+        val active = windowOwner?.get()?.takeUnless { it.isDestroyed || it.isFinishing }
+        val pageContext = PageThemeContext(webViewBaseContext(), active)
         val webView = try {
             pageContext.dark = appearance.isPageDark(tab.isPrivate, tab.url)
             MonoWebView(pageContext)

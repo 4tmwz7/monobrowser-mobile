@@ -1291,6 +1291,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onDisplayChanged(display: android.view.Display?, window: android.app.Activity? = null) = pool.onDisplayChanged(display, window)
 
+    /** Releases the destroyed Activity reference from live WebView contexts (prevents leaks across recreations). */
+    fun onActivityDestroyed(activity: android.app.Activity) = pool.detachActivity(activity)
+
     /** The WebView of a tab (rebuilt from saved state when the tab was sleeping). */
     fun webViewFor(id: Long): WebView? = pool.webViewFor(id)
 

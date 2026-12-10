@@ -145,7 +145,7 @@ fun TabSwitcher(
     /** "Open in split view": the tab goes beside the active one (the other pane's tab is replaced when a split exists). */
     onOpenSplit: (Long) -> Unit = {},
     onCloseSplit: () -> Unit = {},
-    /** What the tabs cost (estimates): a small label and bar per card, and the "Cost" sort. Empty = off. */
+    /** What the tabs cost (estimates): a small label and bar per card. Empty = off. */
     costs: com.voluene.monobrowser.cost.CostSnapshot = com.voluene.monobrowser.cost.CostSnapshot(),
     /** Devices rows of a tab's menu ([com.voluene.monobrowser.handoff.HandoffMenu.tabEntries]) and what a tap runs. */
     devices: (Tab) -> List<com.voluene.monobrowser.handoff.DevicesEntry> = { emptyList() },
@@ -165,15 +165,10 @@ fun TabSwitcher(
     var undoTitle by remember { mutableStateOf<String?>(null) }
     var undoKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
-    // "Cost": the most expensive tab first (by the battery it has used so far); the order of the list stays untouched.
-    var sortByCost by remember { mutableStateOf(false) }
     val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
-    val matching = remember(tabs, query) {
+    val shown = remember(tabs, query) {
         val words = splitQueryWords(query)
         if (words.isEmpty()) tabs else tabs.filter { tabMatchesWords(it, words) }
-    }
-    val shown = remember(matching, sortByCost, if (sortByCost) costs else Unit) {
-        if (sortByCost) matching.sortedByDescending { costs.tabs[it.id]?.totalMah ?: -1.0 } else matching
     }
     val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (tabs.indexOfFirst { it.id == activeId } - 2).coerceAtLeast(0))
@@ -192,7 +187,7 @@ fun TabSwitcher(
     // scrolls (speed in dp/s, time-based: the same on any refresh rate).
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val canReorder by rememberUpdatedState(query.isEmpty() && !sortByCost)
+    val canReorder by rememberUpdatedState(query.isEmpty())
     val moveTab by rememberUpdatedState(onMoveTab)
     fun followPointer(p: Offset) {
         val id = drag.id ?: return
@@ -235,9 +230,6 @@ fun TabSwitcher(
                 tabs.size.toString(), color = scheme.onBackground.copy(alpha = 0.55f), fontSize = 20.sp,
                 modifier = Modifier.padding(start = 8.dp).weight(1f),
             )
-            if (costs.tabs.isNotEmpty()) {
-                MonoButton(stringResource(R.string.tabs_sort_cost), { sortByCost = !sortByCost }, Modifier.padding(end = 4.dp), inverted = sortByCost, horizontalPadding = 10.dp)
-            }
             IconButton(onClick = onReopen, enabled = canReopen) {
                 Icon(
                     com.voluene.monobrowser.ui.browser.MenuIcons.Restore, stringResource(R.string.tab_reopen_closed),

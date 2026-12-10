@@ -89,12 +89,21 @@ internal class HighlightController(
             items = {
                 if (!available(id)) emptyList()
                 else listOf(
-                    SelectionMenu.Item(SelectionMenu.ID_HIGHLIGHT, core.str(R.string.highlight_action), ORDER) { highlightSelection(id, withNote = false) },
-                    SelectionMenu.Item(SelectionMenu.ID_HIGHLIGHT_NOTE, core.str(R.string.highlight_action_note), ORDER + 1) { highlightSelection(id, withNote = true) },
+                    SelectionMenu.Item(
+                        SelectionMenu.ID_HIGHLIGHT, core.str(R.string.highlight_action), ORDER_HIGHLIGHT,
+                        showAsAction = android.view.MenuItem.SHOW_AS_ACTION_ALWAYS,
+                    ) { finish ->
+                        highlightSelection(id, withNote = false, onDone = finish)
+                    },
+                    SelectionMenu.Item(
+                        SelectionMenu.ID_HIGHLIGHT_NOTE, core.str(R.string.highlight_action_note), ORDER_HIGHLIGHT_NOTE,
+                    ) { finish ->
+                        highlightSelection(id, withNote = true, onDone = finish)
+                    },
                 )
             },
-            // The script follows the selection from the moment the menu appears, so "Highlight" still finds it after the menu closes it.
-            onShown = { runCatching { webView.evaluateJavascript(HighlightScript.SCRIPT, null) } },
+            // Follow and snapshot the selection as soon as the menu appears, even on pages that had no highlights yet.
+            onShown = { runCatching { webView.evaluateJavascript(HighlightScript.SCRIPT + ";window.__monoHl&&window.__monoHl.snap()", null) } },
         )
         if (!WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         runCatching {
@@ -162,24 +171,33 @@ internal class HighlightController(
     // --- Making a highlight ---
 
     /** "Highlight" / "Highlight + note": the page's current selection becomes a highlight (saved, drawn, mirrored into the note). */
-    fun highlightSelection(tabId: Long, withNote: Boolean) {
-        val tab = core.tab(tabId) ?: return
-        val webView = core.webViews[tabId] ?: return
-        val key = HighlightUrl.key(tab.url)
-        if (key == null || !available(tabId)) return core.toast(R.string.highlight_unavailable)
+    fun highlightSelection(tabId: Long, withNote: Boolean, onDone: () -> Unit = {}) {
+        val tab = core.tab(tabId) ?: return onDone()
+        val webView = core.webViews[tabId] ?: return onDone()
+        val url = webView.url?.takeIf { it.isNotBlank() } ?: tab.url
+        val key = HighlightUrl.key(url)
+        if (key == null || !available(tabId)) {
+            onDone()
+            return core.toast(R.string.highlight_unavailable)
+        }
         val id = HighlightIds.newId()
         val call = HighlightScript.SCRIPT + ";window.__monoHl?window.__monoHl.fromSelection(\"$id\"):null"
         runCatching {
             webView.evaluateJavascript(call) { raw ->
+                onDone()
                 // The page may have moved on while the script ran: the answer belongs to the page it was asked about.
-                val now = core.tab(tabId)
-                if (core.webViews[tabId] !== webView || now == null || HighlightUrl.key(now.url) != key) return@evaluateJavascript
+                val now = core.tab(tabId) ?: return@evaluateJavascript
+                val nowUrl = webView.url?.takeIf { it.isNotBlank() } ?: now.url
+                if (core.webViews[tabId] !== webView || HighlightUrl.key(nowUrl) != key) return@evaluateJavascript
                 when (val result = HighlightMessages.parseCapture(raw)) {
                     is HighlightCapture.Failed -> core.toast(failureText(result.reason))
-                    is HighlightCapture.Ok -> store(now, key, webView, Highlight(id, result.quote, result.prefix, result.suffix, "", System.currentTimeMillis()), withNote)
+                    is HighlightCapture.Ok -> store(now.copy(url = nowUrl), key, webView, Highlight(id, result.quote, result.prefix, result.suffix, "", System.currentTimeMillis()), withNote)
                 }
             }
-        }.onFailure { core.toast(R.string.highlight_unavailable) }
+        }.onFailure {
+            onDone()
+            core.toast(R.string.highlight_unavailable)
+        }
     }
 
     private fun failureText(reason: HighlightCapture.Reason): Int = when (reason) {
@@ -296,7 +314,9 @@ internal class HighlightController(
     }
 
     private companion object {
-        /** After the system's own entries (assumes theirs are small order values; to be checked on a device). */
-        const val ORDER = 100
+        /** Chromium places Copy at 11 and Share at 14; 12 puts "Highlight" right next to Copy on the primary bar. */
+        const val ORDER_HIGHLIGHT = 12
+        /** Right after Web search (16): stays at the top of overflow (or on the bar on wide screens). */
+        const val ORDER_HIGHLIGHT_NOTE = 17
     }
 }

@@ -964,7 +964,6 @@
     <string name="cost_slowed_undo">Nie zwalniaj</string>
     <string name="cost_reset_done">Wyzerowano dane o koszcie stron</string>
     <string name="tab_slowed_badge">SPOWOLNIONA</string>
-    <string name="tabs_sort_cost">Koszt</string>
     <string name="settings_cost_hint">Ile kosztuje każda karta i witryna w baterii, danych i CPU (szacunki).</string>
     <string name="settings_cost_measure">Mierz koszt stron</string>
     <string name="settings_cost_measure_hint">Strony zgłaszają aplikacji swoje dane, CPU i multimedia. Sumy dla witryn są trzymane 30 dni na tym urządzeniu (nigdy dla kart prywatnych).</string>

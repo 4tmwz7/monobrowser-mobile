@@ -87,8 +87,10 @@ class HighlightScriptTest {
         assertFalse(s.contains("\n"))
         assertTrue(s.startsWith("(function(){try{"))
         assertTrue(s.contains("window.__monoHlBridge"))
-        // top frame only, defined once
+        // top frame only, defined once, immediately snapshots selection and starts listening
         assertTrue(s.contains("window.top!==window||window.__monoHl"))
+        assertTrue(s.contains("snap:function(){listen();snap()}"))
+        assertTrue(s.contains("listen();snap();"))
     }
 
     @Test fun contextFitsTheStoredLimit() {

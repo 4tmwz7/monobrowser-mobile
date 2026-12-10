@@ -16,7 +16,14 @@ internal class SelectionMenu(
     private val items: () -> List<Item>,
     private val onShown: () -> Unit = {},
 ) {
-    class Item(val id: Int, val label: String, val order: Int, val run: () -> Unit)
+    /** [run] receives [finish], which closes the action mode once the async action (e.g. reading JS selection) has completed. */
+    class Item(
+        val id: Int,
+        val label: String,
+        val order: Int,
+        val showAsAction: Int = MenuItem.SHOW_AS_ACTION_IF_ROOM,
+        val run: (finish: () -> Unit) -> Unit,
+    )
 
     fun wrap(inner: ActionMode.Callback): ActionMode.Callback = Wrapped(inner)
 
@@ -27,7 +34,7 @@ internal class SelectionMenu(
             var added = false
             for (item in current) {
                 if (menu.findItem(item.id) != null) continue
-                menu.add(Menu.NONE, item.id, item.order, item.label).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                menu.add(Menu.NONE, item.id, item.order, item.label).setShowAsAction(item.showAsAction)
                 added = true
             }
             return added
@@ -46,13 +53,16 @@ internal class SelectionMenu(
         // The system may rebuild its menu on a changed selection: ours is put back when it is gone.
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val changed = inner.onPrepareActionMode(mode, menu)
-            return addOurs(menu) || changed
+            if (current.isEmpty()) current = runCatching(items).getOrDefault(emptyList())
+            val added = addOurs(menu)
+            if (added) runCatching { mode.invalidateContentRect() }
+            return added || changed
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             val ours = current.firstOrNull { it.id == item.itemId } ?: return inner.onActionItemClicked(mode, item)
-            runCatching(ours.run)
-            mode.finish()
+            val finish = { runCatching { mode.finish() }; Unit }
+            runCatching { ours.run(finish) }.onFailure { finish() }
             return true
         }
 

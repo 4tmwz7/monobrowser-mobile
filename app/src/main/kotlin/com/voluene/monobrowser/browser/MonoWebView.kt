@@ -22,9 +22,15 @@ class MonoWebView(context: Context) : WebView(context) {
     /** Extra entries of the text selection menu (see [SelectionMenu]); null = the system's menu only. */
     internal var selectionMenu: SelectionMenu? = null
 
+    override fun startActionMode(callback: android.view.ActionMode.Callback?): android.view.ActionMode? {
+        val extra = selectionMenu
+        if (callback == null || extra == null) return super.startActionMode(callback)
+        return super.startActionMode(extra.wrap(callback))
+    }
+
     override fun startActionMode(callback: android.view.ActionMode.Callback?, type: Int): android.view.ActionMode? {
         val extra = selectionMenu
-        if (callback == null || extra == null || type != android.view.ActionMode.TYPE_FLOATING) return super.startActionMode(callback, type)
+        if (callback == null || extra == null) return super.startActionMode(callback, type)
         return super.startActionMode(extra.wrap(callback), type)
     }
 

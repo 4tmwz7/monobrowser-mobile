@@ -958,7 +958,6 @@
     <string name="cost_slowed_undo">Don\'t slow</string>
     <string name="cost_reset_done">Page cost data reset</string>
     <string name="tab_slowed_badge">SLOWED</string>
-    <string name="tabs_sort_cost">Cost</string>
     <string name="settings_cost_hint">What each tab and site costs in battery, data and CPU (estimates).</string>
     <string name="settings_cost_measure">Measure page cost</string>
     <string name="settings_cost_measure_hint">Pages report their data, CPU and media use to the app. Per-site totals are kept 30 days on this device (never for private tabs).</string>

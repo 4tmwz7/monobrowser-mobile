@@ -538,6 +538,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
     override fun onDestroy() {
         while (dropPermissions.isNotEmpty()) runCatching { dropPermissions.removeFirst().release() }
         if (tabManager.host === this) tabManager.host = null
+        tabManager.onActivityDestroyed(this)
         // A pending request can no longer be answered; unblock the page.
         fileChooserResult?.invoke(null)
         fileChooserResult = null
