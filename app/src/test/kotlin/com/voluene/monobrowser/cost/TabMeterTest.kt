@@ -164,4 +164,22 @@ class TabMeterTest {
         assertTrue(view.hasData)
         assertEquals(CostModel.energy(m.totals).total, view.totalMah, 1e-12)
     }
+
+    @Test fun nativeBackgroundOverridesPageVisibilityFlag() {
+        val m = TabMeter(false)
+        var t = 0L
+        var fires = 0L
+        // Even if the page reports hidden = 0 (e.g. spoofed visibility), native background = true drives hidden stats.
+        repeat(4) {
+            t += 5000; fires += 100
+            m.ingest(report(t = t, hidden = 0, f = fires), t, cellular = false, audible = false, background = true)
+        }
+        assertEquals(20_000, m.hiddenObservedMs)
+        assertEquals(20.0, m.hiddenWakesPerSec, 0.01)
+        // Switching back to foreground resets hidden tracking even if a stale report still has hidden = 1.
+        t += 5000
+        m.ingest(report(t = t, hidden = 1, f = fires), t, cellular = false, audible = false, background = false)
+        assertEquals(0, m.hiddenObservedMs)
+        assertEquals(0.0, m.hiddenWakesPerSec, 0.0)
+    }
 }

@@ -32,4 +32,13 @@ class SearchSuggestionsTest {
         assertEquals(emptyList<String>(), SearchSuggestions.parse("""["q"]""", "q"))
         assertEquals(emptyList<String>(), SearchSuggestions.parse("""["q", {"a":1}]""", "q"))
     }
+
+    @Test fun cacheHitsCaseInsensitivelyAndExpires() {
+        SearchSuggestions.clearCache()
+        SearchSuggestions.putCache(SearchEngine.GOOGLE, " Kot ", "pl", listOf("kotek", "koty"), nowMs = 1_000L)
+        assertEquals(listOf("kotek", "koty"), SearchSuggestions.cached(SearchEngine.GOOGLE, "kot", "pl", nowMs = 10_000L))
+        assertNull(SearchSuggestions.cached(SearchEngine.DUCKDUCKGO, "kot", "pl", nowMs = 10_000L))
+        assertNull(SearchSuggestions.cached(SearchEngine.GOOGLE, "kot", "pl", nowMs = 1_000L + 6 * 60_000L))
+        SearchSuggestions.clearCache()
+    }
 }

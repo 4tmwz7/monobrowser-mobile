@@ -40,12 +40,19 @@ class StartBackgroundStore(private val file: File, private val cacheDir: File) {
     /** The image if it is already decoded (no disk access, safe on the main thread). */
     fun peek(version: Long): ImageBitmap? = cached?.takeIf { it.first == version && version > 0L }?.second
 
+    /** Releases the decoded in-memory bitmap under memory pressure (re-decoded lazily from disk if needed). */
+    fun trimMemory() {
+        cached = null
+    }
+
     /** The image for [version] (the settings stamp), decoded once and kept; null when there is no (readable) file. Blocking. */
     fun load(version: Long): ImageBitmap? {
         if (version <= 0L) return null
         cached?.takeIf { it.first == version }?.let { return it.second }
         if (!file.isFile) return null
-        val bitmap = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()?.asImageBitmap() ?: return null
+        // Stored background is always an opaque JPEG (alpha flattened onto white at import): RGB_565 halves RAM.
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        val bitmap = runCatching { BitmapFactory.decodeFile(file.path, opts) }.getOrNull()?.asImageBitmap() ?: return null
         cached = version to bitmap
         return bitmap
     }

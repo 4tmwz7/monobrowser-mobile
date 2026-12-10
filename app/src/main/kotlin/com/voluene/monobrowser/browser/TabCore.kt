@@ -61,6 +61,9 @@ internal class TabCore(
     /** The current preferences. */
     val settings: AppSettings get() = settingsFile.value
 
+    /** Observable preferences stream for internal collaborators. */
+    val settingsState: kotlinx.coroutines.flow.StateFlow<AppSettings> get() = settingsFile.state
+
     /** A tab of the list or the glance (which has the same event plumbing but is not in the list). */
     fun tab(id: Long): Tab? = tabs.value.firstOrNull { it.id == id } ?: glance.value?.takeIf { it.id == id }
 

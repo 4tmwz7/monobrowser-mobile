@@ -253,10 +253,10 @@ private fun ColumnScope.StartSections(
             val editLabel = stringResource(R.string.start_bookmarks_edit)
             if (content.bookmarks.isNotEmpty()) {
                 SectionTitle(stringResource(R.string.start_bookmarks), fg, action = editLabel, onAction = onPickBookmarks)
-                TileGrid(
-                    content.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
-                    columns, fg, bg, icons,
-                )
+                val bookmarkTiles = remember(content.bookmarks, onOpen, onBookmarkOptions) {
+                    content.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } }
+                }
+                TileGrid(bookmarkTiles, columns, fg, bg, icons)
             }
             content.folders.forEachIndexed { index, section ->
                 // Only folders chosen: no empty "Bookmarks" header, "Edit" sits with the first folder.
@@ -268,11 +268,11 @@ private fun ColumnScope.StartSections(
                 if (section.bookmarks.isEmpty() && section.subfolders.isEmpty()) {
                     Text(stringResource(R.string.start_folder_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
                 } else {
-                    TileGrid(
+                    val folderTiles = remember(section, onOpen, onOpenFolder, onFolderOptions, onBookmarkOptions) {
                         section.subfolders.map { f -> StartTile("f${f.id}", f.name, null, TileKind.FOLDER, { onOpenFolder(f) }, { onFolderOptions(f) }) } +
-                            section.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } },
-                        columns, fg, bg, icons,
-                    )
+                            section.bookmarks.map { b -> bookmarkTile(b, onOpen) { onBookmarkOptions(b) } }
+                    }
+                    TileGrid(folderTiles, columns, fg, bg, icons)
                 }
             }
         }
@@ -283,15 +283,15 @@ private fun ColumnScope.StartSections(
         if (topSites.isEmpty()) {
             Text(stringResource(R.string.start_empty), color = fg.copy(alpha = 0.6f), fontSize = 14.sp)
         } else {
-            TileGrid(
+            val siteTiles = remember(topSites, onOpen, onSiteOptions) {
                 topSites.map { site ->
                     StartTile(
                         "s${site.host}", TopSites.label(site.host), site.host, if (site.pinned) TileKind.PINNED else TileKind.SITE,
                         { onOpen(site.url) }, { onSiteOptions(site) }, description = site.title.ifBlank { site.host },
                     )
-                },
-                columns, fg, bg, icons,
-            )
+                }
+            }
+            TileGrid(siteTiles, columns, fg, bg, icons)
         }
     }
 
@@ -661,7 +661,19 @@ internal fun rememberFavicon(store: FaviconStore?, host: String): ImageBitmap? {
     val cleared by store.version.collectAsState()
     // Only this host's saves reload the tile (a global counter restarted every tile's disk read on each new icon).
     val saved by remember(store, host) { store.savedVersion(host) }.collectAsState(0)
-    val icon by produceState(store.peek(host), host, cleared, saved) { value = withContext(Dispatchers.IO) { store.load(host) } }
+    val cached = store.peek(host)
+    val icon by produceState(cached, store, host, cleared, saved) {
+        val hit = store.peek(host)
+        if (hit != null) {
+            value = hit
+            return@produceState
+        }
+        if (store.isKnownMissing(host)) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) { store.load(host) }
+    }
     return icon
 }
 

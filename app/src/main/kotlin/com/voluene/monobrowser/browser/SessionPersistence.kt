@@ -19,6 +19,7 @@ internal class SessionPersistence(
     private val snapshot: () -> SessionData,
 ) {
     private var pending: Job? = null
+    private var lastWritten: SessionData? = null
 
     /** Saves the session [DELAY_MS] from now; a later call restarts the wait. */
     fun schedule() {
@@ -29,7 +30,7 @@ internal class SessionPersistence(
         }
     }
 
-    /** Drops the scheduled save and writes the current session now (on the session lane). */
+    /** Drops the scheduled save and writes the current session now (on the session lane) if anything changed. */
     fun saveNow() {
         pending?.cancel()
         write(snapshot())
@@ -37,6 +38,8 @@ internal class SessionPersistence(
 
     /** Hands [data] to the session lane (and remembers it for a manager created later in this process). */
     private fun write(data: SessionData) {
+        if (data == lastWritten) return
+        lastWritten = data
         monoApp.latestSession = data
         monoApp.sessionScope.launch { sessionStore.save(data) }
     }

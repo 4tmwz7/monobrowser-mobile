@@ -35,11 +35,11 @@ object FingerprintSeed {
  * the noise is one step of one colour channel on a small share of the pixels, so pictures stay the same to the eye.
  */
 object FingerprintScript {
-    /** Canvases above this many pixels are never touched (a readback of a huge canvas is not a fingerprint). */
-    const val MAX_CANVAS_PIXELS = 1 shl 21
+    /** Canvases above this many pixels are never touched (fingerprinting probes are small; large canvases are apps/games). */
+    const val MAX_CANVAS_PIXELS = 1 shl 18
 
     /** Audio buffers above this many samples are never touched (decoded music, not a fingerprinting probe). */
-    const val MAX_AUDIO_SAMPLES = 1 shl 20
+    const val MAX_AUDIO_SAMPLES = 1 shl 16
 
     const val WEBGL_VENDOR = "Google Inc."
     const val WEBGL_RENDERER = "ANGLE (Android, Generic GPU, OpenGL ES 3.0)"
@@ -56,8 +56,11 @@ object FingerprintScript {
     /** The script for [seed] (see [FingerprintSeed.derive]). */
     fun generate(seed: String): String {
         require(FingerprintSeed.isValid(seed)) { "bad seed" }
-        return TEMPLATE
-            .replace(SEED_MARK, seed)
+        return TEMPLATE_PREFIX + seed + TEMPLATE_SUFFIX
+    }
+
+    private val PREPARED_TEMPLATE: String by lazy {
+        TEMPLATE
             .replace("__MAX_PIXELS__", MAX_CANVAS_PIXELS.toString())
             .replace("__MAX_SAMPLES__", MAX_AUDIO_SAMPLES.toString())
             .replace("__GL_VENDOR__", WEBGL_VENDOR)
@@ -66,6 +69,8 @@ object FingerprintScript {
             .replace("__MAX_MEMORY__", MAX_MEMORY_GB.toString())
             .replace("__SCREEN_STEP__", SCREEN_STEP.toString())
     }
+    private val TEMPLATE_PREFIX: String by lazy { PREPARED_TEMPLATE.substringBefore(SEED_MARK) }
+    private val TEMPLATE_SUFFIX: String by lazy { PREPARED_TEMPLATE.substringAfter(SEED_MARK) }
 
     private val TEMPLATE = """
 (function () {

@@ -32,6 +32,7 @@ import com.voluene.monobrowser.settings.SiteTheme
 import com.voluene.monobrowser.settings.SiteThemes
 import com.voluene.monobrowser.settings.StartupMode
 import com.voluene.monobrowser.util.StateFile
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
 import com.voluene.monobrowser.data.ClosedTab
@@ -76,9 +77,12 @@ const val PRIVATE_PROFILE_NAME = "private"
  * Normal tabs are persisted (`session.json` + a WebView state blob per tab); private tabs never touch disk.
  */
 class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, com.voluene.monobrowser.media.WebMediaControl {
-    /** User preferences (`settings.json`). */
+    private val monoApp = app as com.voluene.monobrowser.MonoApp
+
+    /** User preferences (`settings.json`); reuses pre-33 LocaleHelper decode when available to avoid double parsing. */
     private val settingsFile = StateFile(
         File(app.filesDir, "settings.json"), AppSettings(), SettingsCodec::decode, SettingsCodec::encode, viewModelScope,
+        preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings(),
     )
     val settings: StateFlow<AppSettings> = settingsFile.state
 
@@ -123,7 +127,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val adBlocker: RustAdBlocker = Adblock.get(app, settingsFile.value.wifiOnlyListUpdates, settingsFile.value.adblockEnabled, settingsFile.value.customFilterLists)
 
     /** Per-site page theme overrides (`adblock/site-themes.json`, next to the adblock exceptions). */
-    val siteThemes = SiteThemes(File(File(app.filesDir, "adblock"), "site-themes.json"))
+    val siteThemes = SiteThemes(File(File(app.filesDir, "adblock"), "site-themes.json"), scope = monoApp.persistScope, loadInBackground = true)
 
     /** Page colour scheme and desktop-site mode (see [PageAppearance]). */
     private val appearance = PageAppearance(core, siteThemes)
@@ -156,13 +160,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val favicons = com.voluene.monobrowser.browser.FaviconStore(File(app.filesDir, "favicons"))
     /** Browsing history and the start page's site icons (see [HistoryRecorder]). */
     private val historyRecorder = HistoryRecorder(core, history, favicons)
+    val historyRevision: StateFlow<Int> get() = historyRecorder.revision
     private val startPage = StartPageController(core, history, startBackground) { transform -> updateSettings(transform) }
     val downloads = DownloadRepository(app)
     private val downloadControl = DownloadController(core, downloads)
-    /** Process-wide self-updater (see [com.voluene.monobrowser.update.UpdateManager]). */
-    val updater = (app as com.voluene.monobrowser.MonoApp).updater
+    /** Process-wide self-updater (see [com.voluene.monobrowser.update.UpdateManager]); lazy so frame 1 never initializes it. */
+    val updater get() = monoApp.updater
     private val sessionStore = SessionStore(app.filesDir)
-    private val monoApp = app as com.voluene.monobrowser.MonoApp
     /** The app-wide background lane for tab state blobs (ordered, outlives this ViewModel): writes, reads, prune. */
     private val persist = monoApp.persistScope
 
@@ -449,6 +453,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             s.fingerprintRandomization != before.fingerprintRandomization || s.fingerprintExceptions != before.fingerprintExceptions
         ) fingerprint.reapplyAll()
         if (s.identityKeepDays != before.identityKeepDays || s.identityMaxProfiles != before.identityMaxProfiles) identity.prune()
+        if (s.pageCostEnabled != before.pageCostEnabled) pageCost.onEnabledChanged()
     }
 
     /** Media playing in pages, shared with WebMediaService (notification, Now Bar, lock screen, watch). */
@@ -564,15 +569,20 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Before an update starts: the notification permission, so "updated, tap to open" can be shown afterwards (see UpdatedReceiver). */
     private val updateGate: (() -> Unit) -> Unit = { next -> downloadControl.withNotificationPermission(next) }
 
+    /** Deferred until `onFirstFrame()` when a private tab opens before Chromium WebView provider is loaded. */
+    private var pendingPrivateWarning = false
+
     init {
         webMedia.control = this
-        updater.notificationGate = updateGate
         monoApp.exitCleaner = exitCleaner
         handoff.host = handoffControl
         // Page theme inputs changed (global mode, darken switch, per-site overrides): restyle every live page.
         viewModelScope.launch {
-            kotlinx.coroutines.flow.combine(settingsFile.state, siteThemes.state, siteThemes.privateState) { _, _, _ -> }
-                .collect { appearance.reapplyAll() }
+            kotlinx.coroutines.flow.combine(
+                settingsFile.state.map { it.pageThemeMode to it.darkenPages }.distinctUntilChanged(),
+                siteThemes.state,
+                siteThemes.privateState,
+            ) { _, _, _ -> }.drop(1).collect { appearance.reapplyAll() }
         }
         // Userscripts or their private-tab switch changed (also: loaded from disk): re-register on every live WebView.
         viewModelScope.launch {
@@ -642,6 +652,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
+        if (updater.enabled) updater.notificationGate = updateGate
+        if (pendingPrivateWarning) {
+            pendingPrivateWarning = false
+            if (!pool.hasPrivateProfile) _privateWarning.value = true
+        }
         resumeVisible()
         pool.enforceSleepPolicy()
     }
@@ -692,8 +707,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         profileFrom: Pair<Long, Boolean>? = null,
     ): Long {
         // First private tab of a private session on a WebView without profiles: say that data is shared.
-        if (isPrivate && !pool.hasPrivateProfile && _tabs.value.none { it.isPrivate } && _glance.value?.isPrivate != true) {
-            _privateWarning.value = true
+        // Avoid calling WebViewFeature.isFeatureSupported before first frame (it loads Chromium synchronously).
+        if (isPrivate && _tabs.value.none { it.isPrivate } && _glance.value?.isPrivate != true) {
+            if (!pool.webViewsReady.value) pendingPrivateWarning = true
+            else if (!pool.hasPrivateProfile) _privateWarning.value = true
         }
         val workspace = workspaceId.takeIf { id -> _workspaces.value.any { it.id == id } } ?: WorkspaceOps.MAIN_ID
         val target = if (blank) null else url ?: settingsFile.value.newTabUrl
@@ -710,7 +727,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _tabs.update { it + tab }
         profileFrom?.let { (opener, link) -> identity.inheritProfile(tab.id, opener, link) }
         // Its WebView (made right away by activate) is made on the profile of the page it is about to load.
-        if (target != null && profileFrom == null && !isPrivate) identity.prepare(tab.id, target)
+        // Before first frame, profileFor(tab) will derive it from tab.url once WebViews become ready.
+        if (target != null && profileFrom == null && !isPrivate && pool.webViewsReady.value) identity.prepare(tab.id, target)
         activate(tab.id)
         if (target != null) navigate(tab.id, target)
         return tab.id
@@ -1295,6 +1313,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             pageMenus.forgetWebView(webView)
             zoomControl.forgetWebView(webView)
             userscriptControl.forgetWebView(webView)
+            media.forgetWebView(webView)
+            pageCost.forgetWebView(webView)
         }
 
         override fun closeGlance() = this@TabManager.closeGlance()
@@ -1418,12 +1438,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onCleared() {
         agent.shutdown()
         ai.shutdown()
+        identity.close()
         backup.close()
         if (com.voluene.monobrowser.BuildConfig.DEBUG) android.util.Log.d("MonoExit", "TabManager.onCleared")
         downloadControl.close()
         if (webMedia.control === this) webMedia.control = null
         if (monoApp.exitCleaner === exitCleaner) monoApp.exitCleaner = null
-        if (updater.notificationGate === updateGate) updater.notificationGate = null
+        monoApp.updaterIfStarted?.let { if (it.notificationGate === updateGate) it.notificationGate = null }
         handoff.detach(handoffControl)
         handoffControl.shutdown()
         flush()
@@ -1525,6 +1546,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             MemoryBudget.Trim.NONE -> Unit
             MemoryBudget.Trim.DROP_PREVIEWS -> {
                 previewCache.dropPreviews()
+                com.voluene.monobrowser.media.Artwork.clearCache()
+                startBackground.trimMemory()
             }
             MemoryBudget.Trim.SLEEP_BACKGROUND -> onLowMemory()
         }
@@ -1532,6 +1555,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     fun onLowMemory() {
         previewCache.clear()
+        com.voluene.monobrowser.media.Artwork.clearCache()
+        startBackground.trimMemory()
         val visible = visibleTabIds
         webViews.keys.toList().forEach { id ->
             val tab = _tabs.value.firstOrNull { it.id == id } ?: return@forEach
@@ -1548,8 +1573,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * (WebView.pauseTimers is process-wide) unless some tab plays media, and the visible tab is paused too.
      */
     fun onAppVisible(visible: Boolean) {
-        // Pick up what other devices changed when coming back (also at launch); send what changed here when leaving.
-        sync.sync(force = !visible)
+        // Pick up what other devices changed when coming back (rate-limited); push on leave only when local data changed.
+        sync.onAppVisible(visible)
+        handoff.onAppVisible(visible)
         if (visible == media.appVisible) return
         privateSession.onAppVisible(visible)
         media.onAppVisible(visible)
@@ -1593,8 +1619,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun flush() {
         // The session first and on its own lane: it never waits behind the tab state blobs.
         sessionPersistence.saveNow()
-        _tabs.value.filter { !it.isPrivate }.forEach { tab -> webViews[tab.id]?.let { pool.saveTabState(tab.id, it) } }
-        notes.flush()
+        _tabs.value.filter { !it.isPrivate }.forEach { tab -> webViews[tab.id]?.let { pool.saveTabStateIfDirty(tab.id, it) } }
+        notes.flushAsync(persist) // queued on the persist lane (never blocks main thread with fsync; Exit drain waits for it)
         monoApp.blockStats.flush() // queued on the persist lane (the Exit drain waits for it)
         monoApp.siteCost.flush()
     }
@@ -1615,6 +1641,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onPageStarted(tabId: Long, url: String) {
         pool.restoring.remove(tabId) // a load that started on its own wins over a saved state still being read
+        pool.markStateDirty(tabId)
         appearance.applyPageTheme(tabId, url)
         if (errorUrls[tabId] != url) errorUrls.remove(tabId)
         pendingBlocked[tabId]?.set(0) // counts of the previous page
@@ -1631,6 +1658,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     override fun onPageFinished(tabId: Long, url: String) {
+        pool.markStateDirty(tabId)
         update(tabId) { it.copy(url = url, progress = 100) }
         identity.onPageFinished(tabId, url)
         if (pool.loadingTransports.remove(tabId)) { pool.enforceSleepPolicy(); pool.rebuildStaleTransport(tabId) }
@@ -1653,6 +1681,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
 
     override fun onHistoryUpdated(tabId: Long, url: String) {
+        pool.markStateDirty(tabId)
         loadGuard.onHistoryUpdated(tabId, url)
         highlightControl.onHistoryUpdated(tabId, url)
     }
@@ -1726,6 +1755,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val blockedCounts: StateFlow<Map<Long, Int>> = _blocked.asStateFlow()
 
     override fun onScrolled(tabId: Long, dy: Int, scrollY: Int) {
+        if (dy != 0) pool.markStateDirty(tabId)
         if (tabId != _activeTabId.value || settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
         if (split.value != null && splitAllowed.value) return // the panes' bars are always shown
         // The window's density (the page's context is the application's and does not follow the app to another display).
@@ -2145,8 +2175,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     fun importBookmarks(text: String): Result<ImportResult> = runCatching {
         val entries = BookmarksIo.parseImport(text)
-        val result = BookmarkOps.importInto(bookmarkFile.value, entries, System.currentTimeMillis())
-        bookmarkFile.update { result.data }
+        val now = System.currentTimeMillis()
+        lateinit var result: ImportResult
+        bookmarkFile.update { current ->
+            BookmarkOps.importInto(current, entries, now).also { result = it }.data
+        }
         result
     }
 

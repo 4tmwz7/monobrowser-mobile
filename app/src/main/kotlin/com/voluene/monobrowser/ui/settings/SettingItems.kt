@@ -248,7 +248,10 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.AI_STATUS -> if (settings.aiEnabled) {
             val model by manager.aiModel.collectAsState()
-            androidx.compose.runtime.LaunchedEffect(Unit) { manager.refreshAiModel() }
+            val query = LocalSettingsQuery.current
+            androidx.compose.runtime.LaunchedEffect(query.isBlank()) {
+                if (query.isBlank()) manager.refreshAiModel()
+            }
             val downloadable = model.availability?.status == com.voluene.monobrowser.ai.ModelStatus.DOWNLOADABLE && !model.downloading
             SettingRow(
                 stringResource(R.string.settings_ai_status),
@@ -364,9 +367,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             SettingRow(stringResource(R.string.settings_identity_max), stringResource(R.string.settings_identity_count, settings.identityMaxProfiles), onClick = { env.showDialog("identityMax") })
         }
         SettingsItem.IDENTITY_CLEAR_ALL -> if (settings.siteIsolation && manager.identitySupported) {
+            val profileCount by androidx.compose.runtime.produceState<Int?>(null, manager) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { manager.identityProfileCount() }
+            }
             SettingRow(
                 stringResource(R.string.settings_identity_clear_all),
-                stringResource(R.string.settings_identity_clear_all_hint, manager.identityProfileCount()),
+                stringResource(R.string.settings_identity_clear_all_hint, profileCount ?: 0),
                 onClick = { env.showDialog("identityClearAll") },
             )
         }
@@ -411,8 +417,11 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.SYNC_FILE -> if (settings.syncUri.isNotBlank()) {
             val uri = settings.syncUri
-            val (name, provider) = remember(uri) { manager.sync.describe(uri) }
-            SettingRow(stringResource(R.string.sync_file), listOf(name, provider).filter { it.isNotBlank() }.joinToString("  ·  ").ifBlank { uri })
+            val described by androidx.compose.runtime.produceState<Pair<String, String>?>(null, uri) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { manager.sync.describe(uri) }
+            }
+            val label = described?.let { (name, provider) -> listOf(name, provider).filter { it.isNotBlank() }.joinToString("  ·  ") }.orEmpty().ifBlank { uri }
+            SettingRow(stringResource(R.string.sync_file), label)
         }
         SettingsItem.SYNC_NOW -> if (settings.syncUri.isNotBlank()) {
             val status by manager.sync.status.collectAsState()

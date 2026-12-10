@@ -80,4 +80,17 @@ class BlockedUrlSetTest {
         start.countDown(); done.await(); pool.shutdown()
         assertEquals(100, counted.get())
     }
+
+    @Test fun cachesBothBlockAndRedirectDecisions() {
+        val set = BlockedUrlSet()
+        assertEquals(null, set.get("https://ads.example/a.js", script))
+        val redirect = BlockDecision.Redirect("application/javascript", "/*noop*/".toByteArray())
+        assertTrue(set.record("https://ads.example/a.js", script, redirect))
+        assertFalse(set.record("https://ads.example/a.js", script, redirect))
+        assertEquals(redirect, set.get("https://ads.example/a.js", script))
+        assertTrue(set.record("https://ads.example/b.js", script, BlockDecision.Block))
+        assertEquals(BlockDecision.Block, set.get("https://ads.example/b.js", script))
+        set.clear()
+        assertEquals(null, set.get("https://ads.example/a.js", script))
+    }
 }

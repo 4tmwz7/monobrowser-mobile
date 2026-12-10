@@ -134,7 +134,9 @@ private fun HighlightNoteDialog(initial: String, onSave: (String) -> Unit, onDis
 private fun HighlightList(manager: TabManager, tab: Tab, page: PageHighlights?, openNote: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val items = page?.highlights.orEmpty()
-    val noteId = if (tab.isPrivate || items.isEmpty()) null else manager.highlightNoteId(tab.id)
+    val noteId by androidx.compose.runtime.produceState<String?>(null, manager, tab.id, tab.isPrivate, items.size) {
+        value = if (tab.isPrivate || items.isEmpty()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { manager.highlightNoteId(tab.id) }
+    }
     MonoDialog(manager::dismissHighlightUi) {
         Text(
             stringResource(R.string.highlights_page_title, items.size), color = scheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -162,8 +164,8 @@ private fun HighlightList(manager: TabManager, tab: Tab, page: PageHighlights?, 
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MonoButton(stringResource(R.string.action_close), manager::dismissHighlightUi, Modifier.weight(1f))
-            if (noteId != null) {
-                MonoButton(stringResource(R.string.highlights_open_note), { manager.dismissHighlightUi(); openNote(noteId) }, Modifier.weight(1f), inverted = true)
+            noteId?.let { id ->
+                MonoButton(stringResource(R.string.highlights_open_note), { manager.dismissHighlightUi(); openNote(id) }, Modifier.weight(1f), inverted = true)
             }
         }
     }

@@ -368,8 +368,14 @@ private fun StripTab(
                 },
             )
             .then(
-                if (tab.isPrivate) Modifier.drawBehind {
-                    drawLine(fg, Offset(0f, 1.dp.toPx()), Offset(size.width, 1.dp.toPx()), strokeWidth = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
+                if (tab.isPrivate) {
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val dashEffect = remember(density) {
+                        with(density) { PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())) }
+                    }
+                    Modifier.drawBehind {
+                        drawLine(fg, Offset(0f, 1.dp.toPx()), Offset(size.width, 1.dp.toPx()), strokeWidth = 2.dp.toPx(), pathEffect = dashEffect)
+                    }
                 } else Modifier,
             )
             .mouseButtons(onSecondary = { calls.onTabMenu(currentTab, anchor()) }, onMiddle = { calls.onMiddleClose(currentTab) })

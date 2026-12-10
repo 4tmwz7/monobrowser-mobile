@@ -116,15 +116,33 @@ class WebMediaHub(private val context: android.content.Context) {
             (function () {
               if (window.__monoMedia) return;
               window.__monoMedia = true;
-              // Background playback: the page never learns it was hidden.
+              // Background playback: hide visibility loss only while this page actually plays audible media
+              // (non-media pages keep real visibilityState so sites and PageCost throttle normally in the background).
+              var mediaActive = false;
               try {
                 var dp = Document.prototype;
-                Object.defineProperty(dp, 'hidden', { get: function () { return false; }, configurable: true });
-                Object.defineProperty(dp, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
-                Object.defineProperty(dp, 'webkitHidden', { get: function () { return false; }, configurable: true });
-                Object.defineProperty(dp, 'webkitVisibilityState', { get: function () { return 'visible'; }, configurable: true });
+                var origHidden = Object.getOwnPropertyDescriptor(dp, 'hidden');
+                var origVis = Object.getOwnPropertyDescriptor(dp, 'visibilityState');
+                var origWHidden = Object.getOwnPropertyDescriptor(dp, 'webkitHidden');
+                var origWVis = Object.getOwnPropertyDescriptor(dp, 'webkitVisibilityState');
+                Object.defineProperty(dp, 'hidden', {
+                  get: function () { return mediaActive ? false : (origHidden && origHidden.get ? origHidden.get.call(this) : false); },
+                  configurable: true
+                });
+                Object.defineProperty(dp, 'visibilityState', {
+                  get: function () { return mediaActive ? 'visible' : (origVis && origVis.get ? origVis.get.call(this) : 'visible'); },
+                  configurable: true
+                });
+                if (origWHidden) Object.defineProperty(dp, 'webkitHidden', {
+                  get: function () { return mediaActive ? false : (origWHidden.get ? origWHidden.get.call(this) : false); },
+                  configurable: true
+                });
+                if (origWVis) Object.defineProperty(dp, 'webkitVisibilityState', {
+                  get: function () { return mediaActive ? 'visible' : (origWVis.get ? origWVis.get.call(this) : 'visible'); },
+                  configurable: true
+                });
                 ['visibilitychange', 'webkitvisibilitychange'].forEach(function (type) {
-                  window.addEventListener(type, function (e) { e.stopImmediatePropagation(); }, true);
+                  window.addEventListener(type, function (e) { if (mediaActive) e.stopImmediatePropagation(); }, true);
                 });
               } catch (e) {}
               var handlers = {}, last = null, ticker = 0, pending = 0;
@@ -200,7 +218,7 @@ class WebMediaHub(private val context: android.content.Context) {
               function track(el) {
                 if (!el || el.__monoTracked) return;
                 el.__monoTracked = true;
-                TYPES.forEach(function (type) { el.addEventListener(type, function () { if ((type === 'play' || type === 'playing') && counts(el)) last = el; soon(); }); });
+                TYPES.forEach(function (type) { el.addEventListener(type, function () { if ((type === 'play' || type === 'playing') && counts(el)) { last = el; mediaActive = true; } soon(); }); });
                 el.addEventListener('volumechange', function () { if (muteAll && !el.muted) el.muted = true; });
                 if (!el.isConnected) {
                   detached.push(el);
@@ -255,7 +273,7 @@ class WebMediaHub(private val context: android.content.Context) {
                 HTMLMediaElement.prototype.play = function () {
                   track(this);
                   applyMute(this);
-                  if (counts(this)) last = this;
+                  if (counts(this)) { last = this; mediaActive = true; }
                   var result = origPlay.apply(this, arguments);
                   soon();
                   return result;
@@ -288,6 +306,7 @@ class WebMediaHub(private val context: android.content.Context) {
                 if (last && !counts(last)) last = null;
                 // Players without a media element (Web Audio) count when they declare it through the Media Session.
                 if (!playing && ms && ms.metadata && ms.playbackState === 'playing') playing = true;
+                mediaActive = playing;
                 var md = ms && ms.metadata, yt = youtubeData();
                 var title = (md && md.title) || (yt && yt.title) || pageTitle();
                 var artist = (md && md.artist) || (yt && yt.author) || site();
@@ -309,7 +328,7 @@ class WebMediaHub(private val context: android.content.Context) {
                     // Media the page never started through play() (autoplay, the native controls) is tracked (and
                     // muted while the tab is) here.
                     track(t);
-                    if ((type === 'play' || type === 'playing') && counts(t)) last = t;
+                    if ((type === 'play' || type === 'playing') && counts(t)) { last = t; mediaActive = true; }
                     soon();
                   }
                 }, true);

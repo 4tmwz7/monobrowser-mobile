@@ -1,6 +1,10 @@
 package com.voluene.monobrowser.handoff
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -28,6 +32,52 @@ class NsdDiscovery(context: Context) : Discovery {
     private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "handoff-nsd").apply { isDaemon = true } }
     private val lock = Any()
     private var multicast: WifiManager.MulticastLock? = null
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
+    private var publishFailures = 0
+    private var browseFailures = 0
+    private var publishRetryToken = 0
+    private var browseRetryToken = 0
+
+    private fun hasWifi(): Boolean {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private fun ensureWifiWatchLocked() {
+        if (wifiCallback != null) return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val shouldBrowse: Boolean
+                synchronized(lock) {
+                    publishFailures = 0
+                    browseFailures = 0
+                    shouldBrowse = subscribers.isNotEmpty() && browseListener == null
+                }
+                pumpPublish()
+                if (shouldBrowse) startBrowse()
+            }
+        }
+        if (runCatching { cm.registerNetworkCallback(request, cb) }.isSuccess) wifiCallback = cb
+    }
+
+    private fun stopWifiWatchLocked() {
+        val cb = wifiCallback ?: return
+        wifiCallback = null
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun retryDelayMs(failures: Int): Long {
+        val shift = (failures - 1).coerceIn(0, 4)
+        return (RETRY_MS shl shift).coerceAtMost(MAX_RETRY_MS)
+    }
 
     // ---- publishing ----
 
@@ -40,7 +90,9 @@ class NsdDiscovery(context: Context) : Discovery {
     override fun publish(id: String, port: Int, pairing: Boolean) {
         synchronized(lock) {
             acquireMulticast()
+            ensureWifiWatchLocked()
             desired = Spec(id, port, pairing)
+            publishFailures = 0
         }
         pumpPublish()
     }
@@ -57,6 +109,7 @@ class NsdDiscovery(context: Context) : Discovery {
                 publishBusy = true
                 unregister = have.second
             } else if (have == null && want != null) {
+                if (!hasWifi()) return
                 publishBusy = true
                 register = want
             }
@@ -88,11 +141,26 @@ class NsdDiscovery(context: Context) : Discovery {
     }
 
     private fun registrationDone(now: Pair<Spec, NsdManager.RegistrationListener>?, retry: Boolean = false) {
+        val delayMs: Long?
+        val token: Int
         synchronized(lock) {
             registered = now
             publishBusy = false
+            if (retry && desired != null && hasWifi()) {
+                publishFailures++
+                delayMs = retryDelayMs(publishFailures)
+                token = ++publishRetryToken
+            } else {
+                if (now != null) publishFailures = 0
+                delayMs = null
+                token = publishRetryToken
+            }
         }
-        if (retry) handler.postDelayed({ pumpPublish() }, RETRY_MS) else pumpPublish()
+        if (delayMs != null) {
+            handler.postDelayed({ if (synchronized(lock) { publishRetryToken == token && desired != null }) pumpPublish() }, delayMs)
+        } else if (!retry) {
+            pumpPublish()
+        }
     }
 
     // ---- browsing ----
@@ -113,6 +181,7 @@ class NsdDiscovery(context: Context) : Discovery {
         val start: Boolean
         synchronized(lock) {
             acquireMulticast()
+            ensureWifiWatchLocked()
             subscribers += subscriber
             replay = known.values.toList()
             start = browseListener == null
@@ -126,15 +195,32 @@ class NsdDiscovery(context: Context) : Discovery {
     }
 
     private fun startBrowse() {
+        if (!hasWifi()) return
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStarted(serviceType: String) {
+                synchronized(lock) { browseFailures = 0 }
+            }
             override fun onServiceFound(serviceInfo: NsdServiceInfo) = onFound(serviceInfo)
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = onLost(serviceInfo.serviceName)
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 log("discovery failed: $errorCode")
-                val retry = synchronized(lock) { if (browseListener === this) { browseListener = null; subscribers.isNotEmpty() } else false }
-                if (retry) handler.postDelayed({ if (synchronized(lock) { browseListener == null && subscribers.isNotEmpty() }) startBrowse() }, RETRY_MS)
+                val delayMs: Long?
+                val token: Int
+                synchronized(lock) {
+                    if (browseListener === this) browseListener = null
+                    if (subscribers.isNotEmpty() && hasWifi()) {
+                        browseFailures++
+                        delayMs = retryDelayMs(browseFailures)
+                        token = ++browseRetryToken
+                    } else {
+                        delayMs = null
+                        token = browseRetryToken
+                    }
+                }
+                if (delayMs != null) {
+                    handler.postDelayed({ if (synchronized(lock) { browseRetryToken == token && browseListener == null && subscribers.isNotEmpty() }) startBrowse() }, delayMs)
+                }
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) { log("stop discovery failed: $errorCode") }
         }
@@ -256,10 +342,16 @@ class NsdDiscovery(context: Context) : Discovery {
         val listener: NsdManager.RegistrationListener?
         synchronized(lock) {
             desired = null
+            publishRetryToken++
+            browseRetryToken++
+            publishFailures = 0
+            browseFailures = 0
+            stopWifiWatchLocked()
             listener = if (publishBusy) null else registered?.second
             if (listener != null) publishBusy = true
             subscribers.clear()
         }
+        handler.removeCallbacksAndMessages(null)
         // A registration still being made unregisters itself once it is done (pumpPublish sees desired == null).
         if (listener != null) try { nsd.unregisterService(listener) } catch (e: Exception) { log("unregister failed", e); registrationDone(null) }
         stopBrowse()
@@ -284,5 +376,6 @@ class NsdDiscovery(context: Context) : Discovery {
     private companion object {
         const val TAG = "MonoHandoffNsd"
         const val RETRY_MS = 3_000L
+        const val MAX_RETRY_MS = 60_000L
     }
 }

@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.ai.mlkit
 
 import android.content.Context
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.voluene.monobrowser.ai.AiFailure
 import com.voluene.monobrowser.ai.AiTask
 import com.voluene.monobrowser.ai.DownloadState
@@ -9,9 +10,13 @@ import com.voluene.monobrowser.ai.ModelAvailability
 import com.voluene.monobrowser.ai.OnDeviceModel
 import com.voluene.monobrowser.ai.OnDeviceModelException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Gemini Nano on this phone through Google's ML Kit GenAI APIs (Android AICore). The Prompt API ([PromptApiBackend],
@@ -24,30 +29,41 @@ class MlKitOnDeviceModel(context: Context) : OnDeviceModel {
     private val appContext = context.applicationContext
     private val prompt = PromptApiBackend()
     private val summarizers = HashMap<Int, SummarizerBackend>()
+    private val initMutex = Mutex()
+    @Volatile private var mlKitReady = false
+
+    private suspend fun ensureMlKitInitialized() {
+        if (mlKitReady) return
+        initMutex.withLock {
+            if (mlKitReady) return
+            withContext(Dispatchers.IO) { runCatching { MlKitContext.initializeIfNeeded(appContext) } }
+            mlKitReady = true
+        }
+    }
 
     private fun summarizerFor(language: Int): SummarizerBackend =
         synchronized(summarizers) { summarizers.getOrPut(language) { SummarizerBackend(appContext, language) } }
 
-    private suspend fun backendFor(task: AiTask, language: String): MlKitMapping.Backend {
+    /** Resolves backend and availability in one pass so [availability] never repeats AICore IPCs. */
+    private suspend fun backendAndAvailability(task: AiTask, language: String): Pair<MlKitMapping.Backend, ModelAvailability> {
+        ensureMlKitInitialized()
         val summarizerLanguage = MlKitMapping.summarizerLanguage(language)
-        if (task != AiTask.SUMMARIZE || summarizerLanguage == null) return MlKitMapping.Backend.PROMPT
-        val summarizer = summarizerFor(summarizerLanguage).availability().status
-        val general = prompt.availability().status
-        return MlKitMapping.choose(task, true, summarizer, general)
+        if (task != AiTask.SUMMARIZE || summarizerLanguage == null) {
+            return MlKitMapping.Backend.PROMPT to prompt.availability()
+        }
+        val summarizerAvail = summarizerFor(summarizerLanguage).availability()
+        val generalAvail = prompt.availability()
+        val chosen = MlKitMapping.choose(task, true, summarizerAvail.status, generalAvail.status)
+        val avail = if (chosen == MlKitMapping.Backend.SUMMARIZER) summarizerAvail else generalAvail
+        return chosen to avail
     }
 
-    override suspend fun availability(task: AiTask, language: String): ModelAvailability {
-        val summarizerLanguage = MlKitMapping.summarizerLanguage(language)
-        return if (backendFor(task, language) == MlKitMapping.Backend.SUMMARIZER && summarizerLanguage != null) {
-            summarizerFor(summarizerLanguage).availability()
-        } else {
-            prompt.availability()
-        }
-    }
+    override suspend fun availability(task: AiTask, language: String): ModelAvailability =
+        backendAndAvailability(task, language).second
 
     override fun download(task: AiTask, language: String): Flow<DownloadState> = flow {
         val summarizerLanguage = MlKitMapping.summarizerLanguage(language)
-        if (backendFor(task, language) == MlKitMapping.Backend.SUMMARIZER && summarizerLanguage != null) {
+        if (backendAndAvailability(task, language).first == MlKitMapping.Backend.SUMMARIZER && summarizerLanguage != null) {
             emitAll(summarizerFor(summarizerLanguage).download())
         } else {
             emitAll(prompt.download())
@@ -55,11 +71,12 @@ class MlKitOnDeviceModel(context: Context) : OnDeviceModel {
     }
 
     override fun generate(request: GenerationRequest): Flow<String> = flow {
+        ensureMlKitInitialized()
         val summarizerLanguage = MlKitMapping.summarizerLanguage(request.language)
         val source = request.source
         val dedicated = request.task == AiTask.SUMMARIZE && summarizerLanguage != null && source != null &&
             source.length >= MlKitMapping.MIN_ARTICLE_CHARS &&
-            backendFor(request.task, request.language) == MlKitMapping.Backend.SUMMARIZER
+            backendAndAvailability(request.task, request.language).first == MlKitMapping.Backend.SUMMARIZER
         if (!dedicated) return@flow emitAll(prompt.generate(request))
         var emitted = false
         try {
@@ -76,7 +93,10 @@ class MlKitOnDeviceModel(context: Context) : OnDeviceModel {
         }
     }
 
-    override suspend fun tokenLimit(): Int? = prompt.tokenLimit()
+    override suspend fun tokenLimit(): Int? {
+        ensureMlKitInitialized()
+        return prompt.tokenLimit()
+    }
 
     override fun close() {
         prompt.close()

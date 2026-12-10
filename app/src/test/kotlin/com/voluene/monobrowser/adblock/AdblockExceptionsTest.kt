@@ -78,4 +78,19 @@ class AdblockExceptionsTest {
         assertTrue(AdblockExceptions.parse("garbage").isEmpty())
         assertTrue(AdblockExceptions(File(tmp.root, "missing.json")).list().isEmpty())
     }
+
+    @Test fun lookupCacheInvalidatesAcrossAllMutations() {
+        val ex = AdblockExceptions(null)
+        assertFalse(ex.contains("https://sub.example.com/a"))
+        assertTrue(ex.add("example.com"))
+        assertTrue(ex.contains("https://sub.example.com/a"))
+        assertEquals(false, ex.toggle("example.com"))
+        assertFalse(ex.contains("https://sub.example.com/a"))
+        assertEquals(true, ex.toggleSite("https://sub.example.com/a"))
+        assertTrue(ex.contains("https://sub.example.com/a"))
+        assertTrue(ex.remove("sub.example.com"))
+        assertFalse(ex.contains("https://sub.example.com/a"))
+        ex.importAll(listOf("example.com"), replace = false)
+        assertTrue(ex.contains("https://sub.example.com/a"))
+    }
 }

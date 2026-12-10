@@ -27,6 +27,8 @@ class StateFile<T : Any>(
      * starts at the initial value; [value] and [update] read the file right away if it has not been read yet.
      */
     loadInBackground: Boolean = false,
+    /** Value already read from [file] earlier in this launch (avoids a duplicate disk read & JSON decode). */
+    preloaded: Pair<T, Boolean>? = null,
 ) {
     /** True when the file existed and was readable at construction (used for "first launch" detection; always false with loadInBackground). */
     val existed: Boolean
@@ -37,7 +39,11 @@ class StateFile<T : Any>(
     private fun read(): T? = file?.takeIf { it.isFile }?.let { runCatching { decode(it.readText()) }.getOrNull() }
 
     init {
-        if (loadInBackground && file != null) {
+        if (preloaded != null) {
+            existed = preloaded.second
+            _state = MutableStateFlow(preloaded.first)
+            loaded = true
+        } else if (loadInBackground && file != null) {
             existed = false
             _state = MutableStateFlow(initial)
             scope.launch(dispatcher) { ensureLoaded() }
@@ -63,8 +69,13 @@ class StateFile<T : Any>(
 
     fun update(transform: (T) -> T) {
         ensureLoaded()
-        _state.update(transform)
-        persist()
+        var changed = false
+        _state.update { before ->
+            val after = transform(before)
+            changed = after != before
+            after
+        }
+        if (changed) persist()
     }
 
     private fun persist() {

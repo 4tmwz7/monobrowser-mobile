@@ -6,6 +6,9 @@ import com.voluene.monobrowser.data.HistoryEntry
 import com.voluene.monobrowser.data.TopSites
 import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -18,12 +21,19 @@ internal class HistoryRecorder(
     val history: HistoryDb,
     val favicons: FaviconStore,
 ) {
+    private val _revision = MutableStateFlow(0)
+
+    /** Incremented when history visits are added or cleared (lets StartPage avoid re-querying topSites on every tab switch). */
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
     /** A page finished loading in [tabId]: normal tabs record the visit (off the main thread). */
     fun onPageFinished(tabId: Long, url: String) {
         val tab = core.tab(tabId)
         if (tab != null && !tab.isPrivate && tabId != core.glance.value?.id && UrlUtils.isHttpUrl(url) && tabId !in core.errorUrls) {
             val title = tab.title
-            core.scope.launch(Dispatchers.IO) { runCatching { history.recordVisit(url, title) } }
+            core.scope.launch(Dispatchers.IO) {
+                if (runCatching { history.recordVisit(url, title) }.isSuccess) _revision.value++
+            }
         }
     }
 
@@ -41,7 +51,9 @@ internal class HistoryRecorder(
         if (!glance.isPrivate && UrlUtils.isHttpUrl(glance.url) && glance.id !in core.errorUrls) {
             val url = glance.url
             val title = glance.title
-            core.scope.launch(Dispatchers.IO) { runCatching { history.recordVisit(url, title) } }
+            core.scope.launch(Dispatchers.IO) {
+                if (runCatching { history.recordVisit(url, title) }.isSuccess) _revision.value++
+            }
         }
     }
 
@@ -70,6 +82,7 @@ internal class HistoryRecorder(
     fun clear() {
         runCatching { history.clear() }
         runCatching { favicons.clear() }
+        _revision.value++
     }
 
     fun close() = history.close()

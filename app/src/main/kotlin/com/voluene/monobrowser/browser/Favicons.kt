@@ -58,6 +58,9 @@ class FaviconStore(private val dir: File) {
     private val memory = object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 64
     }
+    /** Hosts already checked on disk and absent (avoids repeated stat() calls on the start page). */
+    private val missing = HashSet<String>()
+    private var savesSincePrune = 0
     private val _version = MutableStateFlow(0)
     /** Bumped when the cache was cleared (every tile reloads). */
     val version: StateFlow<Int> = _version.asStateFlow()
@@ -91,12 +94,18 @@ class FaviconStore(private val dir: File) {
         val scaled = if (w == icon.width && h == icon.height) icon else Bitmap.createScaledBitmap(icon, w, h, true)
         try {
             val bytes = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-            runCatching { writeBytesAtomically(file, bytes) }.onFailure { return }
+            runCatching { writeBytesAtomically(file, bytes, sync = false) }.onFailure { return }
         } finally {
             if (scaled !== icon) scaled.recycle()
         }
-        synchronized(memory) { memory.remove(name) }
-        prune()
+        synchronized(memory) {
+            memory.remove(name)
+            missing.remove(name)
+        }
+        if (++savesSincePrune >= PRUNE_EVERY) {
+            savesSincePrune = 0
+            prune()
+        }
         _saved.update { it + (name to (it[name] ?: 0) + 1) }
     }
 
@@ -106,12 +115,27 @@ class FaviconStore(private val dir: File) {
         synchronized(memory) { return memory[name] }
     }
 
+    /** True when [host] was already checked on disk and had no icon file (safe on the main thread). */
+    fun isKnownMissing(host: String): Boolean {
+        val name = FaviconPolicy.fileName(host) ?: return true
+        synchronized(memory) { return name in missing }
+    }
+
     /** Blocking; call on a background dispatcher. */
     fun load(host: String): ImageBitmap? {
         val name = FaviconPolicy.fileName(host) ?: return null
-        synchronized(memory) { memory[name]?.let { return it } }
+        synchronized(memory) {
+            memory[name]?.let { return it }
+            if (name in missing) return null
+        }
         val file = File(dir, name)
-        if (!file.isFile) return null
+        if (!file.isFile) {
+            synchronized(memory) {
+                if (missing.size > 512) missing.clear()
+                missing.add(name)
+            }
+            return null
+        }
         val bitmap = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()?.asImageBitmap() ?: return null
         synchronized(memory) { memory[name] = bitmap }
         return bitmap
@@ -119,7 +143,12 @@ class FaviconStore(private val dir: File) {
 
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
-        synchronized(memory) { memory.clear() }
+        synchronized(memory) {
+            memory.clear()
+            missing.clear()
+        }
+        savesSincePrune = 0
+        _saved.value = emptyMap()
         _version.value++
     }
 
@@ -127,7 +156,14 @@ class FaviconStore(private val dir: File) {
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return
         FaviconPolicy.toPrune(files.map { FaviconPolicy.Entry(it.name, it.lastModified()) }).forEach { name ->
             File(dir, name).delete()
-            synchronized(memory) { memory.remove(name) } // the in-memory copy goes with the file
+            synchronized(memory) {
+                memory.remove(name) // the in-memory copy goes with the file
+                missing.remove(name)
+            }
         }
+    }
+
+    private companion object {
+        const val PRUNE_EVERY = 16
     }
 }

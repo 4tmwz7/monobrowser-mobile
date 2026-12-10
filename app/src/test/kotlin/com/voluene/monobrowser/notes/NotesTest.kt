@@ -232,6 +232,19 @@ class NotesRepositoryTest {
         assertFalse(File(temp.root, "notes/$id.md").exists())
         assertTrue(repository.notes.value.isEmpty())
     }
+
+    @Test fun flushAsyncAndSnapshotReflectPendingAndDiskNotes() = runTest {
+        val repository = repo(this)
+        val a = repository.create("# A")
+        val blank = repository.create("   ")
+        repository.save(a, "# A updated")
+        repository.flushAsync(this)
+        runCurrent()
+        assertEquals("# A updated", File(temp.root, "notes/$a.md").readText())
+        val snap = repository.snapshot()
+        assertEquals(mapOf(a to "# A updated"), snap)
+        assertFalse(blank in snap)
+    }
 }
 
 class NoteTagsTest {

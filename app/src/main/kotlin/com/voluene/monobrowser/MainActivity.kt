@@ -172,7 +172,10 @@ class MainActivity : ComponentActivity(), ActivityHost {
     }
 
     override fun attachBaseContext(newBase: Context) {
-        shownLanguage = LocaleHelper.savedLanguage(newBase)
+        // Android 13+ applies per-app language natively via LocaleManager: skip reading settings.json here.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            shownLanguage = LocaleHelper.savedLanguage(newBase)
+        }
         super.attachBaseContext(LocaleHelper.wrap(newBase)) // Android < 13: per-app language
     }
 
@@ -190,6 +193,10 @@ class MainActivity : ComponentActivity(), ActivityHost {
         // The window shows the theme's background from now on (API 26-30 have no splash: the starting window is the
         // dark #0a0a0a of the 31+ splash, then this, instead of a white flash for dark themes).
         val settings = tabManager.settings.value
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shownLanguage = settings.language
+            LocaleHelper.remember(settings.language)
+        }
         val systemDark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         runCatching {
@@ -511,7 +518,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         resumed.value = true
         displayEpoch.value++
         reportDisplay()
-        tabManager.updater.onAppResumed() // back from "Install unknown apps" settings -> continue the update
+        (application as MonoApp).updaterIfStarted?.onAppResumed() // back from "Install unknown apps" settings -> continue the update
     }
 
     override fun onPause() {

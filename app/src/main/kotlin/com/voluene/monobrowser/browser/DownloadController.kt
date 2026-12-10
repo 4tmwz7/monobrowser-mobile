@@ -33,7 +33,7 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             val id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
             if (id < 0) return
             core.scope.launch {
-                val item = withContext(Dispatchers.IO) { runCatching { downloads.items().firstOrNull { it.id == id } }.getOrNull() } ?: return@launch
+                val item = withContext(Dispatchers.IO) { runCatching { downloads.item(id) }.getOrNull() } ?: return@launch
                 when (item.status) {
                     com.voluene.monobrowser.download.DownloadStatus.DONE -> core.showMessage(core.str(R.string.download_complete, item.title), core.str(R.string.message_open)) {
                         val open = downloads.openIntent(id)

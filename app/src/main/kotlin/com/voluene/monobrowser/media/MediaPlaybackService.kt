@@ -81,6 +81,32 @@ abstract class MediaPlaybackService : Service() {
     private val scope = MainScope()
     private lateinit var session: MediaSession
     private var foreground = false
+    private var lastMetaKey: MetadataKey? = null
+    private var lastNotifKey: NotificationKey? = null
+    private var lastPlaybackKey: PlaybackKey? = null
+    private var lastPositionMs = PlaybackState.PLAYBACK_POSITION_UNKNOWN
+    private var lastPositionAt = 0L
+
+    private data class MetadataKey(
+        val title: String,
+        val subtitle: String,
+        val durationMs: Long,
+        val artwork: android.graphics.Bitmap?,
+        val private: Boolean,
+    )
+
+    private data class NotificationKey(
+        val meta: MetadataKey,
+        val playing: Boolean,
+        val canSkip: Boolean,
+    )
+
+    private data class PlaybackKey(
+        val playing: Boolean,
+        val rate: Float,
+        val actions: Long,
+        val hasDuration: Boolean,
+    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -129,31 +155,59 @@ abstract class MediaPlaybackService : Service() {
             // quick settings) would otherwise keep an empty player card with only the channel name.
             if (force && !foreground) startForegroundCompat(placeholder())
             session.isActive = false
+            lastMetaKey = null
+            lastNotifKey = null
+            lastPlaybackKey = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
         session.isActive = true
-        val metadata = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, info.shownTitle(getString(R.string.tab_private_marker)))
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, info.shownSubtitle)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, getString(R.string.app_name))
-        if (info.durationMs > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, info.durationMs)
-        info.artwork?.takeIf { !info.private }?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
-        session.setMetadata(metadata.build())
+        val shownTitle = info.shownTitle(getString(R.string.tab_private_marker))
+        val metaKey = MetadataKey(shownTitle, info.shownSubtitle, info.durationMs, info.artwork.takeIf { !info.private }, info.private)
+        if (metaKey != lastMetaKey) {
+            lastMetaKey = metaKey
+            val metadata = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, shownTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, info.shownSubtitle)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, getString(R.string.app_name))
+            if (info.durationMs > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, info.durationMs)
+            metaKey.artwork?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+            session.setMetadata(metadata.build())
+        }
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
         if (info.canSkip) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if (info.canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
         val position = if (info.durationMs > 0) info.positionMs else PlaybackState.PLAYBACK_POSITION_UNKNOWN
         val state = if (info.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         val speed = if (info.playing) info.rate else 0f
-        // The system moves the progress bar on from (position, time it was measured, speed).
-        val playback = PlaybackState.Builder().setActions(actions)
-        if (info.updatedAt > 0) playback.setState(state, position, speed, info.updatedAt) else playback.setState(state, position, speed)
-        session.setPlaybackState(playback.build())
-        val notification = notification(info)
-        if (!foreground) startForegroundCompat(notification)
-        else runCatching { getSystemService(NotificationManager::class.java)?.notify(notificationId, notification) }
+        val playbackKey = PlaybackKey(info.playing, speed, actions, info.durationMs > 0)
+        val positionDrifted = if (playbackKey != lastPlaybackKey || position == PlaybackState.PLAYBACK_POSITION_UNKNOWN || lastPositionMs == PlaybackState.PLAYBACK_POSITION_UNKNOWN) {
+            true
+        } else if (!info.playing) {
+            position != lastPositionMs
+        } else {
+            val elapsed = if (info.updatedAt > 0 && lastPositionAt > 0) (info.updatedAt - lastPositionAt).coerceAtLeast(0) else 0L
+            val expected = lastPositionMs + (elapsed * speed).toLong()
+            kotlin.math.abs(position - expected) > POSITION_DRIFT_MS
+        }
+        if (positionDrifted) {
+            lastPlaybackKey = playbackKey
+            lastPositionMs = position
+            lastPositionAt = info.updatedAt
+            // The system moves the progress bar on from (position, time it was measured, speed).
+            val playback = PlaybackState.Builder().setActions(actions)
+            if (info.updatedAt > 0) playback.setState(state, position, speed, info.updatedAt) else playback.setState(state, position, speed)
+            session.setPlaybackState(playback.build())
+        }
+        val notifKey = NotificationKey(metaKey, info.playing, info.canSkip)
+        if (!foreground) {
+            lastNotifKey = notifKey
+            startForegroundCompat(notification(info))
+        } else if (notifKey != lastNotifKey) {
+            lastNotifKey = notifKey
+            runCatching { getSystemService(NotificationManager::class.java)?.notify(notificationId, notification(info)) }
+        }
     }
 
     /** False (and the service stops) when the system refused: never leave a started service un-promoted. */
@@ -236,5 +290,6 @@ abstract class MediaPlaybackService : Service() {
         const val ACTION_REWIND = "com.voluene.monobrowser.media.REWIND"
         const val ACTION_FORWARD = "com.voluene.monobrowser.media.FORWARD"
         const val SEEK_STEP_MS = 10_000L
+        private const val POSITION_DRIFT_MS = 1_500L
     }
 }

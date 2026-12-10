@@ -7,7 +7,7 @@
 use crate::engine::{MonoEngine, Verdict};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jlong};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
 use std::path::Path;
 
@@ -30,8 +30,23 @@ fn jstr(env: &Env<'_>, s: &JString<'_>) -> JniResult<String> {
     s.try_to_string(env)
 }
 
-fn split_lines(s: &str) -> Vec<String> {
-    s.split('\n').filter(|p| !p.is_empty()).map(str::to_owned).collect()
+fn split_lines(s: &str) -> Vec<&str> {
+    s.split('\n').filter(|p| !p.is_empty()).collect()
+}
+
+/// Matches Kotlin `ResourceType.ordinal` order: DOCUMENT, SUBDOCUMENT, SCRIPT, STYLESHEET, IMAGE, MEDIA, FONT, XHR, OTHER.
+fn request_type_from_ordinal(ordinal: jint) -> &'static str {
+    match ordinal {
+        0 => "document",
+        1 => "sub_frame",
+        2 => "script",
+        3 => "stylesheet",
+        4 => "image",
+        5 => "media",
+        6 => "font",
+        7 => "xhr",
+        _ => "other",
+    }
 }
 
 /// One-time init: routes Rust `log` output to logcat (tag `MonoAdblock`).
@@ -56,7 +71,8 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     paths: JString<'l>,
 ) -> jlong {
     env.with_env(|env| -> JniResult<jlong> {
-        let paths = split_lines(&jstr(env, &paths)?);
+        let raw = jstr(env, &paths)?;
+        let paths = split_lines(&raw);
         let (engine, loaded) = MonoEngine::from_files(&paths);
         log::info!("engine built from {loaded}/{} lists", paths.len());
         Ok(if loaded == 0 { 0 } else { into_handle(engine) })
@@ -105,7 +121,8 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `request_type`: script, image, stylesheet, xhr, sub_frame, document, font, media, other, ...
+/// `request_type_ordinal`: `ResourceType.ordinal` (0=document, 1=sub_frame, 2=script, 3=stylesheet,
+/// 4=image, 5=media, 6=font, 7=xhr, 8=other).
 ///
 /// Returns `null` to let the request through, `""` to block it, or a `data:<mime>;base64,<content>` URL
 /// (a redirect resource) to answer it with.
@@ -116,18 +133,36 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     handle: jlong,
     url: JString<'l>,
     source_url: JString<'l>,
-    request_type: JString<'l>,
+    request_type_ordinal: jint,
 ) -> JString<'l> {
     env.with_env(|env| -> JniResult<JString<'l>> {
         let Some(engine) = engine_ref(handle) else { return Ok(JString::null()) };
         let url = jstr(env, &url)?;
         let source = jstr(env, &source_url)?;
-        let ty = jstr(env, &request_type)?;
-        match engine.verdict(&url, &source, &ty) {
+        let ty = request_type_from_ordinal(request_type_ordinal);
+        match engine.verdict(&url, &source, ty) {
             Verdict::Allow => Ok(JString::null()),
             Verdict::Block => JString::from_str(env, ""),
             Verdict::Redirect(data_url) => JString::from_str(env, data_url),
         }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Combined document-start payload (`"<0|1>:<utf16_script_len>:<script><css>"`) in one pass.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_nativeCosmeticStart<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    handle: jlong,
+    page_url: JString<'l>,
+) -> JString<'l> {
+    env.with_env(|env| -> JniResult<JString<'l>> {
+        let packed = match engine_ref(handle) {
+            Some(e) => e.cosmetic_start(&jstr(env, &page_url)?).encode(),
+            None => String::new(),
+        };
+        JString::from_str(env, packed)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -182,8 +217,10 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
         let css = match engine_ref(handle) {
             Some(e) => {
                 let page = jstr(env, &page_url)?;
-                let classes = split_lines(&jstr(env, &classes)?);
-                let ids = split_lines(&jstr(env, &ids)?);
+                let classes_raw = jstr(env, &classes)?;
+                let ids_raw = jstr(env, &ids)?;
+                let classes = split_lines(&classes_raw);
+                let ids = split_lines(&ids_raw);
                 e.generic_css(&page, &classes, &ids)
             }
             None => String::new(),

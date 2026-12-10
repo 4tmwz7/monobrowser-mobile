@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,12 +83,19 @@ import java.time.format.FormatStyle
 
 /** Text typed in the settings search field: rows whose title / description do not match hide themselves. */
 internal val LocalSettingsQuery = androidx.compose.runtime.compositionLocalOf { "" }
+private val LocalSettingsQueryWords = androidx.compose.runtime.compositionLocalOf<List<String>> { emptyList() }
+
+private fun foldWords(query: String): List<String> =
+    if (query.isBlank()) emptyList() else com.voluene.monobrowser.ui.palette.PaletteEngine.fold(query).split(' ').filter { it.isNotBlank() }
 
 /** Every word of [query] must appear in the title or description (case and accents ignored). Pure. */
-internal fun settingMatches(query: String, title: String, subtitle: String?): Boolean {
-    if (query.isBlank()) return true
+internal fun settingMatches(query: String, title: String, subtitle: String?): Boolean =
+    settingMatchesWords(foldWords(query), title, subtitle)
+
+private fun settingMatchesWords(words: List<String>, title: String, subtitle: String?): Boolean {
+    if (words.isEmpty()) return true
     val haystack = com.voluene.monobrowser.ui.palette.PaletteEngine.fold("$title ${subtitle.orEmpty()}")
-    return com.voluene.monobrowser.ui.palette.PaletteEngine.fold(query).split(' ').filter { it.isNotBlank() }.all { haystack.contains(it) }
+    return words.all { haystack.contains(it) }
 }
 
 internal enum class Page { Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
@@ -218,11 +226,12 @@ internal fun Section(title: String) {
 }
 
 @Composable
-internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val query = LocalSettingsQuery.current
+    val words = LocalSettingsQueryWords.current
     val category = LocalSettingsCategoryLabel.current
     // The category name is searchable too ("sync", "privacy" list that category's rows).
-    if (!settingMatches(query, title, listOfNotNull(subtitle, category).joinToString(" "))) return
+    if (words.isNotEmpty() && !settingMatchesWords(words, title, listOfNotNull(subtitle, category).joinToString(" "))) return
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick).handCursor() else Modifier)
@@ -239,7 +248,10 @@ internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolea
                 Text(subtitle, color = scheme.onBackground.copy(alpha = if (enabled) 0.65f else 0.35f), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
-        trailing()
+        if (trailing != null) {
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
     }
     HairLine()
 }
@@ -323,11 +335,12 @@ private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) ->
                     CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category), selected = category == selected) { open(category) }
                 }
             } else {
-                androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query) {
+                val words = remember(query) { foldWords(query) }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query, LocalSettingsQueryWords provides words) {
                     SettingsStructure.categories.forEach { category ->
                         val title = categoryTitle(category)
                         val summary = categorySummary(category)
-                        if (settingMatches(query, title, null)) CategoryRow(title, summary, categoryIcon(category)) { open(category) }
+                        if (settingMatchesWords(words, title, null)) CategoryRow(title, summary, categoryIcon(category)) { open(category) }
                     }
                     SettingsStructure.categories.forEach { category ->
                         androidx.compose.runtime.CompositionLocalProvider(LocalSettingsCategoryLabel provides categoryTitle(category)) {
@@ -410,10 +423,15 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             AppSettings.IDENTITY_MAX_PROFILES.map { it to stringResource(R.string.settings_identity_count, it) }, settings.identityMaxProfiles,
             { c -> update { it.copy(identityMaxProfiles = c) } }, dismiss,
         )
-        "identityClearAll" -> ConfirmDialog(
-            stringResource(R.string.settings_identity_clear_all), stringResource(R.string.settings_identity_clear_all_hint, env.manager.identityProfileCount()),
-            stringResource(R.string.settings_remove), { env.manager.clearAllIdentities() }, dismiss,
-        )
+        "identityClearAll" -> {
+            val count by androidx.compose.runtime.produceState<Int?>(null, env.manager) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { env.manager.identityProfileCount() }
+            }
+            ConfirmDialog(
+                stringResource(R.string.settings_identity_clear_all), stringResource(R.string.settings_identity_clear_all_hint, count ?: 0),
+                stringResource(R.string.settings_remove), { env.manager.clearAllIdentities() }, dismiss,
+            )
+        }
         "mode" -> ChoiceDialog(stringResource(R.string.settings_mode), names.modes.toList(), settings.themeMode, { c -> update { it.copy(themeMode = c) } }, dismiss)
         "pageMode" -> ChoiceDialog(stringResource(R.string.settings_page_theme), names.modes.toList(), settings.pageThemeMode, { c -> update { it.copy(pageThemeMode = c) } }, dismiss)
         "customUrl" -> TextInputDialog(

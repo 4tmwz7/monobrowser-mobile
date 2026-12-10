@@ -17,14 +17,32 @@ import java.util.Locale
  */
 object LocaleHelper {
     @Volatile private var cached: AppLanguage? = null
+    /** Settings decoded early during pre-33 `attachBaseContext`, consumed once by `TabManager` to avoid parsing twice. */
+    @Volatile private var preloadedSettings: com.voluene.monobrowser.settings.AppSettings? = null
+    @Volatile private var preloadedExisted = false
 
     /**
      * Language saved in `settings.json`, read synchronously (tiny file) because it is needed before any UI. Read once per
      * process (the Application and every Activity ask for it before their first frame); [remember] keeps it current.
      */
-    fun savedLanguage(context: Context): AppLanguage = cached
-        ?: (runCatching { SettingsCodec.decode(File(context.filesDir, "settings.json").readText())?.language }.getOrNull()
-            ?: AppLanguage.SYSTEM).also { cached = it }
+    fun savedLanguage(context: Context): AppLanguage = cached ?: run {
+        val file = File(context.filesDir, "settings.json")
+        val decoded = if (file.isFile) runCatching { SettingsCodec.decode(file.readText()) }.getOrNull() else null
+        if (decoded != null) {
+            preloadedSettings = decoded
+            preloadedExisted = true
+        }
+        (decoded?.language ?: AppLanguage.SYSTEM).also { cached = it }
+    }
+
+    /** Consumes the [AppSettings] already decoded by [savedLanguage] on pre-33, avoiding a duplicate disk read & JSON parse. */
+    fun consumePreloadedSettings(): Pair<com.voluene.monobrowser.settings.AppSettings, Boolean>? {
+        val s = preloadedSettings ?: return null
+        val existed = preloadedExisted
+        preloadedSettings = null
+        preloadedExisted = false
+        return s to existed
+    }
 
     /** The user picked [language]: the next [savedLanguage] / [wrap] must not wait for settings.json to be written. */
     fun remember(language: AppLanguage) {

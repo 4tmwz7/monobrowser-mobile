@@ -85,11 +85,18 @@ internal class IdentityController(
     /** Profiles that could not be deleted yet (still in use); tried again at the next pruning. */
     private val pendingDelete = HashSet<String>()
 
+    private val pruneRunnable = Runnable { prune() }
+
     init {
         pool.profileChooser = ::profileFor
         pool.profileListener = ::onProfileUsed
         // Old profiles go a while after the start (not while the first pages load).
-        core.mainHandler.postDelayed(::prune, PRUNE_DELAY_MS)
+        core.mainHandler.postDelayed(pruneRunnable, PRUNE_DELAY_MS)
+    }
+
+    /** Cancels pending startup callbacks when the ViewModel clears. */
+    fun close() {
+        core.mainHandler.removeCallbacks(pruneRunnable)
     }
 
     // ---- Which profile a WebView is made on ----
@@ -367,7 +374,9 @@ internal class IdentityController(
     /** Deletes the profiles unused for too long and the least recently used ones over the limit; nothing in use. */
     fun prune() {
         if (!supported) return
+        if (!core.settings.siteIsolation && store.data.profiles.isEmpty() && pendingDelete.isEmpty()) return
         val existing = ProfileData.siteProfileNames()
+        if (existing.isEmpty() && store.data.profiles.isEmpty()) return
         val now = System.currentTimeMillis()
         store.update { it.keeping(existing).adopting(existing, now) }
         val settings = core.settings

@@ -6,8 +6,11 @@ import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * The dialogs a page asks for: JS alert / confirm / prompt, the "Open in app" question and the camera / microphone /
@@ -25,9 +28,17 @@ internal class DialogController(private val core: TabCore) {
         { text -> runCatching { kotlinx.serialization.json.Json.decodeFromString<Map<String, Boolean>>(text) }.getOrNull() },
         { map -> kotlinx.serialization.json.Json.encodeToString(map) },
         core.scope,
+        loadInBackground = true,
     )
-    private val sitePermissions = SitePermissionStore(sitePermissionFile.value) { map -> sitePermissionFile.update { map } }
+    private val sitePermissions = SitePermissionStore(emptyMap()) { map -> sitePermissionFile.update { map } }
     private val privateSitePermissions = SitePermissionStore()
+
+    init {
+        core.scope.launch {
+            val loaded = sitePermissionFile.state.drop(1).first()
+            sitePermissions.seed(loaded)
+        }
+    }
 
     fun add(factory: (Long) -> PageDialog) {
         val dialog = factory(nextDialogId++)

@@ -1,6 +1,9 @@
 package com.voluene.monobrowser.adblock
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Host helpers shared by the exception list and the blocker. Port of desktop `adblock-exceptions.ts`. */
 object HostUtils {
@@ -51,11 +54,32 @@ object HostUtils {
  * Persisted as `{"hosts":["a.com","b.org"]}` (same shape as desktop). Thread-safe.
  * [file] may be null for a purely in-memory store (tests).
  */
-class AdblockExceptions(private val file: File?) {
-    private val initial: Set<String> = file?.let(::readFile).orEmpty()
+class AdblockExceptions(
+    private val file: File?,
+    private val scope: CoroutineScope? = null,
+    loadInBackground: Boolean = false,
+) {
+    private val initial: Set<String> = if (file != null && (!loadInBackground || scope == null)) readFile(file) else emptySet()
     @Volatile private var hosts: Set<String> = initial
     private val lock = Any()
+    private var mutated = false
+    private val lookupCache = ConcurrentHashMap<String, Boolean>()
     private val _hostsFlow = kotlinx.coroutines.flow.MutableStateFlow(initial.toList().sorted())
+
+    init {
+        if (file != null && loadInBackground && scope != null) {
+            scope.launch {
+                val disk = readFile(file)
+                if (disk.isEmpty()) return@launch
+                synchronized(lock) {
+                    if (mutated) return@synchronized
+                    hosts = disk
+                    lookupCache.clear()
+                    _hostsFlow.value = disk.sorted()
+                }
+            }
+        }
+    }
 
     /** Observable sorted list (settings screen, menu toggle label). */
     val hostsFlow: kotlinx.coroutines.flow.StateFlow<List<String>> = _hostsFlow
@@ -66,15 +90,20 @@ class AdblockExceptions(private val file: File?) {
     fun contains(hostOrUrl: String?): Boolean {
         val set = hosts
         if (set.isEmpty() || hostOrUrl == null) return false
-        return HostUtils.isHostExcepted(HostUtils.hostOfUrl(hostOrUrl) ?: hostOrUrl, set)
+        lookupCache[hostOrUrl]?.let { return it }
+        val result = HostUtils.isHostExcepted(HostUtils.hostOfUrl(hostOrUrl) ?: hostOrUrl, set)
+        if (lookupCache.size >= MAX_LOOKUP_CACHE) lookupCache.clear()
+        lookupCache[hostOrUrl] = result
+        return result
     }
 
     /** Returns false when [hostOrUrl] is not a valid host. */
     fun add(hostOrUrl: String): Boolean {
         val host = HostUtils.normalizeHost(hostOrUrl) ?: return false
         synchronized(lock) {
+            mutated = true
             hosts = hosts + host
-            save()
+            saveLocked()
         }
         return true
     }
@@ -83,8 +112,9 @@ class AdblockExceptions(private val file: File?) {
     fun remove(hostOrUrl: String): Boolean {
         val host = HostUtils.normalizeHost(hostOrUrl) ?: return false
         synchronized(lock) {
+            mutated = true
             hosts = hosts - host
-            save()
+            saveLocked()
         }
         return true
     }
@@ -96,8 +126,9 @@ class AdblockExceptions(private val file: File?) {
     fun importAll(incoming: Collection<String>, replace: Boolean) {
         val valid = incoming.mapNotNull { HostUtils.normalizeHost(it) }.toSet()
         synchronized(lock) {
+            mutated = true
             hosts = if (replace) valid else hosts + valid
-            save()
+            saveLocked()
         }
     }
 
@@ -105,9 +136,10 @@ class AdblockExceptions(private val file: File?) {
     fun toggle(hostOrUrl: String): Boolean? {
         val host = HostUtils.normalizeHost(hostOrUrl) ?: return null
         synchronized(lock) {
+            mutated = true
             val nowExcepted = host !in hosts
             hosts = if (nowExcepted) hosts + host else hosts - host
-            save()
+            saveLocked()
             return nowExcepted
         }
     }
@@ -120,6 +152,7 @@ class AdblockExceptions(private val file: File?) {
     fun toggleSite(hostOrUrl: String): Boolean? {
         val host = HostUtils.normalizeHost(HostUtils.hostOfUrl(hostOrUrl) ?: hostOrUrl) ?: return null
         synchronized(lock) {
+            mutated = true
             var candidate: String? = host
             var matching: String? = null
             while (candidate != null) {
@@ -128,20 +161,31 @@ class AdblockExceptions(private val file: File?) {
                 candidate = if (dot < 0) null else candidate.substring(dot + 1)
             }
             hosts = if (matching != null) hosts - matching else hosts + host
-            save()
+            saveLocked()
             return matching == null
         }
     }
 
-    private fun save() {
-        _hostsFlow.value = hosts.sorted()
+    private fun saveLocked() {
+        val snapshot = hosts
+        lookupCache.clear()
+        _hostsFlow.value = snapshot.sorted()
         val f = file ?: return
+        val text = serialize(snapshot)
+        if (scope != null) {
+            scope.launch { writeFile(f, text) }
+        } else {
+            writeFile(f, text)
+        }
+    }
+
+    private fun writeFile(f: File, text: String) {
         try {
             f.parentFile?.mkdirs()
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(serialize(hosts))
+            tmp.writeText(text)
             if (!tmp.renameTo(f)) {
-                f.writeText(serialize(hosts))
+                f.writeText(text)
                 tmp.delete()
             }
         } catch (_: Exception) {
@@ -150,6 +194,7 @@ class AdblockExceptions(private val file: File?) {
     }
 
     companion object {
+        private const val MAX_LOOKUP_CACHE = 256
         fun serialize(hosts: Collection<String>): String =
             hosts.sorted().joinToString(",", prefix = "{\"hosts\":[", postfix = "]}") { "\"$it\"" }
 

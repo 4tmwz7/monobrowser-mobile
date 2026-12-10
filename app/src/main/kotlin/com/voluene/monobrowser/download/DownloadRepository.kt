@@ -38,6 +38,7 @@ class DownloadRepository(context: Context) {
     // Null when the Downloads system app is disabled (debloated ROMs): downloads then fail with a toast, not a crash.
     private val manager = this.context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
     private val idsFile = File(this.context.filesDir, "downloads.json")
+    private val cacheKey = idsFile.absolutePath
 
     /** Enqueues an http(s) download; returns (id, file name). */
     fun enqueue(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookie: String?, referer: String?): Pair<Long, String> {
@@ -89,10 +90,18 @@ class DownloadRepository(context: Context) {
         }.getOrNull()
     }
 
-    fun items(): List<DownloadItem> {
-        val ids = readIds()
+    fun items(): List<DownloadItem> = queryIds(readIds())
+
+    /** Looks up a single tracked download without querying unrelated history entries. */
+    fun item(id: Long): DownloadItem? = if (id in readIds()) queryIds(listOf(id)).firstOrNull() else null
+
+    /** Monotonic counter bumped whenever the tracked download id list changes in this process. */
+    fun idsVersion(): Long = synchronized(cacheLock) { idsCaches[cacheKey]?.version ?: 0L }
+
+    /** Queries the system DownloadManager for [ids] only, preserving their order. */
+    fun queryIds(ids: List<Long>): List<DownloadItem> {
         if (ids.isEmpty()) return emptyList()
-        val byId = HashMap<Long, DownloadItem>()
+        val byId = HashMap<Long, DownloadItem>(ids.size)
         val manager = manager ?: return emptyList()
         manager.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { c ->
             val idCol = c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
@@ -181,11 +190,33 @@ class DownloadRepository(context: Context) {
         return uri.takeIf { readable }
     }
 
-    private fun readIds(): List<Long> = runCatching {
-        Json.decodeFromString(ListSerializer(Long.serializer()), idsFile.readText())
-    }.getOrDefault(emptyList())
+    private fun readIds(): List<Long> = synchronized(cacheLock) {
+        val exists = idsFile.exists()
+        val mtime = if (exists) idsFile.lastModified() else -1L
+        val length = if (exists) idsFile.length() else -1L
+        val cached = idsCaches[cacheKey]
+        if (cached != null && cached.mtime == mtime && cached.length == length) return cached.ids
+        val decoded = if (!exists) emptyList() else runCatching {
+            Json.decodeFromString(ListSerializer(Long.serializer()), idsFile.readText())
+        }.getOrDefault(emptyList())
+        idsCaches[cacheKey] = IdsCache(mtime, length, decoded, nextVersion++)
+        decoded
+    }
 
-    private fun writeIds(ids: List<Long>) {
-        runCatching { writeTextAtomically(idsFile, Json.encodeToString(ListSerializer(Long.serializer()), ids.distinct().take(200))) }
+    private fun writeIds(ids: List<Long>) = synchronized(cacheLock) {
+        val trimmed = ids.distinct().take(200)
+        val ok = runCatching { writeTextAtomically(idsFile, Json.encodeToString(ListSerializer(Long.serializer()), trimmed)) }.isSuccess
+        if (ok) {
+            idsCaches[cacheKey] = IdsCache(idsFile.lastModified(), idsFile.length(), trimmed, nextVersion++)
+        } else {
+            idsCaches.remove(cacheKey)
+        }
+    }
+
+    private companion object {
+        class IdsCache(val mtime: Long, val length: Long, val ids: List<Long>, val version: Long)
+        val cacheLock = Any()
+        val idsCaches = HashMap<String, IdsCache>()
+        var nextVersion = 1L
     }
 }

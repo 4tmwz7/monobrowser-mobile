@@ -94,13 +94,19 @@ fun BookmarksScreen(
     var folderId by remember { mutableStateOf(initialFolderId) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     // A folder that no longer exists (deleted) falls back to the top level.
-    val current = BookmarkOps.folder(data, folderId)
+    val current = remember(data, folderId) { BookmarkOps.folder(data, folderId) }
     val effectiveFolder = current?.id
     BackHandler(enabled = effectiveFolder != null) { folderId = current?.parentId }
 
-    val folders = BookmarkOps.childFolders(data, effectiveFolder)
-    val items = BookmarkOps.childBookmarks(data, effectiveFolder)
-    val pathLabel = BookmarkOps.path(data, effectiveFolder).joinToString(" / ")
+    val folders = remember(data, effectiveFolder) { BookmarkOps.childFolders(data, effectiveFolder) }
+    val items = remember(data, effectiveFolder) { BookmarkOps.childBookmarks(data, effectiveFolder) }
+    val pathLabel = remember(data, effectiveFolder) { BookmarkOps.path(data, effectiveFolder).joinToString(" / ") }
+    val childCounts = remember(data) {
+        val counts = HashMap<Long, Int>(data.folders.size)
+        for (b in data.bookmarks) b.folderId?.let { counts[it] = (counts[it] ?: 0) + 1 }
+        for (f in data.folders) f.parentId?.let { counts[it] = (counts[it] ?: 0) + 1 }
+        counts
+    }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -115,7 +121,7 @@ fun BookmarksScreen(
                     scope.launch {
                         val text = withContext(Dispatchers.IO) { readText(context, uri) }
                         if (text == null) { toast(context.getString(R.string.bookmarks_import_failed)); return@launch }
-                        onImport(text).onSuccess {
+                        withContext(Dispatchers.Default) { onImport(text) }.onSuccess {
                             toast(context.getString(R.string.bookmarks_import_done, it.added, it.skipped))
                         }.onFailure { toast(context.getString(R.string.bookmarks_import_failed)) }
                     }
@@ -140,8 +146,8 @@ fun BookmarksScreen(
             )
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
-            items(folders, key = { "f${it.id}" }) { f ->
-                val count = BookmarkOps.childBookmarks(data, f.id).size + BookmarkOps.childFolders(data, f.id).size
+            items(folders, key = { "f${it.id}" }, contentType = { "folder" }) { f ->
+                val count = childCounts[f.id] ?: 0
                 Row(
                     Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.FolderMenu(f) }).clickable { folderId = f.id }.handCursor().padding(start = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -157,7 +163,7 @@ fun BookmarksScreen(
                 }
                 HairLine()
             }
-            items(items, key = { "b${it.id}" }) { b ->
+            items(items, key = { "b${it.id}" }, contentType = { "bookmark" }) { b ->
                 Row(
                     Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.BookmarkMenu(b) }, onMiddle = { onOpen(b.url, true) }).clickable { onOpen(b.url, false) }.handCursor().padding(start = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -190,8 +196,8 @@ fun BookmarksScreen(
                 val name = if (json) "monobrowser-bookmarks.json" else "monobrowser-bookmarks.html"
                 host()?.createDocument(name, if (json) "application/json" else "text/html") { uri ->
                     if (uri == null) return@createDocument
-                    val text = onExport(json)
                     scope.launch {
+                        val text = withContext(Dispatchers.Default) { onExport(json) }
                         val ok = withContext(Dispatchers.IO) { writeText(context, uri, text) }
                         toast(context.getString(if (ok) R.string.bookmarks_export_done else R.string.bookmarks_export_failed))
                     }

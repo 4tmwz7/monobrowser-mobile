@@ -109,11 +109,15 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
                 color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(16.dp),
             )
         }
+        val today = remember { LocalDate.now() }
+        val dateFormat = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL) }
+        val timeFormat = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+        val zone = remember { ZoneId.systemDefault() }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             groups.forEach { group ->
-                item(key = "day-${group.day}") { DayHeader(group) }
-                items(group.entries, key = { it.id }) { entry ->
-                    HistoryRow(entry, onClick = { onOpen(entry.url) }, onDelete = { change { history.delete(entry.id) } })
+                item(key = "day-${group.day}", contentType = "header") { DayHeader(group, today, dateFormat) }
+                items(group.entries, key = { it.id }, contentType = { "entry" }) { entry ->
+                    HistoryRow(entry, timeFormat, zone, onClick = { onOpen(entry.url) }, onDelete = { change { history.delete(entry.id) } })
                 }
             }
         }
@@ -135,13 +139,12 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
 }
 
 @Composable
-private fun DayHeader(group: HistoryDay) {
+private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeFormatter) {
     val scheme = MaterialTheme.colorScheme
-    val today = LocalDate.now()
     val label = when (group.day) {
         today -> stringResource(R.string.history_today)
         today.minusDays(1) -> stringResource(R.string.history_yesterday)
-        else -> group.day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+        else -> remember(group.day, dateFormat) { group.day.format(dateFormat) }
     }
     Text(
         label.uppercase(),
@@ -151,10 +154,10 @@ private fun DayHeader(group: HistoryDay) {
 }
 
 @Composable
-private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(entry: HistoryEntry, timeFormat: DateTimeFormatter, zone: ZoneId, onClick: () -> Unit, onDelete: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val time = remember(entry.visitedAt) {
-        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(Instant.ofEpochMilli(entry.visitedAt).atZone(ZoneId.systemDefault()))
+    val time = remember(entry.visitedAt, timeFormat, zone) {
+        timeFormat.format(Instant.ofEpochMilli(entry.visitedAt).atZone(zone))
     }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).handCursor().padding(start = 16.dp),

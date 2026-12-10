@@ -1,5 +1,28 @@
-# Baseline profile: ahead-of-time compile MonoBrowser's own code at install time (profileinstaller applies it),
-# so startup, the first menu / palette / tab grid and scrolling do not wait for the JIT. The app is small, so the
-# whole package is listed; library profiles (Compose, AndroidX) are merged in by the build.
-HSPLcom/voluene/monobrowser/**->**(**)**
-Lcom/voluene/monobrowser/**;
+# Baseline profile: ahead-of-time compile startup and hot interactive paths (keeping cold features like
+# CameraX QR scanning, Tink/Noise handoff, ML Kit AI, backup, onboarding and theme editor out of the startup app image).
+HSPLcom/voluene/monobrowser/MonoApp*->**(**)**
+Lcom/voluene/monobrowser/MonoApp*;
+HSPLcom/voluene/monobrowser/MainActivity*->**(**)**
+Lcom/voluene/monobrowser/MainActivity*;
+HSPLcom/voluene/monobrowser/browser/**->**(**)**
+Lcom/voluene/monobrowser/browser/**;
+HSPLcom/voluene/monobrowser/adblock/**->**(**)**
+Lcom/voluene/monobrowser/adblock/**;
+HSPLcom/voluene/monobrowser/settings/**->**(**)**
+Lcom/voluene/monobrowser/settings/**;
+HSPLcom/voluene/monobrowser/data/**->**(**)**
+Lcom/voluene/monobrowser/data/**;
+HSPLcom/voluene/monobrowser/util/**->**(**)**
+Lcom/voluene/monobrowser/util/**;
+HPLcom/voluene/monobrowser/ui/theme/**->**(**)**
+Lcom/voluene/monobrowser/ui/theme/**;
+HPLcom/voluene/monobrowser/ui/common/**->**(**)**
+Lcom/voluene/monobrowser/ui/common/**;
+HPLcom/voluene/monobrowser/ui/browser/**->**(**)**
+Lcom/voluene/monobrowser/ui/browser/**;
+HPLcom/voluene/monobrowser/ui/start/**->**(**)**
+Lcom/voluene/monobrowser/ui/start/**;
+HPLcom/voluene/monobrowser/ui/tabs/**->**(**)**
+Lcom/voluene/monobrowser/ui/tabs/**;
+HPLcom/voluene/monobrowser/ui/palette/**->**(**)**
+Lcom/voluene/monobrowser/ui/palette/**;

@@ -27,8 +27,13 @@ object SiteCostOps {
     const val MAX_HOSTS_PER_DAY = 150
     const val MAX_HOST_LENGTH = 100
 
+    /** Rejects blank, overlong and Chromium internal error-page hosts (`chrome-error://chromewebdata/`). */
+    fun isValidHost(host: String): Boolean =
+        host.isNotEmpty() && host.length <= MAX_HOST_LENGTH &&
+            !host.equals("chromewebdata", ignoreCase = true) && !host.equals("null", ignoreCase = true)
+
     fun add(days: Map<String, Map<String, CostCounters>>, day: String, host: String, delta: CostCounters): Map<String, Map<String, CostCounters>> {
-        if (delta.isEmpty || host.isEmpty() || host.length > MAX_HOST_LENGTH) return days
+        if (delta.isEmpty || !isValidHost(host)) return days
         val hosts = days[day].orEmpty()
         return days + (day to capHosts(hosts + (host to (hosts[host] ?: CostCounters.EMPTY) + delta)))
     }
@@ -57,7 +62,7 @@ object SiteCostOps {
     fun sanitize(file: SiteCostFile, today: LocalDate): Map<String, Map<String, CostCounters>> =
         prune(
             file.days.mapValues { (_, hosts) ->
-                capHosts(hosts.filter { (h, c) -> h.isNotEmpty() && h.length <= MAX_HOST_LENGTH && !c.isEmpty }.mapValues { (_, c) -> nonNegative(c) })
+                capHosts(hosts.filter { (h, c) -> isValidHost(h) && !c.isEmpty }.mapValues { (_, c) -> nonNegative(c) })
             },
             today,
         )
@@ -85,8 +90,17 @@ object SiteCostOps {
     }
 
     /** Counters of one [host] over the last [spanDays] days. */
-    fun siteTotal(days: Map<String, Map<String, CostCounters>>, today: LocalDate, spanDays: Int, host: String): CostCounters =
-        top(days, today, spanDays, Int.MAX_VALUE).firstOrNull { it.host == host }?.counters ?: CostCounters.EMPTY
+    fun siteTotal(days: Map<String, Map<String, CostCounters>>, today: LocalDate, spanDays: Int, host: String): CostCounters {
+        val first = today.minusDays(spanDays - 1L)
+        var sum = CostCounters.EMPTY
+        for ((day, hosts) in days) {
+            val c = hosts[host] ?: continue
+            val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: continue
+            if (date.isBefore(first) || date.isAfter(today)) continue
+            sum += c
+        }
+        return sum
+    }
 }
 
 /**
@@ -102,7 +116,8 @@ class SiteCostStore(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val lock = Any()
-    private var days: Map<String, Map<String, CostCounters>> = emptyMap()
+    private val days = HashMap<String, HashMap<String, CostCounters>>()
+    private var lastPrunedDay: LocalDate? = null
     private var dirty = false
     private var saveQueued = false
     private var resetDone = false
@@ -114,10 +129,21 @@ class SiteCostStore(
     private fun today(): LocalDate = Instant.ofEpochMilli(clock()).atZone(zone()).toLocalDate()
 
     fun add(host: String, delta: CostCounters) {
-        if (delta.isEmpty) return
+        if (delta.isEmpty || !SiteCostOps.isValidHost(host)) return
+        scope.launch { addOnLane(host, delta) }
+    }
+
+    private fun addOnLane(host: String, delta: CostCounters) {
         val queue = synchronized(lock) {
             val today = today()
-            days = SiteCostOps.add(SiteCostOps.prune(days, today), today.toString(), host, delta)
+            if (lastPrunedDay != today) {
+                pruneInPlace(today)
+                lastPrunedDay = today
+            }
+            val dayKey = today.toString()
+            val hosts = days.getOrPut(dayKey) { HashMap() }
+            hosts[host] = (hosts[host] ?: CostCounters.EMPTY) + delta
+            if (hosts.size > SiteCostOps.MAX_HOSTS_PER_DAY) capHostsInPlace(hosts)
             dirty = true
             (!saveQueued).also { saveQueued = true }
         }
@@ -125,6 +151,33 @@ class SiteCostStore(
             delay(SAVE_DELAY_MS)
             save()
         }
+    }
+
+    private fun pruneInPlace(today: LocalDate) {
+        val oldest = today.minusDays(SiteCostOps.KEEP_DAYS - 1L)
+        val latest = today.plusDays(1)
+        val it = days.entries.iterator()
+        while (it.hasNext()) {
+            val (day, hosts) = it.next()
+            val date = runCatching { LocalDate.parse(day) }.getOrNull()
+            if (date == null || date.isBefore(oldest) || date.isAfter(latest) || hosts.isEmpty()) it.remove()
+        }
+    }
+
+    private fun capHostsInPlace(hosts: HashMap<String, CostCounters>) {
+        val keep = hosts.entries.sortedByDescending { CostModel.energy(it.value).total }.take(SiteCostOps.MAX_HOSTS_PER_DAY)
+        hosts.clear()
+        for ((k, v) in keep) hosts[k] = v
+    }
+
+    private fun snapshotLocked(today: LocalDate): Map<String, Map<String, CostCounters>> {
+        if (lastPrunedDay != today) {
+            pruneInPlace(today)
+            lastPrunedDay = today
+        }
+        val out = LinkedHashMap<String, Map<String, CostCounters>>(days.size)
+        for ((day, hosts) in days) out[day] = HashMap(hosts)
+        return out
     }
 
     /** The busiest sites of the last [spanDays] days. */
@@ -141,19 +194,22 @@ class SiteCostStore(
     fun reset() {
         synchronized(lock) {
             resetDone = true
-            days = emptyMap()
+            days.clear()
+            lastPrunedDay = null
             dirty = false
         }
         scope.launch { runCatching { file.delete() } }
     }
 
     private fun save() {
-        val text = synchronized(lock) {
+        val snapshot = synchronized(lock) {
             saveQueued = false
             if (!dirty) return
             dirty = false
-            JSON.encodeToString(SiteCostFile.serializer(), SiteCostFile(days = SiteCostOps.prune(days, today())))
+            snapshotLocked(today())
         }
+        // JSON serialization runs outside `lock` so readers never stall behind encoding.
+        val text = JSON.encodeToString(SiteCostFile.serializer(), SiteCostFile(days = snapshot))
         runCatching { writeBytesAtomically(file, text.toByteArray(), sync = false) }.onFailure { synchronized(lock) { dirty = true } }
     }
 
@@ -161,7 +217,11 @@ class SiteCostStore(
         val stored = runCatching { JSON.decodeFromString(SiteCostFile.serializer(), file.readText()) }.getOrNull() ?: return
         synchronized(lock) {
             if (resetDone) return
-            days = SiteCostOps.merge(SiteCostOps.sanitize(stored, today()), days)
+            val today = today()
+            val merged = SiteCostOps.merge(SiteCostOps.sanitize(stored, today), days)
+            days.clear()
+            for ((day, hosts) in merged) days[day] = HashMap(hosts)
+            lastPrunedDay = today
         }
     }
 

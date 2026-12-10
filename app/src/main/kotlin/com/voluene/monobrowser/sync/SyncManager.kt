@@ -54,8 +54,20 @@ class SyncManager(
     private val mutex = Mutex()
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
+    @Volatile private var localDirty = false
 
     val enabled: Boolean get() = uri().isNotBlank()
+
+    /** Marks local synced data as edited so the next background transition pushes without waiting for `minGapMs`. */
+    fun markLocalDirty() {
+        localDirty = true
+    }
+
+    /** On foreground: pull (rate-limited). On background: push immediately only when local synced data actually changed. */
+    fun onAppVisible(visible: Boolean) {
+        if (visible) sync(force = false)
+        else if (localDirty) sync(force = true)
+    }
 
     /** Syncs unless one ran in the last [minGapMs] (app start / leave), or now when [force]. */
     fun sync(force: Boolean = false, minGapMs: Long = 30_000) {
@@ -93,9 +105,13 @@ class SyncManager(
         val newBase = HashMap<String, Map<String, String>>()
         val newRemote = HashMap(remote.collections)
         var remoteChanged = false
+        var anyLocalChanged = false
         for (source in sources) {
             val merged = SyncMerge.merge(base[source.name].orEmpty(), source.read(), remote.collections[source.name].orEmpty(), now)
-            if (merged.localChanged) source.apply(merged.local)
+            if (merged.localChanged) {
+                anyLocalChanged = true
+                source.apply(merged.local)
+            }
             if (merged.remoteChanged) remoteChanged = true
             newRemote[source.name] = merged.remote
             newBase[source.name] = merged.local
@@ -108,7 +124,10 @@ class SyncManager(
             val stream = runCatching { resolver.openOutputStream(target, "wt") }.getOrNull() ?: resolver.openOutputStream(target, "w")
             stream?.use { it.write(out.toByteArray(Charsets.UTF_8)) } ?: throw java.io.IOException("cannot write")
         }
-        writeTextAtomically(baseFile, SyncCodec.encodeBase(newBase))
+        if (remoteChanged || anyLocalChanged || !baseFile.isFile || newBase != base) {
+            writeTextAtomically(baseFile, SyncCodec.encodeBase(newBase))
+        }
+        localDirty = false
         return writer
     }
 

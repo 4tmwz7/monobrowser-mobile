@@ -16,10 +16,11 @@ import com.voluene.monobrowser.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Running downloads in one ongoing notification with a progress bar and the percentage. On Android 16+ it is a
@@ -34,6 +35,8 @@ class DownloadProgressService : Service() {
     private var foreground = false
     /** startForeground was refused: the service is stopping. */
     private var refused = false
+    private var lastSummary: DownloadProgress.Summary? = null
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -48,11 +51,27 @@ class DownloadProgressService : Service() {
             },
         )
         scope.launch {
+            var lastIdsVersion = -1L
+            var knownActiveIds = emptyList<Long>()
             while (isActive) {
-                val active = withContext(Dispatchers.IO) { runCatching { repository.items().filter { it.isActive } }.getOrDefault(emptyList()) }
+                val active = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val version = repository.idsVersion()
+                        val list = if (knownActiveIds.isNotEmpty() && version == lastIdsVersion && version != 0L) {
+                            repository.queryIds(knownActiveIds)
+                        } else {
+                            val all = repository.items()
+                            lastIdsVersion = repository.idsVersion()
+                            all
+                        }
+                        list.filter { it.isActive }
+                    }.getOrDefault(emptyList())
+                }
                 if (active.isEmpty()) break
+                knownActiveIds = active.map { it.id }
                 show(DownloadProgress.summary(active))
-                delay(POLL_MS)
+                val interval = if (active.all { it.status == DownloadStatus.PAUSED }) PAUSED_POLL_MS else POLL_MS
+                withTimeoutOrNull(interval) { wake.receive() }
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -62,7 +81,12 @@ class DownloadProgressService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             val ids = intent.getLongArrayExtra(EXTRA_IDS) ?: longArrayOf()
-            scope.launch(Dispatchers.IO) { ids.forEach { runCatching { repository.cancel(it) } } }
+            scope.launch(Dispatchers.IO) {
+                ids.forEach { runCatching { repository.cancel(it) } }
+                wake.trySend(Unit)
+            }
+        } else {
+            wake.trySend(Unit)
         }
         // Foreground right away (the first poll has not run yet).
         if (!foreground) show(DownloadProgress.Summary("", 0, 0, -1, emptyList()))
@@ -71,6 +95,8 @@ class DownloadProgressService : Service() {
 
     private fun show(summary: DownloadProgress.Summary) {
         if (refused) return
+        if (foreground && summary == lastSummary) return
+        lastSummary = summary
         val title = when {
             summary.ids.size > 1 -> getString(R.string.downloads_count, summary.ids.size)
             summary.title.isNotBlank() -> summary.title
@@ -130,6 +156,7 @@ class DownloadProgressService : Service() {
         private const val CHANNEL = "downloads_live"
         private const val NOTIFICATION_ID = 43
         private const val POLL_MS = 1_000L
+        private const val PAUSED_POLL_MS = 10_000L
         private const val ACTION_CANCEL = "com.voluene.monobrowser.download.CANCEL"
         private const val EXTRA_IDS = "ids"
 

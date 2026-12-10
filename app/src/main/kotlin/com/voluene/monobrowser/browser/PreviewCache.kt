@@ -33,6 +33,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
     val thumbnails: StateFlow<Map<Long, ImageBitmap>> = _thumbnails.asStateFlow()
 
     /** Sharper previews for the page swipe (memory only, newest [MAX_PAGE_PREVIEWS] recently active tabs). */
+    private val previewLru = LinkedHashMap<Long, ImageBitmap>()
     private val _previews = MutableStateFlow<Map<Long, ImageBitmap>>(emptyMap())
     val previews: StateFlow<Map<Long, ImageBitmap>> = _previews.asStateFlow()
 
@@ -138,41 +139,39 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
     /** Like [storeThumbnail] for the sharper swipe previews (hard limit [MAX_PAGE_PREVIEWS]). */
     private fun storePreview(id: Long, bitmap: Bitmap) {
         if (core.tabs.value.none { it.id == id }) return
-        _previews.update { old ->
-            val next = LinkedHashMap(old)
-            next.remove(id)
-            next[id] = bitmap.asImageBitmap()
-            while (next.size > MAX_PAGE_PREVIEWS) {
-                val eldest = next.keys.firstOrNull { it != protectedPreviewId } ?: break
-                next.remove(eldest)
-            }
-            next
+        previewLru.remove(id)
+        previewLru[id] = bitmap.asImageBitmap()
+        while (previewLru.size > MAX_PAGE_PREVIEWS) {
+            val eldest = previewLru.keys.firstOrNull { it != protectedPreviewId } ?: break
+            previewLru.remove(eldest)
         }
+        _previews.value = LinkedHashMap(previewLru)
     }
 
-    /** Keeps a tab's sharper preview among the newest: the swipe previews follow the recently active tabs. */
+    /**
+     * Keeps a tab's sharper preview among the newest: the swipe previews follow the recently active tabs.
+     * Mutates [previewLru] directly (MutableStateFlow compares maps by AbstractMap.equals, which ignores order).
+     */
     fun touch(id: Long) {
-        val bitmap = _previews.value[id] ?: return
-        _previews.update { old ->
-            val value = old[id] ?: return@update old
-            LinkedHashMap(old).apply { remove(id); put(id, value) }
-        }
+        val value = previewLru.remove(id) ?: return
+        previewLru[id] = value
     }
 
     /** A closed tab's previews go (and its copy-throttle entry). */
     fun remove(id: Long) {
         _thumbnails.update { it - id }
-        _previews.update { it - id }
+        if (previewLru.remove(id) != null) _previews.value = LinkedHashMap(previewLru)
         capturedAt.remove(id)
     }
 
     /** The last private tab closed: no preview of a tab that is gone stays among the swipe previews. */
     fun keepPreviewsOf(ids: Set<Long>) {
-        _previews.update { it.filterKeys(ids::contains) }
+        if (previewLru.keys.retainAll(ids)) _previews.value = LinkedHashMap(previewLru)
     }
 
     /** Memory is short (a mild trim): the sharper previews go. */
     fun dropPreviews() {
+        previewLru.clear()
         _previews.value = emptyMap()
         capturedAt.clear()
     }
@@ -181,6 +180,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
     fun clear() {
         capturedAt.clear()
         _thumbnails.value = emptyMap()
+        previewLru.clear()
         _previews.value = emptyMap()
     }
 

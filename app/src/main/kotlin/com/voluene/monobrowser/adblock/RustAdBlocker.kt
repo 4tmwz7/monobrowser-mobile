@@ -87,7 +87,7 @@ class RustAdBlocker internal constructor(
         if (!url.startsWith("http", ignoreCase = true) && !url.startsWith("ws", ignoreCase = true)) return BlockDecision.Allow
         if (exceptions.contains(sourceUrl)) return BlockDecision.Allow
         val decision = try {
-            NativeVerdict.parse(e.check(url, sourceUrl.orEmpty(), ResourceTypes.engineName(resourceType)))
+            NativeVerdict.parse(e.check(url, sourceUrl.orEmpty(), resourceType))
         } catch (t: Throwable) {
             Log.e(NativeAdblock.TAG, "check failed", t)
             BlockDecision.Allow
@@ -101,6 +101,19 @@ class RustAdBlocker internal constructor(
     }
 
     override fun isEnabledFor(host: String?): Boolean = enabled && !exceptions.contains(host)
+
+    override fun isActiveFor(sourceUrl: String?): Boolean = enabled && engine != null && !exceptions.contains(sourceUrl)
+
+    internal fun cosmeticStart(pageUrl: String): String {
+        if (!isEnabledFor(pageUrl)) return ""
+        val e = engine ?: return ""
+        return try {
+            e.cosmeticStart(pageUrl)
+        } catch (t: Throwable) {
+            Log.e(NativeAdblock.TAG, "cosmetic start failed", t)
+            ""
+        }
+    }
 
     override fun cosmeticCss(pageUrl: String): String? {
         if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl))) return null
@@ -142,11 +155,21 @@ class RustAdBlocker internal constructor(
 
     /** Exposed to page JS as `window.MonoAdblock`; pure functions of the page URL, no side effects. */
     private inner class Bridge(private val webView: java.lang.ref.WeakReference<WebView>) {
+        /** Single-pass document-start payload (`""` when disabled/excepted/not ready). */
+        @JavascriptInterface
+        fun cosmeticStart(pageUrl: String?): String {
+            val pack = pageUrl?.let { this@RustAdBlocker.cosmeticStart(it) }.orEmpty()
+            if (pack.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) {
+                Log.d(NativeAdblock.TAG, "cosmeticStart ${pack.length} chars for $pageUrl")
+            }
+            return pack
+        }
+
         /** Scriptlets for a page / frame URL; the document-start script runs them before any page script. */
         @JavascriptInterface
         fun injectedScript(pageUrl: String?): String {
             val js = pageUrl?.let { this@RustAdBlocker.injectedScript(it) }.orEmpty()
-            if (js.isNotEmpty()) Log.d(NativeAdblock.TAG, "scriptlets ${js.length} chars for $pageUrl")
+            if (js.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "scriptlets ${js.length} chars for $pageUrl")
             return js
         }
 
@@ -168,17 +191,17 @@ class RustAdBlocker internal constructor(
         @JavascriptInterface
         fun cosmeticCss(pageUrl: String?): String {
             val css = pageUrl?.let { this@RustAdBlocker.cosmeticCss(it) }.orEmpty()
-            if (css.isNotEmpty()) Log.d(NativeAdblock.TAG, "cosmetic css ${css.length} chars for $pageUrl")
+            if (css.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "cosmetic css ${css.length} chars for $pageUrl")
             return css
         }
 
         @JavascriptInterface
         fun genericCss(pageUrl: String?, classes: String?, ids: String?): String {
-            if (pageUrl == null || !isEnabledFor(HostUtils.hostOfUrl(pageUrl))) return ""
+            if (pageUrl == null || !isEnabledFor(pageUrl)) return ""
             val e = engine ?: return ""
             return try {
                 e.genericCss(pageUrl, classes.orEmpty().take(MAX_BRIDGE_ARG), ids.orEmpty().take(MAX_BRIDGE_ARG)).also {
-                    if (it.isNotEmpty()) Log.d(NativeAdblock.TAG, "generic css ${it.length} chars for $pageUrl")
+                    if (it.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "generic css ${it.length} chars for $pageUrl")
                 }
             } catch (t: Throwable) {
                 Log.e(NativeAdblock.TAG, "generic cosmetic failed", t)
@@ -199,9 +222,13 @@ object Adblock {
     /** The initial values only matter for the first call (they must be known before the list updater starts). */
     fun get(context: Context, wifiOnlyUpdates: Boolean = false, enabled: Boolean = true, customLists: List<String> = emptyList()): RustAdBlocker =
         instance ?: synchronized(this) {
-            instance ?: RustAdBlocker(
-                File(context.applicationContext.filesDir, "adblock"), AndroidNetworkGate(context), wifiOnlyUpdates, enabled, customLists,
-            ).also {
+            instance ?: run {
+                val app = context.applicationContext
+                val dir = File(app.filesDir, "adblock")
+                val scope = (app as? com.voluene.monobrowser.MonoApp)?.persistScope
+                val exceptions = AdblockExceptions(File(dir, "exceptions.json"), scope = scope, loadInBackground = scope != null)
+                RustAdBlocker(dir, AndroidNetworkGate(app), wifiOnlyUpdates, enabled, customLists, exceptions)
+            }.also {
                 instance = it
                 it.start()
             }

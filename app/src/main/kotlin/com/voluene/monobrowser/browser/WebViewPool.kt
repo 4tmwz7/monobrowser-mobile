@@ -223,6 +223,17 @@ internal class WebViewPool(
         SleepPolicy.pickVictims(live, maxLive).forEach(::sleep)
     }
 
+    /** Tabs whose WebView state changed since their last [saveTabState]; untouched tabs are skipped on `flush()`. */
+    private val dirtyStates = HashSet<Long>()
+
+    fun markStateDirty(id: Long) {
+        dirtyStates += id
+    }
+
+    fun saveTabStateIfDirty(id: Long, webView: WebView) {
+        if (id in dirtyStates) saveTabState(id, webView)
+    }
+
     /**
      * `WebView.saveState` and flattening it run on the main thread (a WebView call, then a memory copy; the Bundle is
      * never handed to another thread), the file write (no fsync, it is a cache) on the blob lane: a tab switch never
@@ -230,6 +241,7 @@ internal class WebViewPool(
      */
     fun saveTabState(id: Long, webView: WebView) {
         if (restoring[id] === webView) return // its saved state has not even been applied yet: keep it
+        dirtyStates.remove(id)
         val bytes = WebViewState.capture(webView)
         staleStates.remove(id)
         if (bytes == null) {

@@ -5,9 +5,44 @@ use adblock::filters::cosmetic::CosmeticFilterAction;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use adblock::Engine;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
+
+const COSMETIC_CACHE_CAP: usize = 64;
+
+/// Cached per-URL cosmetic metadata used by `generic_css` without re-invoking
+/// `Engine::url_cosmetic_resources` (which acquires `Blocker`'s global regex mutex and allocates
+/// full selector sets + scriptlets on every call).
+struct CosmeticMeta {
+    generichide: bool,
+    exceptions: HashSet<String>,
+}
+
+/// Everything a frame needs at document start, computed in a single `url_cosmetic_resources` pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CosmeticStart {
+    pub generichide: bool,
+    pub injected_script: String,
+    pub css: String,
+}
+
+impl CosmeticStart {
+    /// Compact wire format for JNI / WebView JS bridge: `"<0|1>:<utf16_script_len>:<script><css>"`.
+    /// UTF-16 code unit count matches JavaScript `String.prototype.slice`.
+    pub fn encode(&self) -> String {
+        let g = if self.generichide { '1' } else { '0' };
+        let script_u16_len = self.injected_script.encode_utf16().count();
+        let mut out = String::with_capacity(self.injected_script.len() + self.css.len() + 16);
+        use std::fmt::Write as _;
+        let _ = write!(out, "{g}:{script_u16_len}:");
+        out.push_str(&self.injected_script);
+        out.push_str(&self.css);
+        out
+    }
+}
 
 /// MonoBrowser's own fixes, appended to the downloaded lists whenever an engine is built. Bump
 /// `FilterLists.SET_VERSION` (Kotlin) after changing this: it names the serialized engine cache.
@@ -37,6 +72,7 @@ pub enum Verdict {
 
 pub struct MonoEngine {
     engine: Engine,
+    cosmetic_cache: RwLock<VecDeque<(String, Arc<CosmeticMeta>)>>,
 }
 
 fn new_engine(set: FilterSet) -> Engine {
@@ -45,24 +81,41 @@ fn new_engine(set: FilterSet) -> Engine {
     engine
 }
 
+fn cache_key(page_url: &str) -> &str {
+    page_url.split('#').next().unwrap_or(page_url)
+}
+
 impl MonoEngine {
-    /// Builds an engine from raw filter list texts (EasyList / uBlock syntax).
-    pub fn from_list_texts<I: IntoIterator<Item = String>>(lists: I) -> Self {
-        Self { engine: new_engine(add_lists(lists)) }
+    fn wrap(engine: Engine) -> Self {
+        Self { engine, cosmetic_cache: RwLock::new(VecDeque::with_capacity(COSMETIC_CACHE_CAP)) }
     }
 
-    /// Builds an engine from list files. Unreadable files are skipped; returns the engine and the
-    /// number of lists that were actually loaded.
+    /// Builds an engine from raw filter list texts (EasyList / uBlock syntax).
+    pub fn from_list_texts<I: IntoIterator<Item = String>>(lists: I) -> Self {
+        Self::wrap(new_engine(add_lists(lists)))
+    }
+
+    /// Builds an engine from list files, streaming one file at a time into `FilterSet` so raw list
+    /// texts are never all held in memory at once. Unreadable files are skipped; returns the engine
+    /// and the number of lists that were actually loaded.
     pub fn from_files<P: AsRef<Path>>(paths: &[P]) -> (Self, usize) {
-        let mut texts = Vec::new();
+        let mut set = FilterSet::new(false);
+        let mut loaded = 0usize;
         for path in paths {
             match fs::read(path.as_ref()) {
-                Ok(bytes) => texts.push(String::from_utf8_lossy(&bytes).into_owned()),
+                Ok(bytes) => {
+                    let text = match String::from_utf8(bytes) {
+                        Ok(s) => s,
+                        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+                    };
+                    set.add_filter_list(text, ParseOptions::default());
+                    loaded += 1;
+                }
                 Err(e) => log::warn!("skipping list {}: {e}", path.as_ref().display()),
             }
         }
-        let loaded = texts.len();
-        (Self { engine: new_engine(add_lists(texts)) }, loaded)
+        set.add_filter_list(BUILTIN_RULES.to_string(), ParseOptions::default());
+        (Self::wrap(new_engine(set)), loaded)
     }
 
     /// Serializes to `path` atomically (temp file + rename).
@@ -83,7 +136,23 @@ impl MonoEngine {
         engine.deserialize(&data).map_err(|e| format!("{e:?}"))?;
         // Resources are not part of the serialized form.
         engine.use_resources(crate::resources::bundled());
-        Ok(Self { engine })
+        Ok(Self::wrap(engine))
+    }
+
+    fn cache_get(&self, key: &str) -> Option<Arc<CosmeticMeta>> {
+        let guard = self.cosmetic_cache.read().ok()?;
+        guard.iter().rev().find(|(k, _)| k == key).map(|(_, v)| Arc::clone(v))
+    }
+
+    fn cache_put(&self, key: &str, meta: Arc<CosmeticMeta>) {
+        if let Ok(mut guard) = self.cosmetic_cache.write() {
+            if let Some(pos) = guard.iter().position(|(k, _)| k == key) {
+                guard.remove(pos);
+            } else if guard.len() >= COSMETIC_CACHE_CAP {
+                guard.pop_front();
+            }
+            guard.push_back((key.to_owned(), meta));
+        }
     }
 
     /// True when the request should be blocked (or redirected). `@@` exceptions and `$important` are
@@ -107,6 +176,18 @@ impl MonoEngine {
         }
     }
 
+    /// Single-pass document-start cosmetic payload (scriptlets + hostname CSS + generichide flag),
+    /// populating the per-URL cache so subsequent `generic_css` batches avoid `url_cosmetic_resources`.
+    pub fn cosmetic_start(&self, page_url: &str) -> CosmeticStart {
+        let res = self.engine.url_cosmetic_resources(page_url);
+        let mut css = selectors_to_css(res.hide_selectors.iter().map(String::as_str));
+        css.push_str(&style_actions_to_css(res.procedural_actions.iter().map(String::as_str)));
+        let generichide = res.generichide;
+        let injected_script = res.injected_script;
+        self.cache_put(cache_key(page_url), Arc::new(CosmeticMeta { generichide, exceptions: res.exceptions }));
+        CosmeticStart { generichide, injected_script, css }
+    }
+
     /// The scriptlets (`##+js(...)`) for a page (or frame) URL as one JavaScript source ("" when none).
     /// Not wrapped: the caller runs it inside a function so its helper functions stay out of the page.
     pub fn injected_script(&self, page_url: &str) -> String {
@@ -116,25 +197,34 @@ impl MonoEngine {
     /// Hostname-specific cosmetic CSS: one `display:none` rule per selector so a single invalid
     /// selector cannot invalidate the others, followed by the `:style()` rules that are plain CSS.
     pub fn cosmetic_css(&self, page_url: &str) -> String {
-        let res = self.engine.url_cosmetic_resources(page_url);
-        let mut css = selectors_to_css(res.hide_selectors.iter().map(String::as_str));
-        css.push_str(&style_actions_to_css(res.procedural_actions.iter().map(String::as_str)));
-        css
+        self.cosmetic_start(page_url).css
     }
 
     /// Generic (class/id based) cosmetic CSS for the classes and ids found on a page.
-    pub fn generic_css(&self, page_url: &str, classes: &[String], ids: &[String]) -> String {
-        let res = self.engine.url_cosmetic_resources(page_url);
-        if res.generichide {
+    /// Uses cached `(generichide, exceptions)` when available to avoid re-running
+    /// `url_cosmetic_resources` and contending on the blocker's regex mutex.
+    pub fn generic_css(&self, page_url: &str, classes: &[&str], ids: &[&str]) -> String {
+        let key = cache_key(page_url);
+        let meta = match self.cache_get(key) {
+            Some(m) => m,
+            None => {
+                let res = self.engine.url_cosmetic_resources(page_url);
+                let m = Arc::new(CosmeticMeta { generichide: res.generichide, exceptions: res.exceptions });
+                self.cache_put(key, Arc::clone(&m));
+                m
+            }
+        };
+        if meta.generichide {
             return String::new();
         }
-        let selectors = self.engine.hidden_class_id_selectors(classes, ids, &res.exceptions);
+        let selectors = self.engine.hidden_class_id_selectors(classes, ids, &meta.exceptions);
         selectors_to_css(selectors.iter().map(String::as_str))
     }
 }
 
 fn selectors_to_css<'a>(selectors: impl Iterator<Item = &'a str>) -> String {
-    let mut css = String::new();
+    let (lower, _) = selectors.size_hint();
+    let mut css = String::with_capacity(lower.saturating_mul(40));
     for s in selectors {
         if !safe_selector(s) {
             continue;
@@ -167,6 +257,9 @@ fn is_procedural(selector: &str) -> bool {
 fn style_actions_to_css<'a>(filters: impl Iterator<Item = &'a str>) -> String {
     let mut css = String::new();
     for json in filters {
+        if !json.contains("\"style\"") {
+            continue;
+        }
         let Ok(filter) = serde_json::from_str::<ProceduralOrActionFilter>(json) else { continue };
         if !matches!(filter.action, Some(CosmeticFilterAction::Style(_))) {
             continue;
@@ -293,9 +386,47 @@ example.com##.ad-banner
     #[test]
     fn generic_class_selectors() {
         let e = engine();
-        let css = e.generic_css("https://other.org/", &["sponsored".into(), "x".into()], &[]);
+        let css = e.generic_css("https://other.org/", &["sponsored", "x"], &[]);
         assert!(css.contains(".sponsored{display:none!important}"), "{css}");
-        assert!(e.generic_css("https://other.org/", &["x".into()], &[]).is_empty());
+        assert!(e.generic_css("https://other.org/", &["x"], &[]).is_empty());
+    }
+
+    #[test]
+    fn cosmetic_start_combines_script_css_generichide_and_populates_cache() {
+        let rules = "\
+example.com##.ad-box
+example.com##+js(set-constant, x, true)
+##.generic-ad
+@@||clean.example.com^$generichide
+clean.example.com##.site-specific
+";
+        let e = MonoEngine::from_list_texts([rules.to_string()]);
+        let start = e.cosmetic_start("https://example.com/page#frag");
+        assert!(!start.generichide);
+        assert!(start.injected_script.contains("setConstant(\"x\", \"true\")"));
+        assert!(start.css.contains(".ad-box{display:none!important}"));
+        let encoded = start.encode();
+        assert!(encoded.starts_with("0:"));
+        // Cache populated by cosmetic_start is reused by generic_css (ignoring fragment).
+        let generic = e.generic_css("https://example.com/page#other", &["generic-ad"], &[]);
+        assert!(generic.contains(".generic-ad{display:none!important}"), "{generic}");
+
+        let gh = e.cosmetic_start("https://clean.example.com/");
+        assert!(gh.generichide);
+        assert!(gh.css.contains(".site-specific{display:none!important}"));
+        assert!(gh.encode().starts_with("1:"));
+        assert!(e.generic_css("https://clean.example.com/", &["generic-ad"], &[]).is_empty());
+    }
+
+    #[test]
+    fn cosmetic_start_encode_uses_utf16_script_length() {
+        let start = CosmeticStart {
+            generichide: false,
+            injected_script: "/* — 😀 */".to_string(), // 1+1+1+1+1+2+1+1+1 = 10 UTF-16 units (not 13 UTF-8 bytes)
+            css: ".a{display:none!important}\n".to_string(),
+        };
+        let encoded = start.encode();
+        assert!(encoded.starts_with("0:10:/* — 😀 */.a{"), "{encoded}");
     }
 
     #[test]

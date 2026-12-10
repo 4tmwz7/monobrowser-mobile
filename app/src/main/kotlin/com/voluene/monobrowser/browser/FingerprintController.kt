@@ -4,6 +4,8 @@ import android.webkit.WebView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -15,13 +17,21 @@ import java.io.File
  */
 internal class FingerprintController(
     private val core: TabCore,
-    secretFile: File,
+    private val secretFile: File,
     private val identity: () -> IdentityResolver,
 ) {
     private class Registration(val key: String, val handler: ScriptHandler)
 
     private val registrations = java.util.IdentityHashMap<WebView, Registration>()
-    private val secret: ByteArray by lazy { FingerprintSecret.load(secretFile) }
+    @Volatile private var loadedSecret: ByteArray? = null
+    private val secret: ByteArray
+        get() = loadedSecret ?: FingerprintSecret.load(secretFile).also { loadedSecret = it }
+
+    init {
+        core.scope.launch(Dispatchers.IO) {
+            if (loadedSecret == null) loadedSecret = FingerprintSecret.load(secretFile)
+        }
+    }
 
     /** The WebView can run the script before the page's own (without this the feature is unavailable). */
     val supported: Boolean get() = WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)

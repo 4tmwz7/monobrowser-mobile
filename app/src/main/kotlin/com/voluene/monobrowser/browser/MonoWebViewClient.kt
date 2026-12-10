@@ -103,35 +103,29 @@ class MonoWebViewClient(
     }
 
     /**
-     * URLs blocked in the current page load (cleared when the next page starts, or when history reports another site:
-     * back / forward from the cache starts no page): a repeat counts once and skips the engine.
+     * URLs blocked or redirected in the current page load (cleared when the next page starts, or when history reports
+     * another site: back / forward from the cache starts no page): a repeat counts once and skips the engine.
      */
     private val blockedUrls = com.voluene.monobrowser.adblock.BlockedUrlSet()
-
-    /** The part of [blockedUrls] that was answered with a `$redirect` resource: a repeat must get the resource again. */
-    private val redirectedUrls = com.voluene.monobrowser.adblock.BlockedUrlSet()
     private var blockedHost: String? = null
 
     private fun clearBlocked() {
         blockedUrls.clear()
-        redirectedUrls.clear()
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (request.isForMainFrame) return null
+        val pageUrl = sourceUrl
+        if (request.isForMainFrame || !adBlocker.isActiveFor(pageUrl)) return null
         val url = request.url.toString()
         val type = ResourceTypes.guess(false, request.url.path, request.requestHeaders.orEmpty())
-        // Already blocked in this load (a script retrying its blocked request in a loop): answered again without the
-        // JNI call into the engine, and not counted again. The live switches still win: blocking turned off, or the
-        // page's site excepted, since the first block lets the request through. A redirected URL asks the engine again
-        // (the answer carries the resource).
-        if (blockedUrls.contains(url, type) && !redirectedUrls.contains(url, type)) {
-            return if (adBlocker.isEnabledFor(sourceUrl)) blockedResponse() else null
+        // Already blocked/redirected in this load (a script retrying in a loop): answered again without the JNI call
+        // into the engine, and not counted again.
+        blockedUrls.get(url, type)?.let { cached ->
+            return if (cached is BlockDecision.Redirect) redirectResponse(cached) else blockedResponse()
         }
-        val decision = adBlocker.decide(url, sourceUrl, type)
+        val decision = adBlocker.decide(url, pageUrl, type)
         if (decision is BlockDecision.Allow) return null
-        if (decision is BlockDecision.Redirect) redirectedUrls.add(url, type)
-        if (blockedUrls.add(url, type)) {
+        if (blockedUrls.record(url, type, decision)) {
             blockStats?.record(type)
             events.onBlocked(tabId)
         }

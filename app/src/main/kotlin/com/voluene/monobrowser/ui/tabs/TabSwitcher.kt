@@ -168,8 +168,11 @@ fun TabSwitcher(
     // "Cost": the most expensive tab first (by the battery it has used so far); the order of the list stays untouched.
     var sortByCost by remember { mutableStateOf(false) }
     val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
-    val shown = remember(tabs, query, sortByCost, costs) {
-        val matching = tabs.filter { tabMatches(it, query) }
+    val matching = remember(tabs, query) {
+        val words = splitQueryWords(query)
+        if (words.isEmpty()) tabs else tabs.filter { tabMatchesWords(it, words) }
+    }
+    val shown = remember(matching, sortByCost, if (sortByCost) costs else Unit) {
         if (sortByCost) matching.sortedByDescending { costs.tabs[it.id]?.totalMah ?: -1.0 } else matching
     }
     val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
@@ -439,13 +442,17 @@ private const val REORDER_SCROLL_DP_PER_S = 900
 private const val FILTER_MIN_TABS = 6
 private val WORD_BREAK = Regex("\\s+")
 
-/** Tab list filter: every word of [query] must appear in the title or the URL (accents ignored). */
-internal fun tabMatches(tab: Tab, query: String): Boolean {
-    val words = PaletteEngine.fold(query).split(WORD_BREAK).filter { it.isNotEmpty() }
+private fun splitQueryWords(query: String): List<String> =
+    if (query.isBlank()) emptyList() else PaletteEngine.fold(query).split(WORD_BREAK).filter { it.isNotEmpty() }
+
+private fun tabMatchesWords(tab: Tab, words: List<String>): Boolean {
     if (words.isEmpty()) return true
     val haystack = PaletteEngine.fold("${tab.title} ${tab.url}")
     return words.all { haystack.contains(it) }
 }
+
+/** Tab list filter: every word of [query] must appear in the title or the URL (accents ignored). */
+internal fun tabMatches(tab: Tab, query: String): Boolean = tabMatchesWords(tab, splitQueryWords(query))
 
 /**
  * Swipe sideways to close: the row follows the finger; released past a quarter of its width (see [SwipeDismiss]) or
@@ -474,15 +481,19 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
             }
         }
         Box(
-            Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }
-                .graphicsLayer { alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) * 0.6f }
+            Modifier.graphicsLayer {
+                translationX = offset.value
+                alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) * 0.6f
+            }
                 .pointerInput(density) {
                     val tracker = VelocityTracker()
                     var dragged = 0f
                     var armed = false
+                    var settleJob: kotlinx.coroutines.Job? = null
                     // Touch and pen only: a mouse drag on a card reorders it (the card's close button and middle click close).
                     detectTouchHorizontalDrag(
                         onDragStart = {
+                            settleJob?.cancel()
                             tracker.resetTracking()
                             dragged = offset.value
                             armed = false
@@ -490,7 +501,7 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
                         onDragEnd = {
                             val velocity = tracker.calculateVelocity().x
                             val w = width.toFloat()
-                            scope.launch {
+                            settleJob = scope.launch {
                                 val from = offset.value
                                 if (confirm && SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
                                     // Protected (pinned): back in place, then the question.
@@ -507,7 +518,7 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
                                 }
                             }
                         },
-                        onDragCancel = { scope.launch { offset.animateTo(0f, spring()) } },
+                        onDragCancel = { settleJob = scope.launch { offset.animateTo(0f, spring()) } },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
                             // Tracked in the row's own travel, not in local coordinates (the row moves under the finger).
@@ -516,7 +527,7 @@ private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier 
                             val nowArmed = SwipeDismiss.isArmed(dragged, width.toFloat(), density)
                             if (nowArmed && !armed) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                             armed = nowArmed
-                            scope.launch { offset.snapTo(dragged) }
+                            scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) { offset.snapTo(dragged) }
                         },
                     )
                 },

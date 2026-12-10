@@ -181,46 +181,69 @@ object BookmarkOps {
     fun folderChoices(data: BookmarkData, exclude: Set<Long> = emptySet()): List<Pair<BookmarkFolder, String>> =
         data.folders.filter { it.id !in exclude }.map { it to path(data, it.id).joinToString(" / ") }.sortedBy { it.second.lowercase() }
 
-    /** Folder id for a path, creating missing folders. */
-    private fun ensurePath(data: BookmarkData, names: List<String>): Pair<BookmarkData, Long?> {
-        var current = data
-        var parent: Long? = null
-        for (raw in names) {
-            val name = cleanName(raw)
-            if (name.isEmpty()) continue
-            val existing = current.folders.firstOrNull { it.parentId == parent && it.name == name }
-            if (existing != null) {
-                parent = existing.id
-            } else {
-                val (next, id) = addFolder(current, name, parent)
-                current = next
-                parent = id
-            }
-        }
-        return current to parent
-    }
-
-    /** Merges imported entries; entries with a non-http(s) URL or already present (same URL + folder) are skipped. */
+    /** Merges imported entries in O(N); entries with a non-http(s) URL or already present (same URL + folder) are skipped. */
     fun importInto(data: BookmarkData, entries: List<PortableBookmark>, now: Long = 0): ImportResult {
-        var current = data
+        val folders = ArrayList(data.folders)
+        val bookmarks = ArrayList(data.bookmarks)
+        val folderIndex = HashMap<Pair<Long?, String>, Long>(folders.size * 2)
+        for (f in folders) folderIndex[f.parentId to f.name] = f.id
+        val existingKeys = HashSet<Pair<Long?, String>>(bookmarks.size * 2)
+        for (b in bookmarks) existingKeys.add(b.folderId to b.url)
+        var nextId = data.nextId
         var added = 0
         var skipped = 0
         for (entry in entries) {
             val url = entry.url.trim()
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) { skipped++; continue }
-            val (withFolders, folderId) = ensurePath(current, entry.folder)
+            var parent: Long? = null
+            for (raw in entry.folder) {
+                val name = cleanName(raw)
+                if (name.isEmpty()) continue
+                val key = parent to name
+                val existingId = folderIndex[key]
+                if (existingId != null) {
+                    parent = existingId
+                } else {
+                    val id = nextId++
+                    folders.add(BookmarkFolder(id, name, parent))
+                    folderIndex[key] = id
+                    parent = id
+                }
+            }
+            if (!existingKeys.add(parent to url)) {
+                skipped++
+                continue
+            }
             val created = BookmarksIo.parseIso(entry.createdAt) ?: now
-            val next = addBookmark(withFolders, url, entry.title.ifBlank { url }, folderId, created)
-            if (next === withFolders) { current = withFolders; skipped++ } else { current = next; added++ }
+            bookmarks.add(Bookmark(nextId++, url, cleanName(entry.title.ifBlank { url }), parent, created))
+            added++
         }
-        return ImportResult(current, added, skipped)
+        return ImportResult(data.copy(nextId = nextId, folders = folders, bookmarks = bookmarks), added, skipped)
     }
 
     fun toPortable(data: BookmarkData): List<PortableBookmark> {
+        val folderById = data.folders.associateBy { it.id }
+        val pathCache = HashMap<Long?, List<String>>(folderById.size + 1)
+        val sortKeyCache = HashMap<Long?, String>(folderById.size + 1)
+        pathCache[null] = emptyList()
+        sortKeyCache[null] = ""
+        fun cachedPath(folderId: Long?): List<String> = pathCache.getOrPut(folderId) {
+            val names = ArrayList<String>()
+            var current = folderId?.let(folderById::get)
+            var guard = 0
+            while (current != null && guard++ < 64) {
+                names.add(0, current.name)
+                current = current.parentId?.let(folderById::get)
+            }
+            names
+        }
+        fun sortKey(folderId: Long?): String = sortKeyCache.getOrPut(folderId) {
+            cachedPath(folderId).joinToString("/").lowercase()
+        }
         // Folder order: top-level bookmarks first, then by folder path, keeping insertion order inside a folder.
-        val ordered = data.bookmarks.sortedWith(compareBy({ path(data, it.folderId).isNotEmpty() }, { path(data, it.folderId).joinToString("/").lowercase() }))
+        val ordered = data.bookmarks.sortedWith(compareBy({ cachedPath(it.folderId).isNotEmpty() }, { sortKey(it.folderId) }))
         return ordered.map {
-            PortableBookmark(it.url, it.title, if (it.createdAt > 0) BookmarksIo.formatIso(it.createdAt) else null, path(data, it.folderId))
+            PortableBookmark(it.url, it.title, if (it.createdAt > 0) BookmarksIo.formatIso(it.createdAt) else null, cachedPath(it.folderId))
         }
     }
 }

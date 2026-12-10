@@ -2,9 +2,11 @@ package com.voluene.monobrowser.settings
 
 import com.voluene.monobrowser.adblock.HostUtils
 import com.voluene.monobrowser.util.writeTextAtomically
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -41,14 +43,33 @@ object PageThemes {
  * Private tabs read the persisted entries but never write: their changes live in an in-memory overlay that only
  * private tabs see ([privateState]) and that [clearPrivate] drops once the last private tab is gone.
  */
-class SiteThemes(private val file: File?) {
+class SiteThemes(
+    private val file: File?,
+    private val scope: CoroutineScope? = null,
+    loadInBackground: Boolean = false,
+) {
     private val lock = Any()
-    private var persisted: Map<String, SiteTheme> = file?.let(::readFile).orEmpty()
+    private var persisted: Map<String, SiteTheme> = if (file != null && (!loadInBackground || scope == null)) readFile(file) else emptyMap()
+    private var mutated = false
     /** Overlay of private tabs: a value replaces the stored entry, null hides it. */
     private var overlay: Map<String, SiteTheme?> = emptyMap()
 
     private val _state = MutableStateFlow(persisted.toSortedMap())
     private val _privateState = MutableStateFlow<Map<String, SiteTheme>>(persisted.toSortedMap())
+
+    init {
+        if (file != null && loadInBackground && scope != null) {
+            scope.launch {
+                val disk = readFile(file)
+                if (disk.isEmpty()) return@launch
+                synchronized(lock) {
+                    if (mutated) return@synchronized
+                    persisted = disk
+                    publish()
+                }
+            }
+        }
+    }
 
     /** Persisted overrides (normal tabs, settings list). */
     val state: StateFlow<Map<String, SiteTheme>> = _state.asStateFlow()
@@ -72,8 +93,9 @@ class SiteThemes(private val file: File?) {
             if (forPrivate) {
                 overlay = overlay + (key to theme)
             } else {
+                mutated = true
                 persisted = if (theme == null) persisted - key else persisted + (key to theme)
-                save()
+                saveLocked()
             }
             publish()
         }
@@ -87,8 +109,9 @@ class SiteThemes(private val file: File?) {
     fun importAll(incoming: Map<String, SiteTheme>, replace: Boolean) {
         val valid = incoming.filterKeys { HostUtils.normalizeHost(it) == it }
         synchronized(lock) {
+            mutated = true
             persisted = if (replace) valid else valid.filterKeys { it !in persisted } + persisted
-            save()
+            saveLocked()
             publish()
         }
     }
@@ -113,12 +136,13 @@ class SiteThemes(private val file: File?) {
         _privateState.value = effectivePrivate().toSortedMap()
     }
 
-    private fun save() {
+    private fun saveLocked() {
         val f = file ?: return
-        try {
-            writeTextAtomically(f, serialize(persisted))
-        } catch (_: Exception) {
-            // Best effort: the in-memory map stays authoritative for this process.
+        val text = serialize(persisted)
+        if (scope != null) {
+            scope.launch { runCatching { writeTextAtomically(f, text) } }
+        } else {
+            runCatching { writeTextAtomically(f, text) }
         }
     }
 

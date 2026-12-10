@@ -130,4 +130,21 @@ class BookmarkOpsTest {
         assertEquals(listOf("https://a.example/", "https://b.example/"), BookmarkOps.openAllUrls(data, folder))
         assertEquals(10, BookmarkOps.OPEN_ALL_CONFIRM_OVER)
     }
+
+    @Test fun bulkImportAndToPortableDeduplicateAndPreservePaths() {
+        val entries = (1..200).flatMap { i ->
+            val path = listOf("Group ${i % 10}", "Sub ${i % 4}")
+            val entry = PortableBookmark("https://site$i.example/", "Site $i", null, path)
+            listOf(entry, entry) // duplicate in same folder
+        }
+        val first = BookmarkOps.importInto(BookmarkData(), entries, now = 1000L)
+        assertEquals(200, first.added)
+        assertEquals(200, first.skipped)
+        val portable = BookmarkOps.toPortable(first.data)
+        assertEquals(200, portable.size)
+        assertEquals(listOf("Group 1", "Sub 1"), portable.first { it.url == "https://site1.example/" }.folder)
+        val second = BookmarkOps.importInto(first.data, portable, now = 2000L)
+        assertEquals(0, second.added)
+        assertEquals(200, second.skipped)
+    }
 }

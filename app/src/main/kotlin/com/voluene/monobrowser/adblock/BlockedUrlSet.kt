@@ -16,22 +16,32 @@ import java.util.concurrent.atomic.AtomicInteger
  * hash of the whole URL.
  */
 class BlockedUrlSet(private val cap: Int = DEFAULT_CAP) {
-    private val seen = ConcurrentHashMap.newKeySet<String>()
+    private val seen = ConcurrentHashMap<String, BlockDecision>()
     private val size = AtomicInteger()
 
-    /** True when [url] was already blocked as [type] in this page load (the engine need not be asked again). */
-    fun contains(url: String, type: ResourceType): Boolean = seen.contains(key(url, type))
+    /** Cached decision for ([url], [type]) when already blocked/redirected in this page load; null when unseen. */
+    fun get(url: String, type: ResourceType): BlockDecision? {
+        if (size.get() == 0) return null
+        return seen[key(url, type)]
+    }
 
-    /** Remembers [url]: true when it is new and counted, false for a repeat or when the cap is reached. */
-    fun add(url: String, type: ResourceType): Boolean {
+    /** True when [url] was already blocked as [type] in this page load (the engine need not be asked again). */
+    fun contains(url: String, type: ResourceType): Boolean = get(url, type) != null
+
+    /** Remembers [url] with [decision]: true when it is new and counted, false for a repeat or when the cap is reached. */
+    fun record(url: String, type: ResourceType, decision: BlockDecision): Boolean {
         if (size.get() >= cap) return false
-        if (!seen.add(key(url, type))) return false
+        if (seen.putIfAbsent(key(url, type), decision) != null) return false
         size.incrementAndGet()
         return true
     }
 
+    /** Remembers [url] as [BlockDecision.Block]: true when it is new and counted, false for a repeat or when the cap is reached. */
+    fun add(url: String, type: ResourceType): Boolean = record(url, type, BlockDecision.Block)
+
     /** A new document starts (or the site changed under the same one). */
     fun clear() {
+        if (size.get() == 0) return
         seen.clear()
         size.set(0)
     }

@@ -144,27 +144,62 @@ class HandoffService(private val app: Application) {
     }
 
     private val inbox = Channel<Pair<String, Message>>(Channel.UNLIMITED)
-    private val sender = Executors.newSingleThreadExecutor { r -> Thread(r, "handoff-send").apply { isDaemon = true } }
+    private val senderLazy = lazy { Executors.newSingleThreadExecutor { r -> Thread(r, "handoff-send").apply { isDaemon = true } } }
+    private val sender get() = senderLazy.value
     private val pending = ConcurrentHashMap<String, Pair<String, CompletableDeferred<Message?>>>()
     private var pairDecision: ((Boolean) -> Unit)? = null
     private var offer: PairingOffer? = null
     private var started = false
+    private var appVisible = true
+    private var suspended = false
+    private var suspendJob: Job? = null
 
     // ---- start-up ----
 
-    /** Reads the settings and, when the feature was on, starts it again. Cheap while it is off: no key, no socket. */
+    /**
+     * Reads `handoff/settings.json` directly without touching AndroidKeyStore or spawning threads while the feature
+     * is off (the default). Only constructs [KeystoreSecretBox] and [HandoffManager] when Handoff is enabled.
+     */
     fun start() {
         if (started) return
         started = true
         scope.launch { consumeInbox() }
         scope.launch(Dispatchers.IO) {
             try {
-                val settings = loadStore().loadSettings()
+                val settingsFile = File(File(app.filesDir, "handoff"), "settings.json")
+                val text = runCatching { settingsFile.takeIf { it.isFile }?.readText() }.getOrNull()
+                val settings = HandoffStore.SettingsCodec.decode(text, defaultName())
                 _state.update { it.copy(loaded = true, enabled = false, deviceName = settings.deviceName) }
                 if (settings.enabled) enableInternal(settings)
             } catch (e: Throwable) {
                 Log.w(TAG, "start failed", e)
                 _state.update { it.copy(loaded = true) }
+            }
+        }
+    }
+
+    /**
+     * Suspends mDNS (`MulticastLock`), listening socket and 20 s peer keepalives shortly after the browser moves to
+     * the background (unless a live co-browse session or pairing window is active), resuming when the user returns.
+     */
+    fun onAppVisible(visible: Boolean) {
+        appVisible = visible
+        suspendJob?.cancel()
+        suspendJob = null
+        if (visible) {
+            if (suspended && _state.value.enabled) {
+                suspended = false
+                scope.launch(Dispatchers.IO) {
+                    runCatching { core?.enable() }
+                    refreshPeers()
+                }
+            }
+        } else if (_state.value.enabled && !suspended) {
+            suspendJob = scope.launch {
+                delay(BACKGROUND_SUSPEND_MS)
+                if (appVisible || !_state.value.enabled || active != null || offer != null || pairDecision != null) return@launch
+                suspended = true
+                withContext(Dispatchers.IO) { runCatching { core?.disable() } }
             }
         }
     }
@@ -198,6 +233,9 @@ class HandoffService(private val app: Application) {
     }
 
     private suspend fun enableInternal(settings: HandoffSettings) {
+        suspended = false
+        suspendJob?.cancel()
+        suspendJob = null
         loadStore()
         val m = manager()
         m.enable()
@@ -215,6 +253,9 @@ class HandoffService(private val app: Application) {
     }
 
     suspend fun disable() {
+        suspended = false
+        suspendJob?.cancel()
+        suspendJob = null
         endSession(notifyPeer = true, byPeer = false, lost = false)
         withContext(Dispatchers.IO) {
             val s = loadStore()
@@ -665,6 +706,7 @@ class HandoffService(private val app: Application) {
         const val CAPTURE_TIMEOUT_MS = 3_000L
         const val CHANGE_DEBOUNCE_MS = 250L
         const val POLL_MS = 600L
+        const val BACKGROUND_SUSPEND_MS = 45_000L
         const val MAX_OFFERS = 8
         val MOBILE_INTERFACE = listOf("rmnet", "ccmni", "pdp", "tun", "dummy")
     }

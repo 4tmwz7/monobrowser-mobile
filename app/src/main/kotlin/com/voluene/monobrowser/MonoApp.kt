@@ -22,8 +22,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
 class MonoApp : Application() {
+    private val updaterLazy = lazy { UpdateManager(this) }
+
     /** Self-updater; process-wide so the install result receiver can reach it. */
-    val updater: UpdateManager by lazy { UpdateManager(this) }
+    val updater: UpdateManager by updaterLazy
+
+    /** [updater] if already initialized (avoids constructing UpdateManager before first frame). */
+    val updaterIfStarted: UpdateManager? get() = if (updaterLazy.isInitialized()) updater else null
 
     private val readAloudLazy = lazy { com.voluene.monobrowser.reader.ReadAloud(this) }
 

@@ -49,4 +49,45 @@ class StateFileTest {
         scope.advanceUntilIdle()
         assertEquals("initial", s.value)
     }
+
+    @Test fun unchangedUpdateDoesNotRewriteFile() {
+        val scope = TestScope()
+        var encodes = 0
+        val f = file("same")
+        val s = StateFile(
+            file = f,
+            initial = "initial",
+            decode = { it.takeIf { t -> t.isNotBlank() } },
+            encode = { encodes++; it },
+            scope = scope,
+            dispatcher = StandardTestDispatcher(scope.testScheduler),
+            loadInBackground = false,
+        )
+        s.update { it }
+        scope.advanceUntilIdle()
+        assertEquals(0, encodes)
+        s.update { "changed" }
+        scope.advanceUntilIdle()
+        assertEquals(1, encodes)
+        assertEquals("changed", f.readText())
+    }
+
+    @Test fun preloadedValueSkipsDiskRead() {
+        val scope = TestScope()
+        var decodes = 0
+        val f = file("on-disk")
+        val s = StateFile(
+            file = f,
+            initial = "initial",
+            decode = { decodes++; it },
+            encode = { it },
+            scope = scope,
+            dispatcher = StandardTestDispatcher(scope.testScheduler),
+            loadInBackground = false,
+            preloaded = "preloaded" to true,
+        )
+        assertEquals("preloaded", s.value)
+        assertTrue(s.existed)
+        assertEquals(0, decodes)
+    }
 }

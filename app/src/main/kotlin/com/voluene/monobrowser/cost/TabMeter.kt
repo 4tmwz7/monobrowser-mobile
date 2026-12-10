@@ -132,8 +132,13 @@ class TabMeter(val isPrivate: Boolean) {
     /** The change a report brought (what to add to the site's totals) and where it belongs. */
     data class Change(val delta: CostCounters, val host: String?)
 
-    /** A document's report. [cellular]: the network was cellular; [audible]: the tab played sound. Returns null for a duplicate / too early report. */
-    fun ingest(r: PageReport, nowMs: Long, cellular: Boolean, audible: Boolean): Change? {
+    /**
+     * A document's report. [cellular]: the network was cellular; [audible]: the tab played sound;
+     * [background]: native ground-truth hidden state (when non-null, overrides JS `document.hidden`).
+     * Returns null for a duplicate / too early report.
+     */
+    @Synchronized
+    fun ingest(r: PageReport, nowMs: Long, cellular: Boolean, audible: Boolean, background: Boolean? = null): Change? {
         var last = docs[r.doc]
         if (last != null && r.end == 0 && nowMs - last.seenAt < MIN_GAP_MS) return null
         if (last == null) {
@@ -170,7 +175,7 @@ class TabMeter(val isPrivate: Boolean) {
             // The frames' work happened in the same stretch of time: it counts toward this page's rate.
             val whole = delta + pendingFrameCpu
             pendingFrameCpu = CostCounters.EMPTY
-            average(whole, dt, hidden = r.hidden == 1)
+            average(whole, dt, hidden = background ?: (r.hidden == 1))
         } else if (r.top != 1) {
             pendingFrameCpu += delta
         }
@@ -191,6 +196,7 @@ class TabMeter(val isPrivate: Boolean) {
     }
 
     /** The WebView of the tab is gone (sleep, rebuild): its documents are over; the totals stay. */
+    @Synchronized
     fun released() {
         docs.clear()
         pendingFrameCpu = CostCounters.EMPTY
@@ -201,6 +207,7 @@ class TabMeter(val isPrivate: Boolean) {
     }
 
     /** "Reset": the totals start again (the baselines of the live documents stay, so nothing is counted twice). */
+    @Synchronized
     fun resetTotals() {
         totals = CostCounters.EMPTY
         busyEma.clear()
@@ -208,12 +215,14 @@ class TabMeter(val isPrivate: Boolean) {
     }
 
     /** The tab is on screen: what was learned about it while hidden no longer applies. */
+    @Synchronized
     fun shown() {
         hiddenObservedMs = 0
         hiddenBusyEma.clear()
         hiddenWakesEma.clear()
     }
 
+    @Synchronized
     fun view(slowed: Boolean): TabCostView = TabCostView(
         totals = totals, energy = CostModel.energy(totals), busyFraction = busyEma.value, mahPerHour = rateEma.value,
         intervals = docs.values.sumOf { it.intervals }, slowed = slowed,

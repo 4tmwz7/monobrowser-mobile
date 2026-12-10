@@ -53,12 +53,17 @@ internal class PromptApiBackend {
         }
     }.catch { throw MlKitMapping.wrap(it) }
 
-    suspend fun tokenLimit(): Int? = try {
-        client.getTokenLimit().takeIf { it > 0 }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        null
+    @Volatile private var cachedTokenLimit: Int? = null
+
+    suspend fun tokenLimit(): Int? {
+        cachedTokenLimit?.let { return it }
+        return try {
+            client.getTokenLimit().takeIf { it > 0 }?.also { cachedTokenLimit = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
     }
 
     fun close() {

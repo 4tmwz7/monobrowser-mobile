@@ -166,4 +166,28 @@ class UserscriptInjectorTest {
         assertTrue(js.contains("// trailing comment\n}catch"))
         assertTrue(js.contains("__monoUS_"))
     }
+
+    @Test fun originRulesNarrowConcreteMatchPatterns() {
+        val exact = UserscriptMeta("t", matches = listOf("https://Example.com/watch*"))
+        assertEquals(setOf("https://example.com"), UserscriptInjector.originRules(exact))
+
+        val sub = UserscriptMeta("t", matches = listOf("*://*.example.com/*"))
+        assertEquals(
+            setOf("http://example.com", "http://*.example.com", "https://example.com", "https://*.example.com"),
+            UserscriptInjector.originRules(sub),
+        )
+
+        val port = UserscriptMeta("t", matches = listOf("http://localhost:8080/*"))
+        assertEquals(setOf("http://localhost:8080"), UserscriptInjector.originRules(port))
+    }
+
+    @Test fun originRulesFallBackToWildcardWhenUnsafeToNarrow() {
+        assertEquals(setOf("*"), UserscriptInjector.originRules(UserscriptMeta("t", matches = listOf("<all_urls>"))))
+        assertEquals(setOf("*"), UserscriptInjector.originRules(UserscriptMeta("t", matches = listOf("https://*/*"))))
+        assertEquals(
+            setOf("*"),
+            UserscriptInjector.originRules(UserscriptMeta("t", matches = listOf("https://a.com/*"), includes = listOf("https://b.com/*"))),
+        )
+        assertEquals(emptySet<String>(), UserscriptInjector.originRules(UserscriptMeta("t", matches = listOf("file:///tmp/*"))))
+    }
 }

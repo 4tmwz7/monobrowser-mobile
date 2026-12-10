@@ -51,9 +51,10 @@ class UpdateManager(context: Context) {
         File(this.context.filesDir, "update-state.json"), PersistedUpdate(),
         { runCatching { json.decodeFromString(PersistedUpdate.serializer(), it) }.getOrNull() },
         { json.encodeToString(PersistedUpdate.serializer(), it) }, scope,
+        loadInBackground = true,
     )
 
-    private val _status = MutableStateFlow(UpdateStatus(lastCheckMs = persisted.value.lastCheckMs))
+    private val _status = MutableStateFlow(UpdateStatus())
     val status: StateFlow<UpdateStatus> = _status.asStateFlow()
 
     /** Version whose banner the user dismissed with "Later" (once per version per app run). */
@@ -75,11 +76,12 @@ class UpdateManager(context: Context) {
     fun start(settings: StateFlow<AppSettings>) {
         if (started || !enabled) return
         started = true
-        scope.launch { runCatching { updatesDir.deleteRecursively() } } // leftovers of a previous run / finished install
-        val known = persisted.value.release?.takeIf { Versions.isNewer(it.version, currentVersion) }
-        if (known != null) _status.update { it.copy(phase = UpdatePhase.AVAILABLE, release = known) }
-        else if (persisted.value.lastCheckMs > 0) _status.update { it.copy(phase = UpdatePhase.UP_TO_DATE) } // e.g. just updated
         scope.launch {
+            runCatching { updatesDir.deleteRecursively() } // leftovers of a previous run / finished install
+            val saved = persisted.value
+            val known = saved.release?.takeIf { Versions.isNewer(it.version, currentVersion) }
+            if (known != null) _status.update { it.copy(phase = UpdatePhase.AVAILABLE, release = known, lastCheckMs = saved.lastCheckMs) }
+            else if (saved.lastCheckMs > 0) _status.update { it.copy(phase = UpdatePhase.UP_TO_DATE, lastCheckMs = saved.lastCheckMs) } // e.g. just updated
             delay(UpdateSchedule.initialDelayMs(_status.value.lastCheckMs, System.currentTimeMillis()))
             while (isActive) {
                 if (settings.value.autoUpdateCheck &&

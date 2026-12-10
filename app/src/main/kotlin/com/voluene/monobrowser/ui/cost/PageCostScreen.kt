@@ -40,7 +40,9 @@ import com.voluene.monobrowser.cost.SiteTotal
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.util.UrlUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** How often the open screens refresh the numbers (they are cheap, computed on request). */
@@ -81,13 +83,13 @@ fun PageCostBody(manager: TabManager) {
     var days by remember { mutableIntStateOf(1) }
     val sites by produceState(emptyList<SiteTotal>(), manager, days) {
         while (true) {
-            value = manager.costSites(days, SITES_SHOWN)
+            value = withContext(Dispatchers.IO) { manager.costSites(days, SITES_SHOWN) }
             delay(REFRESH_MS * 2)
         }
     }
     val app by produceState(AppTotals(null, 0), manager) {
         while (true) {
-            value = manager.costAppTotals()
+            value = withContext(Dispatchers.IO) { manager.costAppTotals() }
             delay(REFRESH_MS * 2)
         }
     }
@@ -217,10 +219,10 @@ internal fun CostBar(fraction: Float, modifier: Modifier = Modifier, height: and
 fun PageCostSummary(panelOf: () -> SiteCostPanel) {
     val scheme = MaterialTheme.colorScheme
     val locale = currentLocale()
-    val panel by produceState(panelOf()) {
+    val panel by produceState(SiteCostPanel(null, null, CostModel.DEFAULT_CAPACITY_MAH), panelOf) {
         while (true) {
+            value = withContext(Dispatchers.IO) { panelOf() }
             delay(REFRESH_MS)
-            value = panelOf()
         }
     }
     val view = panel.tab

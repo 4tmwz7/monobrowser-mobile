@@ -113,7 +113,7 @@ internal class MediaController(
         )
         // Stopped while the app is in the background: the page may be hidden from Chromium now (saves battery).
         if (!playing && !appVisible) (core.webViews[tabId] as? MonoWebView)?.applyRealVisibility()
-        if (playing) {
+        if (playing && (current?.playing != true || !com.voluene.monobrowser.WebMediaService.running)) {
             val app = core.app
             // Allowed while the app is in front (the usual case: the user pressed play); otherwise already running.
             runCatching { ContextCompat.startForegroundService(app, android.content.Intent(app, com.voluene.monobrowser.WebMediaService::class.java)) }
@@ -201,6 +201,11 @@ internal class MediaController(
     /** Drops the mute script bookkeeping of a tab. */
     fun forgetMute(id: Long) {
         muteScripts.remove(id)
+    }
+
+    /** Drops any mute script reference pointing at a destroyed WebView (sleep, rebuild, renderer death). */
+    fun forgetWebView(webView: WebView) {
+        muteScripts.entries.removeAll { it.value.first === webView }
     }
 
     // --- Full screen video ---

@@ -75,8 +75,9 @@ function monoHook(obj, prop, onGet, onSet) {
   });
 }
 
-// Runs `fn` now, when the document is parsed and when it finished loading; with `stay` also after every DOM change.
-function monoOnDocument(fn, stay) {
+// Runs `fn` now, when the document is parsed and when it finished loading; with `stay` also after DOM changes
+// (coalesced and optionally restricted to `attrFilter` attributes to avoid re-scanning on unrelated style/data churn).
+function monoOnDocument(fn, stay, attrFilter) {
   var scheduled = false;
   var run = function () {
     scheduled = false;
@@ -86,11 +87,18 @@ function monoOnDocument(fn, stay) {
   document.addEventListener('DOMContentLoaded', run, { once: true });
   window.addEventListener('load', run, { once: true });
   if (!stay) return;
+  var opts = { childList: true, subtree: true };
+  if (attrFilter && attrFilter.length) {
+    opts.attributes = true;
+    opts.attributeFilter = attrFilter;
+  } else if (attrFilter !== false) {
+    opts.attributes = true;
+  }
   new MutationObserver(function () {
     if (scheduled) return;
     scheduled = true;
-    setTimeout(run, 0);
-  }).observe(document, { childList: true, subtree: true, attributes: true });
+    setTimeout(run, 50);
+  }).observe(document, opts);
 }
 
 // Replaces the callback of window[name] with a no-op when its source text and delay match.
@@ -98,20 +106,26 @@ function monoDefuseTimer(name, needle, delay) {
   if (!needle && !delay) return;
   var orig = window[name];
   if (typeof orig !== 'function') return;
-  var matchText = monoMatcher(needle);
-  var delayMatches = function () { return true; };
-  if (delay) {
+  var matchText = needle ? monoMatcher(needle) : null;
+  var delayMatches = null;
+  if (delay && name !== 'requestAnimationFrame') {
     var negate = delay.charAt(0) === '!';
     var wanted = negate ? delay.slice(1) : delay;
     delayMatches = function (d) { return (String(d) === wanted) !== negate; };
   }
   window[name] = new Proxy(orig, {
     apply: function (target, thisArg, args) {
-      var text = '';
-      try { text = String(args[0]); } catch (e) {}
-      if (matchText(text) && (name === 'requestAnimationFrame' || delayMatches(args[1]))) {
-        args = Array.prototype.slice.call(args);
-        args[0] = function () {};
+      if (!delayMatches || delayMatches(args[1])) {
+        var hit = true;
+        if (matchText) {
+          var text = '';
+          try { text = String(args[0]); } catch (e) {}
+          hit = matchText(text);
+        }
+        if (hit) {
+          args = Array.prototype.slice.call(args);
+          args[0] = function () {};
+        }
       }
       return Reflect.apply(target, thisArg, args);
     },

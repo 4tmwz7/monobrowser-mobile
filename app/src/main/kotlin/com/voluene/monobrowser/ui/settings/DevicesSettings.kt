@@ -77,7 +77,7 @@ internal fun DevicesListRows(env: SettingsEnv) {
     val state by env.manager.handoff.state.collectAsState()
     if (!state.enabled) return
     Section(stringResource(R.string.handoff_devices_section))
-    if (state.peers.isEmpty()) {
+    if (state.peers.isEmpty() && LocalSettingsQuery.current.isBlank()) {
         Text(
             stringResource(R.string.handoff_devices_empty), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
             fontSize = 14.sp, modifier = Modifier.padding(16.dp),

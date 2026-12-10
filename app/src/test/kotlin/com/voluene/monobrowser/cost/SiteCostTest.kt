@@ -33,6 +33,8 @@ class SiteCostTest {
         assertTrue(SiteCostOps.add(emptyMap(), "2026-12-08", "a.com", CostCounters.EMPTY).isEmpty())
         assertTrue(SiteCostOps.add(emptyMap(), "2026-12-08", "", c(1)).isEmpty())
         assertTrue(SiteCostOps.add(emptyMap(), "2026-12-08", "x".repeat(SiteCostOps.MAX_HOST_LENGTH + 1), c(1)).isEmpty())
+        assertTrue(SiteCostOps.add(emptyMap(), "2026-12-08", "chromewebdata", c(1)).isEmpty())
+        assertTrue(SiteCostOps.add(emptyMap(), "2026-12-08", "null", c(1)).isEmpty())
     }
 
     @Test fun aDayKeepsOnlyItsMostExpensiveHosts() {
@@ -66,6 +68,10 @@ class SiteCostTest {
         assertEquals(10_000, SiteCostOps.top(d, today, 7, 10).first().counters.taskMs)
         assertEquals(1, SiteCostOps.top(d, today, 7, 1).size)
         assertEquals(5000, SiteCostOps.siteTotal(d, today, 1, "b.com").taskMs)
+        assertEquals(10_000, SiteCostOps.siteTotal(d, today, 7, "a.com").taskMs)
+        assertEquals(1000, SiteCostOps.siteTotal(d, today, 1, "a.com").taskMs)
+        assertTrue(SiteCostOps.siteTotal(d, today, 7, "old.com").isEmpty)
+        assertEquals(99999, SiteCostOps.siteTotal(d, today, 30, "old.com").taskMs)
         assertTrue(SiteCostOps.siteTotal(d, today, 1, "zzz.com").isEmpty)
     }
 
@@ -79,7 +85,16 @@ class SiteCostTest {
     }
 
     @Test fun sanitizeDropsNegativeAndEmptyEntries() {
-        val file = SiteCostFile(days = mapOf("2026-12-08" to mapOf("a.com" to CostCounters(bytes = -5, taskMs = 10), "e.com" to CostCounters.EMPTY, "" to c(1))))
+        val file = SiteCostFile(
+            days = mapOf(
+                "2026-12-08" to mapOf(
+                    "a.com" to CostCounters(bytes = -5, taskMs = 10),
+                    "e.com" to CostCounters.EMPTY,
+                    "" to c(1),
+                    "chromewebdata" to c(500),
+                ),
+            ),
+        )
         val clean = SiteCostOps.sanitize(file, today)
         assertEquals(setOf("a.com"), clean["2026-12-08"]!!.keys)
         assertEquals(0, clean["2026-12-08"]!!["a.com"]!!.bytes)

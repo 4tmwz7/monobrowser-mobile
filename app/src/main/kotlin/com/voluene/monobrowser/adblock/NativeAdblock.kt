@@ -39,7 +39,10 @@ internal object NativeAdblock {
     @JvmStatic external fun nativeSave(handle: Long, path: String): Boolean
 
     /** null = allow, "" = block, otherwise a `data:` URL of the redirect resource (see [NativeVerdict]). */
-    @JvmStatic external fun nativeCheck(handle: Long, url: String, sourceUrl: String, requestType: String): String?
+    @JvmStatic external fun nativeCheck(handle: Long, url: String, sourceUrl: String, requestTypeOrdinal: Int): String?
+
+    /** Combined document-start payload (`"<0|1>:<utf16_script_len>:<script><css>"`) in one engine pass. */
+    @JvmStatic external fun nativeCosmeticStart(handle: Long, pageUrl: String): String
 
     /** The scriptlets (`##+js`) for a page or frame URL as one JavaScript source ("" when none). */
     @JvmStatic external fun nativeInjectedScript(handle: Long, pageUrl: String): String
@@ -62,8 +65,12 @@ internal class NativeEngine private constructor(private var handle: Long) {
     private val lock = ReentrantReadWriteLock()
 
     /** Raw verdict (see [NativeVerdict.parse]): null = allow. */
-    fun check(url: String, sourceUrl: String, requestType: String): String? = lock.read {
-        if (handle == 0L) null else NativeAdblock.nativeCheck(handle, url, sourceUrl, requestType)
+    fun check(url: String, sourceUrl: String, resourceType: ResourceType): String? = lock.read {
+        if (handle == 0L) null else NativeAdblock.nativeCheck(handle, url, sourceUrl, resourceType.ordinal)
+    }
+
+    fun cosmeticStart(pageUrl: String): String = lock.read {
+        if (handle == 0L) "" else NativeAdblock.nativeCosmeticStart(handle, pageUrl)
     }
 
     fun injectedScript(pageUrl: String): String = lock.read {

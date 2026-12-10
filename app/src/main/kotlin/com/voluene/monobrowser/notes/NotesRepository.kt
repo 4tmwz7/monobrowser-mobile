@@ -48,6 +48,16 @@ class NotesStore(private val dir: File) {
             }
             .sortedByDescending { it.modified }
 
+    fun readAllNonBlank(): Map<String, String> =
+        dir.listFiles { file -> file.isFile && file.name.endsWith(EXTENSION) }.orEmpty()
+            .mapNotNull { file ->
+                val id = file.name.removeSuffix(EXTENSION)
+                if (!isValidId(id)) return@mapNotNull null
+                val text = runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                id to text
+            }
+            .toMap()
+
     fun read(id: String): String? =
         if (!isValidId(id)) null else runCatching { File(dir, id + EXTENSION).readText() }.getOrNull()
 
@@ -144,11 +154,23 @@ class NotesRepository(
         }
     }
 
-    /** Writes every pending edit now (blocking; called when the editor closes and from `onStop`). */
+    /** Writes every pending edit now (blocking; called from background sync/debounce and tests). */
     fun flush() {
         val batch = synchronized(lock) { HashMap(pending).also { pending.clear() } }
         batch.forEach { (id, text) -> store.write(id, text) }
         if (batch.isNotEmpty()) scope.launch(dispatcher) { refreshDerived(batch) }
+    }
+
+    /** Drains pending edits without blocking the caller and writes them on [targetScope] (e.g. `MonoApp.persistScope`). */
+    fun flushAsync(targetScope: CoroutineScope = scope) {
+        val batch = synchronized(lock) {
+            if (pending.isEmpty()) return
+            HashMap(pending).also { pending.clear() }
+        }
+        targetScope.launch {
+            batch.forEach { (id, text) -> store.write(id, text) }
+            refreshDerived(batch)
+        }
     }
 
     /** Tags and search keys of the written texts (unless the note changed again meanwhile: its next write does it). */
@@ -197,10 +219,10 @@ class NotesRepository(
         return store.list().firstOrNull { it.id !in gone }?.id
     }
 
-    /** Sync: every non-blank note (id -> text), pending edits included (blocking). */
+    /** Sync: every non-blank note (id -> text), pending edits included (blocking; single file pass). */
     fun snapshot(): Map<String, String> {
         flush()
-        return store.list().mapNotNull { meta -> store.read(meta.id)?.takeIf { it.isNotBlank() }?.let { meta.id to it } }.toMap()
+        return store.readAllNonBlank()
     }
 
     /** Sync: makes the notes match [notes] (blocking). A blank note being written right now is never removed. */

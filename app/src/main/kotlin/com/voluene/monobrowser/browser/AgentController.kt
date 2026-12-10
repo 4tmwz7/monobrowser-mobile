@@ -89,6 +89,7 @@ internal class AgentController(
     val sheet: StateFlow<AgentSheet?> = _sheet.asStateFlow()
     private var nextId = 1L
     private var env: BrowserEnv? = null
+    private var stateJob: kotlinx.coroutines.Job? = null
 
     /** Opens the agent sheet; [fromTabId] is the tab the user is on (its kind decides whether the run is private). */
     fun open(fromTabId: Long) {
@@ -102,7 +103,7 @@ internal class AgentController(
         val session = AgentSession(ai.model, ai.tracker, core.scope, browser, ai.language, isPrivate)
         _sheet.value = AgentSheet(nextId++, isPrivate, session)
         // Tabs the agent woke to read go back to sleep when the run is over.
-        core.scope.launch {
+        stateJob = core.scope.launch {
             session.state.collect { s ->
                 if (s.phase == AgentPhase.DONE || s.phase == AgentPhase.FAILED || s.phase == AgentPhase.CANCELLED) browser.releaseWoken()
             }
@@ -111,6 +112,8 @@ internal class AgentController(
     }
 
     fun close() {
+        stateJob?.cancel()
+        stateJob = null
         val old = _sheet.value ?: return
         _sheet.value = null
         old.session.close()

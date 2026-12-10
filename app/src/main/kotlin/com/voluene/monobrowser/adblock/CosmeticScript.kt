@@ -57,58 +57,122 @@ object CosmeticScript {
     var href = location.href;
     if (!/^https?:/i.test(href)) return;
     window.__monoAdblock = true;
-    try {
-      var js = b.injectedScript ? b.injectedScript(href) : '';
-      if (js) {
-        try { (0, eval)('(function(){try{\n' + js + '\n}catch(e){}})();'); }
-        catch (e) { if (window === window.top && b.scriptletsRefused) b.scriptletsRefused(); }
-      }
-    } catch (e) {}
-    var sheet = null, fallback = null, sheetText = '';
-    function apply(css) {
+    var js = '', initialCss = '', genericHide = false;
+    if (b.cosmeticStart) {
+      var pack = b.cosmeticStart(href);
+      if (!pack) return;
+      var i1 = pack.indexOf(':');
+      var i2 = i1 > 0 ? pack.indexOf(':', i1 + 1) : -1;
+      if (i2 < 0) return;
+      genericHide = pack.charCodeAt(0) === 49;
+      var sLen = parseInt(pack.slice(i1 + 1, i2), 10) || 0;
+      var sStart = i2 + 1;
+      js = sLen > 0 ? pack.slice(sStart, sStart + sLen) : '';
+      initialCss = pack.slice(sStart + sLen);
+    } else {
+      js = b.injectedScript ? b.injectedScript(href) : '';
+      initialCss = b.cosmeticCss ? b.cosmeticCss(href) : '';
+    }
+    if (js) {
+      try { (0, eval)('(function(){try{\n' + js + '\n}catch(e){}})();'); }
+      catch (e) { if (window === window.top && b.scriptletsRefused) b.scriptletsRefused(); }
+    }
+    var hasAdopted = !!(window.CSSStyleSheet && document.adoptedStyleSheets !== undefined);
+    var sheet = null, genSheet = null, fallback = null;
+    function applyInitial(css) {
       if (!css) return;
-      try {
-        if (!sheet && window.CSSStyleSheet && document.adoptedStyleSheets !== undefined) {
+      if (hasAdopted) {
+        try {
           sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
           document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
-        }
-        if (sheet) { sheetText += css; sheet.replaceSync(sheetText); return; }
-      } catch (e) { sheet = null; }
+          return;
+        } catch (e) { sheet = null; hasAdopted = false; }
+      }
       if (!fallback) {
         fallback = document.createElement('style');
         (document.head || document.documentElement).appendChild(fallback);
       }
       fallback.appendChild(document.createTextNode(css));
     }
-    apply(b.cosmeticCss(href));
-    var seenC = Object.create(null), seenI = Object.create(null), pending = [], timer = 0;
-    function scan(list) {
+    function applyGeneric(css) {
+      if (!css) return;
+      if (hasAdopted) {
+        try {
+          if (!genSheet) {
+            genSheet = new CSSStyleSheet();
+            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([genSheet]);
+          }
+          var lines = css.split('\n');
+          for (var i = 0; i < lines.length; i++) {
+            var r = lines[i];
+            if (r) { try { genSheet.insertRule(r, genSheet.cssRules.length); } catch (e) {} }
+          }
+          return;
+        } catch (e) { genSheet = null; hasAdopted = false; }
+      }
+      if (!fallback) {
+        fallback = document.createElement('style');
+        (document.head || document.documentElement).appendChild(fallback);
+      }
+      fallback.appendChild(document.createTextNode(css));
+    }
+    applyInitial(initialCss);
+    if (genericHide) return;
+    var seenC = Object.create(null), seenI = Object.create(null);
+    var hasSet = typeof Set === 'function';
+    var pendingSub = hasSet ? new Set() : [], pendingAttr = hasSet ? new Set() : [], timer = 0;
+    function schedule() { if (!timer) timer = setTimeout(flush, 250); }
+    function queueSub(n) {
+      if (!n || n.nodeType !== 1) return;
+      if (hasSet) pendingSub.add(n); else pendingSub.push(n);
+      schedule();
+    }
+    function queueAttr(n) {
+      if (!n || n.nodeType !== 1) return;
+      if (hasSet) pendingAttr.add(n); else pendingAttr.push(n);
+      schedule();
+    }
+    function flush() {
+      timer = 0;
+      var subs = pendingSub, attrs = pendingAttr;
+      pendingSub = hasSet ? new Set() : [];
+      pendingAttr = hasSet ? new Set() : [];
       var cs = [], is = [];
       function visit(el) {
-        if (el.id && !seenI[el.id]) { seenI[el.id] = 1; is.push(el.id); }
+        var id = el.id;
+        if (id && !seenI[id]) { seenI[id] = 1; is.push(id); }
         var cl = el.classList;
         if (cl) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (!seenC[c]) { seenC[c] = 1; cs.push(c); } }
       }
-      for (var k = 0; k < list.length; k++) {
-        var n = list[k];
-        if (n.nodeType !== 1) continue;
-        visit(n);
-        var all = n.querySelectorAll ? n.querySelectorAll('[class],[id]') : [];
-        for (var j = 0; j < all.length; j++) visit(all[j]);
+      if (hasSet) {
+        attrs.forEach(function (el) { if (!subs.has(el)) visit(el); });
+        subs.forEach(function (n) {
+          for (var p = n.parentNode; p; p = p.parentNode) { if (subs.has(p)) return; }
+          visit(n);
+          var all = n.querySelectorAll ? n.querySelectorAll('[class],[id]') : [];
+          for (var j = 0; j < all.length; j++) visit(all[j]);
+        });
+      } else {
+        for (var a = 0; a < attrs.length; a++) visit(attrs[a]);
+        for (var k = 0; k < subs.length; k++) {
+          var n = subs[k];
+          visit(n);
+          var all = n.querySelectorAll ? n.querySelectorAll('[class],[id]') : [];
+          for (var j = 0; j < all.length; j++) visit(all[j]);
+        }
       }
-      if (cs.length || is.length) apply(b.genericCss(href, cs.join('\n'), is.join('\n')));
+      if (cs.length || is.length) applyGeneric(b.genericCss(href, cs.join('\n'), is.join('\n')));
     }
-    function flush() { timer = 0; var l = pending; pending = []; scan(l); }
-    function queue(n) { pending.push(n); if (!timer) timer = setTimeout(flush, 250); }
     function start() {
       var root = document.documentElement;
       if (!root) return false;
-      queue(root);
+      queueSub(root);
       new MutationObserver(function (ms) {
         for (var i = 0; i < ms.length; i++) {
           var m = ms[i];
-          if (m.type === 'attributes') queue(m.target);
-          else for (var j = 0; j < m.addedNodes.length; j++) queue(m.addedNodes[j]);
+          if (m.type === 'attributes') queueAttr(m.target);
+          else for (var j = 0; j < m.addedNodes.length; j++) queueSub(m.addedNodes[j]);
         }
       }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
       return true;

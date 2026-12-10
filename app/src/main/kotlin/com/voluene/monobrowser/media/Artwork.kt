@@ -16,6 +16,8 @@ import java.net.URL
 object Artwork {
     private const val MAX_BYTES = 4 * 1024 * 1024
     private const val SIZE = 512
+    private const val MONOGRAM_SIZE = 256
+    private const val MAX_CACHE = 8
 
     /** Downloads and downsizes an image (blocking: call on Dispatchers.IO); null on any failure. */
     fun download(url: String): Bitmap? = runCatching {
@@ -37,7 +39,7 @@ object Artwork {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
-            while (bounds.outWidth / (sample * 2) >= SIZE && bounds.outHeight / (sample * 2) >= SIZE) sample *= 2
+            while (bounds.outWidth / (sample * 2) >= SIZE || bounds.outHeight / (sample * 2) >= SIZE) sample *= 2
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
         } finally {
             connection.disconnect()
@@ -73,26 +75,35 @@ object Artwork {
         return runCatching { Bitmap.createBitmap(bitmap, 0, (h - target) / 2, w, target) }.getOrDefault(bitmap)
     }
 
-    private val cache = HashMap<String, Bitmap>()
+    private val cache = object : LinkedHashMap<String, Bitmap>(MAX_CACHE + 2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > MAX_CACHE
+    }
+
+    /** Releases cached monogram bitmaps under memory pressure. */
+    @Synchronized
+    fun clearCache() {
+        cache.clear()
+    }
 
     /** The app's look as a cover: the site's monogram, white on black (read aloud, pages without artwork). */
     @Synchronized
     fun monogram(context: Context, site: String): Bitmap = cache.getOrPut(site) {
         val key = TopSites.hostKey("https://$site") ?: site
         val letters = if (key.isBlank()) "M" else monogram(TopSites.label(key))
-        val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val s = MONOGRAM_SIZE
+        val bitmap = Bitmap.createBitmap(s, s, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLACK)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = SIZE * (if (letters.length > 1) 0.34f else 0.42f)
+            textSize = s * (if (letters.length > 1) 0.34f else 0.42f)
             textAlign = Paint.Align.CENTER
         }
-        val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = SIZE * 0.025f }
-        canvas.drawRect(SIZE * 0.12f, SIZE * 0.12f, SIZE * 0.88f, SIZE * 0.88f, frame)
-        val y = SIZE / 2f - (paint.descent() + paint.ascent()) / 2f
-        canvas.drawText(letters, SIZE / 2f, y, paint)
+        val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = s * 0.025f }
+        canvas.drawRect(s * 0.12f, s * 0.12f, s * 0.88f, s * 0.88f, frame)
+        val y = s / 2f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(letters, s / 2f, y, paint)
         bitmap
     }
 }

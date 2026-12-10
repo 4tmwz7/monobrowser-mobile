@@ -130,7 +130,7 @@ object Reader {
      */
     const val PROBE_SCRIPT: String =
         "(function(){var n=0,c=0,ps=document.getElementsByTagName('p');for(var i=0;i<ps.length&&i<400;i++){" +
-            "var l=(ps[i].textContent||'').length;if(l>=80){n+=l;c++}}return c>=3&&n>=1200})()"
+            "var l=(ps[i].textContent||'').length;if(l>=80){n+=l;c++;if(c>=3&&n>=1200)return true}}return false})()"
 
     /**
      * The page's visible text, one block per line of `innerText` (navigation and all): what read aloud speaks on a page

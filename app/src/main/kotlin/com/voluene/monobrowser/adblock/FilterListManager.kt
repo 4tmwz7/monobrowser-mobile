@@ -95,7 +95,9 @@ internal class FilterListManager(
     @Volatile private var forceNext = false
 
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "adblock-lists").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+        // Starts at NORM_PRIORITY so cold-start library load + cache deserialize finish quickly;
+        // lowered to MIN_PRIORITY once the cached engine is live before any network/rebuild work.
+        Thread(r, "adblock-lists").apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
     }
     /** Without custom lists and rules the name stays `engine-v<N>.bin` (the cache of earlier versions stays valid). */
     private val cacheFile get() = cacheFileFor(key())
@@ -126,7 +128,11 @@ internal class FilterListManager(
             if (next == lists) return@execute
             val removed = lists.filter { isCustom(it) && it !in next }
             lists = next
-            removed.forEach { File(listsDir, "${it.id}.txt").delete(); File(listsDir, "${it.id}.txt.tmp").delete() }
+            removed.forEach {
+                File(listsDir, "${it.id}.txt").delete()
+                File(listsDir, "${it.id}.txt.tmp").delete()
+                File(listsDir, "${it.id}.meta").delete()
+            }
             customFailed.clear() // a change of the set retries the broken ones too
             next.filter { isCustom(it) && !File(listsDir, "${it.id}.txt").isFile }.forEach { pending.add(it.id) }
             changedSet()
@@ -219,6 +225,7 @@ internal class FilterListManager(
             if (!cacheLoaded) {
                 cacheLoaded = true
                 loadCache()
+                runCatching { Thread.currentThread().priority = Thread.MIN_PRIORITY }
             }
             if (rebuildNext && pending.isEmpty()) {
                 // Only lists were removed or the user rules changed: no download needed.
@@ -292,11 +299,12 @@ internal class FilterListManager(
         state = ListsState.LOADING
         publishStatus()
         val engine = NativeEngine.fromFiles(files.map { it.absolutePath }) ?: return
+        // Publish first so the previous native engine is freed before serializing the new cache (~3x -> ~2x peak RSS).
+        publish(engine)
         // Saved only with every built-in list present, so a partial set still counts as stale.
         if (builtInComplete()) {
             if (!engine.save(cacheFile.absolutePath)) Log.w(NativeAdblock.TAG, "cache save failed")
         }
-        publish(engine)
         Log.i(NativeAdblock.TAG, "engine rebuilt from ${files.size} files (set changed)")
     }
 
@@ -327,19 +335,21 @@ internal class FilterListManager(
                 toFetch.map { list -> Callable { download(list, File(listsDir, "${list.id}.txt")) } },
                 ROUND_TIMEOUT_S, TimeUnit.SECONDS,
             )
-            futures.map { f -> runCatching { f.get() }.getOrDefault(false) }
+            futures.map { f -> runCatching { f.get() }.getOrDefault(DownloadResult.FAILED) }
         } finally {
             pool.shutdownNow()
         }
-        val failedIds = toFetch.filterIndexed { i, _ -> !results[i] }.map { it.id }
-        val downloaded = results.count { it }
+        val failedIds = toFetch.filterIndexed { i, _ -> results[i] == DownloadResult.FAILED }.map { it.id }
+        val changed = results.count { it == DownloadResult.UPDATED }
+        val succeeded = results.count { it != DownloadResult.FAILED }
         pending.clear()
         // A custom list that fails is not retried with the backoff (a wrong URL would retry for ever).
         failedIds.forEach { id -> if (id.startsWith(FilterLists.CUSTOM_PREFIX)) customFailed.add(id) else pending.add(id) }
+        val needRebuild = rebuildNext || changed > 0 || !hasEngine || !cacheFile.isFile
         rebuildNext = false
         val files = engineFiles()
-        Log.i(NativeAdblock.TAG, "lists: downloaded $downloaded/${toFetch.size} in ${clock() - t0} ms, failed=$failedIds, on disk ${files.size}")
-        if (downloaded == 0 && toFetch.isNotEmpty() && (hasEngine || files.isEmpty())) {
+        Log.i(NativeAdblock.TAG, "lists: ok $succeeded/${toFetch.size} (changed=$changed) in ${clock() - t0} ms, failed=$failedIds, on disk ${files.size}")
+        if (succeeded == 0 && toFetch.isNotEmpty() && (hasEngine || files.isEmpty())) {
             lastError = if (files.isEmpty()) "no lists available (network?)" else "offline"
             state = if (hasEngine) ListsState.READY else ListsState.ERROR
             return false
@@ -349,7 +359,7 @@ internal class FilterListManager(
             state = if (hasEngine) ListsState.READY else ListsState.ERROR
             return false
         }
-        if (downloaded > 0 || !hasEngine) {
+        if (needRebuild) {
             val b0 = clock()
             val engine = NativeEngine.fromFiles(files.map { it.absolutePath })
             if (engine == null) {
@@ -357,10 +367,14 @@ internal class FilterListManager(
                 return false
             }
             Log.i(NativeAdblock.TAG, "engine built from ${files.size} lists in ${clock() - b0} ms")
+            // Publish first to release the previous native engine before allocating the serialization buffer.
+            publish(engine)
             if (pending.isEmpty() && builtInComplete()) {
                 if (!engine.save(cacheFile.absolutePath)) Log.w(NativeAdblock.TAG, "cache save failed")
             }
-            publish(engine)
+        } else if (pending.isEmpty() && builtInComplete()) {
+            // All lists returned 304 Not Modified: refresh the cache timestamp so the next check waits the full interval.
+            cacheFile.setLastModified(clock())
         }
         val complete = pending.isEmpty() && builtInComplete()
         if (!complete) lastError = "missing lists: ${pending.joinToString()}"
@@ -381,7 +395,28 @@ internal class FilterListManager(
         _status.value = ListsStatus(state, lastBuilt(), onDisk, current.size, lastError, failures, failedUrls)
     }
 
-    private fun download(list: FilterList, target: File): Boolean {
+    private enum class DownloadResult { UPDATED, UNCHANGED, FAILED }
+
+    private fun readValidators(metaFile: File): Pair<String?, String?> {
+        if (!metaFile.isFile) return null to null
+        val lines = runCatching { metaFile.readLines() }.getOrNull() ?: return null to null
+        val etag = lines.getOrNull(0)?.takeIf { it.isNotBlank() }
+        val lastMod = lines.getOrNull(1)?.takeIf { it.isNotBlank() }
+        return etag to lastMod
+    }
+
+    private fun writeValidators(metaFile: File, etag: String?, lastMod: String?) {
+        if (etag.isNullOrBlank() && lastMod.isNullOrBlank()) {
+            metaFile.delete()
+            return
+        }
+        runCatching { metaFile.writeText("${etag.orEmpty()}\n${lastMod.orEmpty()}") }
+    }
+
+    private fun download(list: FilterList, target: File): DownloadResult {
+        val metaFile = File(target.parentFile, "${list.id}.meta")
+        val hasLocal = target.isFile && target.length() > 0
+        val (etag, lastMod) = if (hasLocal) readValidators(metaFile) else (null to null)
         repeat(MAX_ATTEMPTS) { attempt ->
             val t0 = clock()
             try {
@@ -389,9 +424,16 @@ internal class FilterListManager(
                     connectTimeout = 10_000
                     readTimeout = 20_000
                     setRequestProperty("User-Agent", "MonoBrowserMobile-adblock")
+                    if (!etag.isNullOrBlank()) setRequestProperty("If-None-Match", etag)
+                    if (!lastMod.isNullOrBlank()) setRequestProperty("If-Modified-Since", lastMod)
                 }
                 try {
-                    if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+                    val code = conn.responseCode
+                    if (code == 304 && hasLocal) {
+                        Log.d(NativeAdblock.TAG, "list ${list.id} unchanged (304) in ${clock() - t0} ms")
+                        return DownloadResult.UNCHANGED
+                    }
+                    if (code != 200) throw IOException("HTTP $code")
                     val tmp = File(target.parentFile, target.name + ".tmp")
                     try {
                         conn.inputStream.use { input -> tmp.outputStream().use { copyCapped(input, it) } }
@@ -403,23 +445,24 @@ internal class FilterListManager(
                         // A failed (too large, cut off, bad) download leaves nothing behind; after a rename it is gone already.
                         tmp.delete()
                     }
+                    writeValidators(metaFile, conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified"))
                     Log.d(NativeAdblock.TAG, "list ${list.id} ok: ${target.length()} bytes in ${clock() - t0} ms")
-                    return true
+                    return DownloadResult.UPDATED
                 } finally {
                     conn.disconnect()
                 }
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return false
+                return DownloadResult.FAILED
             } catch (e: Exception) {
                 Log.w(NativeAdblock.TAG, "list ${list.id} failed (attempt ${attempt + 1}/$MAX_ATTEMPTS, ${clock() - t0} ms): $e")
-                if (Thread.currentThread().isInterrupted) return false
+                if (Thread.currentThread().isInterrupted) return DownloadResult.FAILED
                 if (attempt < MAX_ATTEMPTS - 1) {
-                    try { Thread.sleep(1_000L * (attempt + 1)) } catch (_: InterruptedException) { return false }
+                    try { Thread.sleep(1_000L * (attempt + 1)) } catch (_: InterruptedException) { return DownloadResult.FAILED }
                 }
             }
         }
-        return false
+        return DownloadResult.FAILED
     }
 
     /** Copies at most [MAX_LIST_BYTES] (a custom URL pointing at something huge must not fill the storage). */

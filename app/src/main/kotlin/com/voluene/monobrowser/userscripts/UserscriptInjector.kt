@@ -53,5 +53,67 @@ else{var __idle=function(){setTimeout(__run,0);};if(document.readyState==='loadi
 """.trimStart()
     }
 
+    /**
+     * WebView `addDocumentStartJavaScript` origin rules narrowing injection to the hosts a script can match, so
+     * site-specific scripts are not parsed or run on unrelated pages. Falls back to `setOf("*")` whenever a pattern
+     * cannot be narrowed safely (e.g. `@include` globs/regexes, `<all_urls>`, wildcard host `*`, or non-standard host).
+     */
+    fun originRules(meta: UserscriptMeta): Set<String> {
+        if (meta.includes.isNotEmpty()) return ALL_ORIGINS
+        if (meta.matches.isEmpty()) return emptySet()
+        val out = LinkedHashSet<String>()
+        for (raw in meta.matches) {
+            val p = raw.trim()
+            if (p == "<all_urls>") return ALL_ORIGINS
+            if (MatchPattern.matchRegex(p) == null) continue
+            val schemeEnd = p.indexOf("://")
+            if (schemeEnd <= 0) return ALL_ORIGINS
+            val scheme = p.substring(0, schemeEnd)
+            val schemes = when (scheme) {
+                "*" -> HTTP_AND_HTTPS
+                "http", "https" -> listOf(scheme)
+                // `wrap` only runs on http/https documents; file/ftp patterns never execute.
+                "file", "ftp" -> continue
+                else -> return ALL_ORIGINS
+            }
+            val rest = p.substring(schemeEnd + 3)
+            val slash = rest.indexOf('/')
+            if (slash < 0) return ALL_ORIGINS
+            val host = rest.substring(0, slash)
+            when {
+                host == "*" -> return ALL_ORIGINS
+                host.startsWith("*.") -> {
+                    val base = host.substring(2).lowercase()
+                    if (!isOriginHost(base)) return ALL_ORIGINS
+                    for (s in schemes) {
+                        // Chromium OriginMatcher's `*.base` matches subdomains only; include the apex too.
+                        out.add("$s://$base")
+                        out.add("$s://*.$base")
+                    }
+                }
+                host.contains(':') -> {
+                    val name = host.substringBefore(':').lowercase()
+                    val port = host.substringAfter(':').toIntOrNull()
+                    if (!isOriginHost(name) || port == null || port !in 1..65535) return ALL_ORIGINS
+                    for (s in schemes) out.add("$s://$name:$port")
+                }
+                else -> {
+                    val name = host.lowercase()
+                    if (!isOriginHost(name)) return ALL_ORIGINS
+                    for (s in schemes) out.add("$s://$name")
+                }
+            }
+        }
+        return out
+    }
+
+    private val ALL_ORIGINS = setOf("*")
+    private val HTTP_AND_HTTPS = listOf("http", "https")
+
+    private fun isOriginHost(host: String): Boolean {
+        if (host.isEmpty() || host.startsWith('.') || host.endsWith('.') || host.contains("..")) return false
+        return host.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }
+    }
+
     private fun js(text: String): String = JsonPrimitive(text).toString()
 }

@@ -54,11 +54,13 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
     var items by remember { mutableStateOf<List<DownloadItem>?>(null) }
     var refresh by remember { mutableStateOf(0) }
 
-    // The system DownloadManager has no change callback for progress; poll while the screen is open.
+    // The system DownloadManager has no change callback for progress; poll only while a download is active.
     LaunchedEffect(refresh) {
         while (true) {
-            items = withContext(Dispatchers.IO) { runCatching { downloads.items() }.getOrDefault(emptyList()) }
-            delay(1000)
+            val list = withContext(Dispatchers.IO) { runCatching { downloads.items() }.getOrDefault(emptyList()) }
+            items = list
+            if (list.none { it.isActive }) break
+            delay(if (list.any { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.PENDING }) 1_000L else 5_000L)
         }
     }
 

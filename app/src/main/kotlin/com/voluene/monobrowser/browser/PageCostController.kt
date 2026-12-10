@@ -18,6 +18,7 @@ import com.voluene.monobrowser.cost.CostModel
 import com.voluene.monobrowser.cost.CostScript
 import com.voluene.monobrowser.cost.CostSnapshot
 import com.voluene.monobrowser.cost.PageReport
+import com.voluene.monobrowser.cost.SiteCostOps
 import com.voluene.monobrowser.cost.SiteCostPanel
 import com.voluene.monobrowser.cost.SiteCostStore
 import com.voluene.monobrowser.cost.SiteTotal
@@ -25,6 +26,7 @@ import com.voluene.monobrowser.cost.TabMeter
 import com.voluene.monobrowser.cost.ThrottleDecision
 import com.voluene.monobrowser.cost.ThrottleInput
 import com.voluene.monobrowser.cost.ThrottlePolicy
+import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,10 +58,16 @@ internal class PageCostController(
     private val store: SiteCostStore,
     private val host: PageCostHost,
 ) {
-    private val meters = HashMap<Long, TabMeter>()
+    private val meters = java.util.concurrent.ConcurrentHashMap<Long, TabMeter>()
 
     /** Tabs being slowed down: replaced as a whole on the main thread, read by the bridge on WebView threads. */
     @Volatile private var slow: Set<Long> = emptySet()
+
+    /** Tabs currently visible on screen (or floating), read by the bridge on WebView threads. */
+    @Volatile private var visibleTabs: Set<Long> = emptySet()
+
+    /** Document-start script handles per tab (added only when [enabled], removed on toggle/release). */
+    private val scripts = HashMap<Long, Pair<WebView, androidx.webkit.ScriptHandler>>()
 
     /** Tabs the user asked not to slow down (until the app closes). */
     private val exempt = HashSet<Long>()
@@ -67,7 +75,8 @@ internal class PageCostController(
     /** Tabs slowed while the app was in the background: announced when it comes back. */
     private val notices = LinkedHashSet<Long>()
 
-    private val startNetwork = networkNow()
+    @Volatile private var startNetwork: Long? = null
+    private var tickJob: kotlinx.coroutines.Job? = null
 
     private var cellularAt = Long.MIN_VALUE
     private var cellular = false
@@ -75,7 +84,13 @@ internal class PageCostController(
     private var capacity = CostModel.DEFAULT_CAPACITY_MAH
 
     init {
-        core.scope.launch {
+        core.scope.launch(kotlinx.coroutines.Dispatchers.IO) { startNetwork = networkNow() }
+        startTicker()
+    }
+
+    private fun startTicker() {
+        if (tickJob?.isActive == true) return
+        tickJob = core.scope.launch {
             while (isActive) {
                 delay(TICK_MS)
                 tick()
@@ -83,16 +98,46 @@ internal class PageCostController(
         }
     }
 
+    private fun stopTicker() {
+        tickJob?.cancel()
+        tickJob = null
+    }
+
     private val enabled: Boolean get() = core.settings.pageCostEnabled
 
     // --- Wiring ---
 
-    /** A WebView was made: its pages report through the bridge, the script runs from the start. */
+    /** A WebView was made: its pages report through the bridge; the document-start script is added only while enabled. */
     fun wire(tabId: Long, webView: WebView) {
         webView.addJavascriptInterface(CostBridge(tabId), CostScript.BRIDGE)
-        if (core.documentStartScripts) {
-            runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CostScript.SOURCE, setOf("*")) }
+        syncScript(tabId, webView)
+    }
+
+    private fun syncScript(tabId: Long, webView: WebView) {
+        if (!core.documentStartScripts) return
+        val existing = scripts[tabId]
+        if (!enabled) {
+            if (existing != null) {
+                scripts.remove(tabId)
+                if (existing.first === webView) runCatching { existing.second.remove() }
+            }
+            return
         }
+        if (existing != null && existing.first === webView) return
+        if (existing != null) scripts.remove(tabId)
+        runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CostScript.SOURCE, setOf("*")) }
+            .getOrNull()?.let { scripts[tabId] = webView to it }
+    }
+
+    /** Called when `pageCostEnabled` changes: installs or removes document-start scripts on live WebViews. */
+    fun onEnabledChanged() {
+        core.webViews.forEach { (id, web) -> syncScript(id, web) }
+        if (!enabled && slow.isNotEmpty()) slow.toList().forEach(::release)
+    }
+
+    /** Drops any script reference pointing at a destroyed WebView. */
+    fun forgetWebView(webView: WebView) {
+        scripts.entries.removeAll { it.value.first === webView }
     }
 
     /** Without document-start scripts the script goes in once the page has loaded (it is idempotent, observers are buffered). */
@@ -101,16 +146,22 @@ internal class PageCostController(
         core.webViews[tabId]?.let { runCatching { it.evaluateJavascript(CostScript.SOURCE, null) } }
     }
 
-    /** The page's side of the bridge; its methods run on a WebView thread, so they only parse and hand over. */
+    /**
+     * The page's side of the bridge; its methods run on a WebView thread, so they only parse and hand over.
+     * Returns -1 when disabled (stops page ticker); otherwise `(slowMs shl 1) or (if (background) 1 else 0)`.
+     */
     inner class CostBridge(private val tabId: Long) {
         @JavascriptInterface
         fun report(json: String?): Int {
-            if (json == null || !enabled) return 0
+            if (!enabled) return -1
+            if (json == null) return 0
             PageReport.parse(json)?.let { report ->
                 val at = SystemClock.elapsedRealtime()
                 core.mainHandler.post { ingest(tabId, report, at) }
             }
-            return if (tabId in slow) ThrottlePolicy.SLOW_INTERVAL_MS else 0
+            val slowMs = if (tabId in slow) ThrottlePolicy.SLOW_INTERVAL_MS else 0
+            val bg = if (tabId !in visibleTabs) 1 else 0
+            return (slowMs shl 1) or bg
         }
     }
 
@@ -121,9 +172,12 @@ internal class PageCostController(
         val tab = core.tab(id) ?: return
         if (core.webViews[id] == null) return // released meanwhile
         val meter = meters.getOrPut(id) { TabMeter(tab.isPrivate) }
-        val change = meter.ingest(report, at, isCellular(at), id in host.audibleTabs) ?: return
+        val background = !host.appVisible || (id !in host.visibleTabIds && id != host.floatingTabId)
+        val change = meter.ingest(report, at, isCellular(at), id in host.audibleTabs, background = background) ?: return
         if (!meter.isPrivate && !change.delta.isEmpty) {
-            val site = HostUtils.normalizeHost(change.host) ?: HostUtils.normalizeHost(tab.url)
+            val fromReport = HostUtils.normalizeHost(change.host)?.takeIf { SiteCostOps.isValidHost(it) }
+            val fromTab = tab.url.takeIf { UrlUtils.isHttpUrl(it) }?.let { HostUtils.normalizeHost(it) }?.takeIf { SiteCostOps.isValidHost(it) }
+            val site = fromReport ?: fromTab
             if (site != null) store.add(site, change.delta)
         }
         if (report.top == 1) evaluate(id, tab, meter, at)
@@ -193,7 +247,8 @@ internal class PageCostController(
 
     /** The tabs on screen changed: what is shown is no longer slowed, and what is learned about hidden time starts afresh. */
     fun onVisibilityChanged() {
-        val shown = host.visibleTabIds + listOfNotNull(host.floatingTabId)
+        val shown = if (host.appVisible) host.visibleTabIds + listOfNotNull(host.floatingTabId) else emptySet()
+        visibleTabs = shown
         shown.forEach { id ->
             meters[id]?.shown()
             release(id)
@@ -201,6 +256,8 @@ internal class PageCostController(
     }
 
     fun onAppVisible(visible: Boolean) {
+        visibleTabs = if (visible) host.visibleTabIds + listOfNotNull(host.floatingTabId) else emptySet()
+        if (visible) startTicker() else stopTicker()
         if (!visible || notices.isEmpty()) return
         val ids = notices.filter { it in slow }
         notices.clear()
@@ -210,12 +267,14 @@ internal class PageCostController(
     /** The WebView of [id] goes away (sleep, rebuild): its documents are over; the totals stay. */
     fun onReleasing(id: Long) {
         meters[id]?.released()
+        scripts.remove(id)
         slow = slow - id
         notices -= id
     }
 
     fun forgetTab(id: Long) {
         meters.remove(id)
+        scripts.remove(id)
         exempt -= id
         notices -= id
         slow = slow - id
@@ -250,7 +309,8 @@ internal class PageCostController(
     /** Real numbers of the whole app (Android's own counters), against which the per-tab estimates can be judged. */
     fun appTotals(): AppTotals {
         val now = networkNow()
-        val network = if (now != null && startNetwork != null) (now - startNetwork).coerceAtLeast(0) else null
+        val start = startNetwork ?: now?.also { startNetwork = it }
+        val network = if (now != null && start != null) (now - start).coerceAtLeast(0) else null
         return AppTotals(network, Process.getElapsedCpuTime())
     }
 

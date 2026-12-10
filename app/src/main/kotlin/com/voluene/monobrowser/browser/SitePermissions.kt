@@ -8,6 +8,16 @@ enum class SitePermission { CAMERA, MICROPHONE, LOCATION }
  */
 class SitePermissionStore(initial: Map<String, Boolean> = emptyMap(), private val onChange: (Map<String, Boolean>) -> Unit = {}) {
     private val decisions = HashMap<String, Boolean>(initial.filterKeys(::isValidKey))
+    private val touched = HashSet<String>()
+    private var cleared = false
+
+    /** Applies decisions loaded asynchronously from disk without overwriting any decision changed since startup. */
+    fun seed(stored: Map<String, Boolean>) {
+        if (cleared) return
+        for ((k, v) in stored) {
+            if (k !in touched && k !in decisions && isValidKey(k)) decisions[k] = v
+        }
+    }
 
     private fun changed() = onChange(HashMap(decisions))
 
@@ -16,11 +26,16 @@ class SitePermissionStore(initial: Map<String, Boolean> = emptyMap(), private va
     operator fun get(origin: String, permission: SitePermission): Boolean? = decisions[key(origin, permission)]
 
     fun set(origin: String, permissions: Collection<SitePermission>, allowed: Boolean) {
-        permissions.forEach { decisions[key(origin, it)] = allowed }
+        permissions.forEach {
+            val k = key(origin, it)
+            touched += k
+            decisions[k] = allowed
+        }
         changed()
     }
 
     fun clear() {
+        cleared = true
         decisions.clear()
         changed()
     }
@@ -34,7 +49,9 @@ class SitePermissionStore(initial: Map<String, Boolean> = emptyMap(), private va
 
     /** Forgets one decision: the site is asked again next time. */
     fun forget(origin: String, permission: SitePermission) {
-        decisions.remove(key(origin, permission))
+        val k = key(origin, permission)
+        touched += k
+        decisions.remove(k)
         changed()
     }
 
@@ -46,6 +63,8 @@ class SitePermissionStore(initial: Map<String, Boolean> = emptyMap(), private va
         wanted.filter { get(origin, it) == null }
 
     companion object {
+        private val ORIGIN_REGEX = Regex("""^(https?)://([^/?#\s]+)""", RegexOption.IGNORE_CASE)
+
         /** A stored key must be `origin|PERMISSION` with a known permission (anything else is dropped on load). */
         fun isValidKey(key: String): Boolean {
             val origin = key.substringBefore('|', "")
@@ -55,7 +74,7 @@ class SitePermissionStore(initial: Map<String, Boolean> = emptyMap(), private va
 
         /** `scheme://host[:port]` of a URL, or null for non-web pages. */
         fun originOf(url: String): String? {
-            val match = Regex("""^(https?)://([^/?#\s]+)""", RegexOption.IGNORE_CASE).find(url) ?: return null
+            val match = ORIGIN_REGEX.find(url) ?: return null
             val authority = match.groupValues[2].substringAfterLast('@')
             return "${match.groupValues[1].lowercase()}://${authority.lowercase()}"
         }

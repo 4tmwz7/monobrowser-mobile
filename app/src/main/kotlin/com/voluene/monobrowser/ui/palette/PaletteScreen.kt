@@ -124,9 +124,11 @@ fun PaletteScreen(
         focus.requestFocus()
         if (focusEpoch > 0) field = field.copy(selection = TextRange(0, field.text.length))
     }
-    LaunchedEffect(query) {
-        // Commands do not search history; an empty field asks for recent pages right away.
-        if (PaletteEngine.isCommand(query)) { history = emptyList(); return@LaunchedEffect }
+    val showingInitialUrl = initialText.isNotEmpty() && query == initialText &&
+        field.selection.start == 0 && field.selection.end == initialText.length
+    LaunchedEffect(query, showingInitialUrl) {
+        // Commands do not search history; an untouched pre-selected page URL skips the full-table LIKE scan.
+        if (PaletteEngine.isCommand(query) || showingInitialUrl) { history = emptyList(); return@LaunchedEffect }
         if (query.isNotBlank()) delay(80) // debounce typing
         history = withContext(Dispatchers.IO) { historyLookup(query.trim()) }
     }
@@ -216,9 +218,11 @@ fun PaletteScreen(
 
     val list: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier.maxWidth(maxWidth), state = listState, reverseLayout = !toolbarTop) {
-            items(rows, key = { row ->
-                when (row) { is PaletteRow.Header -> "h-${row.section}"; is PaletteRow.Item -> "i-${row.index}" }
-            }) { row ->
+            items(
+                rows,
+                key = { row -> when (row) { is PaletteRow.Header -> "h-${row.section}"; is PaletteRow.Item -> "i-${row.index}" } },
+                contentType = { row -> if (row is PaletteRow.Header) "header" else "item" },
+            ) { row ->
                 when (row) {
                     is PaletteRow.Header -> SectionLabel(row.section)
                     is PaletteRow.Item -> ResultRow(

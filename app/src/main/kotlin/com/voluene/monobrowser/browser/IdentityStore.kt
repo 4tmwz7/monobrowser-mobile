@@ -57,7 +57,7 @@ object IdentityCodec {
 
 /** The profiles the app made for sites (`files/identities.json`), mirrored to disk like the other small stores. */
 internal class IdentityStore(file: File?, scope: CoroutineScope) {
-    private val state = StateFile(file, IdentityData(), IdentityCodec::decode, IdentityCodec::encode, scope)
+    private val state = StateFile(file, IdentityData(), IdentityCodec::decode, IdentityCodec::encode, scope, loadInBackground = true)
 
     val data: IdentityData get() = state.value
 

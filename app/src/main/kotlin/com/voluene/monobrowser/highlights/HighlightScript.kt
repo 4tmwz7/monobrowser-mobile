@@ -117,11 +117,15 @@ if(!f){pend++;return}
 var loc=locate(f,h),r=loc&&makeRange(f,loc[0],loc[1]);
 if(r)h.range=r;else pend++});
 paint();return pend}
+function pending(){var need=false;store.forEach(function(h){if(!valid(h)&&h.tries<MAXTRIES)need=true});return need}
+function stopWatch(){if(obs){obs.disconnect();obs=null}if(timer){clearTimeout(timer);timer=0}}
 function watch(){
-if(obs||!store.size||typeof MutationObserver!=='function')return;
+if(!pending()){stopWatch();return}
+if(obs||typeof MutationObserver!=='function')return;
 obs=new MutationObserver(function(){
 if(timer)return;
-timer=setTimeout(function(){timer=0;lastScan=Date.now();var need=false;store.forEach(function(h){if(!valid(h)&&h.tries<MAXTRIES)need=true});if(need)scan()},Math.max(800,3000-(Date.now()-lastScan)))});
+if(!pending()){stopWatch();return}
+timer=setTimeout(function(){timer=0;lastScan=Date.now();if(pending())scan();if(!pending())stopWatch()},Math.max(800,3000-(Date.now()-lastScan)))});
 obs.observe(document.documentElement,{childList:true,subtree:true,characterData:true})}
 function listen(){
 if(listening||!ok)return;listening=true;
@@ -142,7 +146,7 @@ store.clear();if(hl){hl.clear();hln.clear();hlf.clear()}
 if(Array.isArray(a)){for(var i=0;i<a.length&&i<200;i++){var o=a[i];
 if(o&&typeof o.i==='string'&&typeof o.q==='string'&&o.q.length&&o.q.length<=MAXQ)store.set(o.i,{id:o.i,q:o.q,p:typeof o.p==='string'?o.p:'',s:typeof o.s==='string'?o.s:'',n:!!o.n,range:null,tries:0})}}
 listen();
-if(!store.size)return 0;
+if(!store.size){stopWatch();return 0}
 var p=scan();watch();return p},
 fromSelection:function(id){
 if(!ensure())return fail('unsupported');
@@ -168,7 +172,7 @@ store.set(id,h);listen();paint();watch();
 try{getSelection().removeAllRanges()}catch(e){}
 last=null;
 return JSON.stringify({ok:true,q:h.q,p:h.p,s:h.s})},
-remove:function(id){store.delete(id);if(hl)paint();return true},
+remove:function(id){store.delete(id);if(hl)paint();if(!pending())stopWatch();return true},
 mark:function(id,n){var h=store.get(id);if(h){h.n=!!n;if(hl)paint()}return true},
 reveal:function(id){
 var h=store.get(id);if(!h||!ensure())return false;

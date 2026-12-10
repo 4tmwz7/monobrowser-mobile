@@ -22,6 +22,9 @@ interface AdBlocker {
     /** False when blocking is globally off or [host] (page host) is on the per-site exception list. */
     fun isEnabledFor(host: String?): Boolean = true
 
+    /** Fast check for `shouldInterceptRequest`: false when disabled, engine not loaded yet, or [sourceUrl] is excepted. */
+    fun isActiveFor(sourceUrl: String?): Boolean = isEnabledFor(sourceUrl)
+
     /** Hostname-specific cosmetic CSS for [pageUrl], or null when there is none / blocking is off for it. */
     fun cosmeticCss(pageUrl: String): String? = null
 

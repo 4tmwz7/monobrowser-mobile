@@ -1,14 +1,17 @@
 package com.voluene.monobrowser.browser
 
-import android.os.Looper
 import com.voluene.monobrowser.data.BookmarkData
 import com.voluene.monobrowser.notes.NotesRepository
 import com.voluene.monobrowser.reader.ReadingList
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.PinnedSite
 import com.voluene.monobrowser.util.StateFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Sync through one file in the user's cloud (Google Drive, OneDrive ...): which collections take part - bookmarks, the
@@ -22,12 +25,10 @@ internal fun createSyncManager(
     notes: NotesRepository,
     updateSettings: ((AppSettings) -> AppSettings) -> Unit,
 ): com.voluene.monobrowser.sync.SyncManager {
-    // Sources apply their result on the main thread (the state files are changed there).
-    fun <T> onMain(block: () -> T): T =
-        if (Looper.myLooper() == Looper.getMainLooper()) block()
-        else java.util.concurrent.FutureTask(block).also { core.mainHandler.post(it) }.get()
+    // Sources apply their result on the main thread without blocking a Dispatchers.IO worker.
+    suspend fun <T> onMain(block: () -> T): T = withContext(Dispatchers.Main.immediate) { block() }
 
-    return com.voluene.monobrowser.sync.SyncManager(
+    val manager = com.voluene.monobrowser.sync.SyncManager(
         core.app, core.scope,
         listOf(
             object : com.voluene.monobrowser.sync.SyncSource {
@@ -66,4 +67,11 @@ internal fun createSyncManager(
         ),
         uri = { core.settings.syncUri },
     )
+    // Mark local dirty whenever any synced collection changes after initial load so onAppVisible(false) skips
+    // redundant cloud SAF round-trips on brief app switches when nothing was edited.
+    core.scope.launch { bookmarkFile.state.drop(1).collect { manager.markLocalDirty() } }
+    core.scope.launch { core.settingsState.map { it.pinnedSites }.distinctUntilChanged().drop(1).collect { manager.markLocalDirty() } }
+    core.scope.launch { readingList.items.drop(1).collect { manager.markLocalDirty() } }
+    core.scope.launch { notes.notes.drop(1).collect { manager.markLocalDirty() } }
+    return manager
 }

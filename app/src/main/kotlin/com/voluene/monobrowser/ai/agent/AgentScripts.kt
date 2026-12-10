@@ -76,13 +76,16 @@ object AgentScripts {
           for (var i = 0; i < cands.length && rows2.length < MAXR; i++) {
             var e = cands[i];
             if (e.children.length > 3) continue;
+            // Pre-filter with layout-free textContent before forcing reflow via V(e) / innerText.
+            var raw = (e.textContent || '').replace(/\s+/g, ' ').trim();
+            if (raw.length < 2 || raw.length > 60 || !RE.test(raw) || !V(e)) continue;
             var tx = T(e);
-            if (tx.length < 2 || tx.length > 40 || !RE.test(tx) || !V(e)) continue;
+            if (tx.length < 2 || tx.length > 40 || !RE.test(tx)) continue;
             if (e.closest('del,s,strike,[class*=old-price],[class*=price-old],[class*=strike],[class*=was-price]')) continue;
             var card = null, p = e;
             for (var up = 0; up < 6 && p.parentElement && p.parentElement !== document.body; up++) {
               p = p.parentElement;
-              var l = T(p).length;
+              var l = (p.textContent || '').replace(/\s+/g, ' ').trim().length;
               if (l > 300) break;
               if (l > tx.length + 8) card = p;
             }

@@ -119,13 +119,14 @@ class PullRefreshLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun reset() {
+        val needsRedraw = pulling || progress > 0f
         pulling = false
         canStart = false
         armed = false
         progress = 0f
         velocity?.recycle()
         velocity = null
-        invalidate()
+        if (needsRedraw) invalidate()
     }
 
     /** Release speed needs every move (the tracker works on event times, not frames). */

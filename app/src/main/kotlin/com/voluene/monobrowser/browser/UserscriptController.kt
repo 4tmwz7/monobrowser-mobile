@@ -28,8 +28,14 @@ internal class UserscriptController(
         userscriptHandlers.remove(webView)?.forEach { runCatching { it.remove() } }
         if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT) || !userscriptsAllowed(isPrivate)) return
         val handlers = userscripts.enabled().mapNotNull { (script, source) ->
+            val rules = com.voluene.monobrowser.userscripts.UserscriptInjector.originRules(script.meta)
+            if (rules.isEmpty()) return@mapNotNull null
+            val wrapped = com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(script, source)
             runCatching {
-                WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(script, source), setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(webView, wrapped, rules)
+            }.recoverCatching {
+                if (rules == setOf("*")) throw it
+                WebViewCompat.addDocumentStartJavaScript(webView, wrapped, setOf("*"))
             }.getOrNull()
         }
         if (handlers.isNotEmpty()) userscriptHandlers[webView] = handlers
