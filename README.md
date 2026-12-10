@@ -5,7 +5,7 @@ A minimalist, strictly monochrome browser for Android: the mobile sibling of [Mo
 - Kotlin, Jetpack Compose and Android System WebView (`androidx.webkit`), with an ad blocker in Rust (adblock-rust over JNI)
 - Black / white / grey and rectangular, light and dark, English and Polish
 - Package `com.voluene.monobrowser`, minSdk 26 (Android 8.0), target SDK 36 (Android 16)
-- Current release: **0.4.0** ([release notes](.github/release-notes/v0.4.0.md); 0.3: [0.3.3](.github/release-notes/v0.3.3.md), [0.3.2](.github/release-notes/v0.3.2.md), [0.3.1](.github/release-notes/v0.3.1.md), [0.3.0](.github/release-notes/v0.3.0.md)). Features marked *(0.3)* below are new in the 0.3 releases.
+- Current release: **0.4.1** ([release notes](.github/release-notes/v0.4.1.md); 0.4: [0.4.0](.github/release-notes/v0.4.0.md); 0.3: [0.3.3](.github/release-notes/v0.3.3.md), [0.3.2](.github/release-notes/v0.3.2.md), [0.3.1](.github/release-notes/v0.3.1.md), [0.3.0](.github/release-notes/v0.3.0.md)). Features marked *(0.3)* below are new in the 0.3 releases.
 
 ## Contents
 
