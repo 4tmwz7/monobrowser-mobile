@@ -308,13 +308,18 @@ class HandoffManager(
             }
             val result = java.util.concurrent.LinkedBlockingQueue<Any>()
             var hello: Message.Hello? = null
+            var confirmed = false
+            // The confirm and the responder's hello can arrive in either order; wait for both before storing.
+            fun completeIfReady() {
+                val h = hello ?: return
+                if (confirmed) result.put(addDevice(channel.info.remoteKey, h.name, listOf(host), port))
+            }
             channel.start({ message ->
                 when (message) {
-                    is Message.Hello -> hello = message
+                    is Message.Hello -> if (hello == null) { hello = message; completeIfReady() }
                     is Message.PairConfirm -> {
-                        val h = hello
-                        if (!message.ok || h == null) result.put(HandoffException("pairing was declined"))
-                        else result.put(addDevice(channel.info.remoteKey, h.name, listOf(host), port))
+                        if (!message.ok) result.put(HandoffException("pairing was declined"))
+                        else { confirmed = true; completeIfReady() }
                     }
                     else -> Unit
                 }
@@ -377,6 +382,9 @@ class HandoffManager(
         cancelPairing()
         var hello: Message.Hello? = null
         val timer = scheduler.schedule({ channel.close() }, 120, TimeUnit.SECONDS)
+        // Send our hello before the reader starts: the peer may answer our hello with the confirm immediately,
+        // and it must never see the confirm before the name/platform it carries.
+        channel.send(helloMessage())
         channel.start({ message ->
             if (message is Message.Hello && hello == null) {
                 hello = message
@@ -393,7 +401,6 @@ class HandoffManager(
                 if (listeners.isEmpty()) decide(false) else listeners.first().onPairRequest(request, decide)
             }
         }, { timer.cancel(false) })
-        channel.send(helloMessage())
     }
 
     private fun candidateAddresses(device: PairedDevice): List<Pair<String, Int>> {
