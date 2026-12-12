@@ -61,6 +61,12 @@ class PaletteEngineTest {
         assertEquals(recent.take(PaletteEngine.MAX_RECENT), empty.filterIsInstance<PaletteResult.History>().map { it.link })
     }
 
+    @Test fun emptyQueryListsEveryBookmarkIncludingFolders() {
+        val all = (1..20).map { PaletteLink("Item $it", "https://x.example/$it", if (it % 2 == 0) "Folder" else "") }
+        val r = PaletteEngine.search("", emptyList(), all, emptyList(), emptyList()).filterIsInstance<PaletteResult.Bookmark>()
+        assertEquals(all, r.map { it.link })
+    }
+
     @Test fun groupsAreOrderedGoTabsBookmarksHistoryActions() {
         val r = search("e", history = listOf(PaletteLink("Hist e", "https://hist.example/")))
         val sections = r.map { it.section() }

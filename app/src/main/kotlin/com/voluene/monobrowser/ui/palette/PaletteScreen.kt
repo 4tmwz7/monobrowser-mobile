@@ -325,7 +325,8 @@ private fun ResultRow(
                 stringResource(R.string.tab_private_marker).takeIf { result.tab.isPrivate },
                 UrlUtils.shortUrlLabel(result.tab.url).takeIf { it.isNotBlank() },
             ).joinToString("  ·  ")
-        is PaletteResult.Bookmark -> result.link.title.ifBlank { UrlUtils.shortUrlLabel(result.link.url) } to UrlUtils.shortUrlLabel(result.link.url)
+        is PaletteResult.Bookmark -> result.link.title.ifBlank { UrlUtils.shortUrlLabel(result.link.url) } to
+            listOf(result.link.folder, UrlUtils.shortUrlLabel(result.link.url)).filter { it.isNotBlank() }.joinToString("  \u00b7  ")
         is PaletteResult.History -> result.link.title.ifBlank { UrlUtils.shortUrlLabel(result.link.url) } to UrlUtils.shortUrlLabel(result.link.url)
         is PaletteResult.Run -> result.action.label to
             listOf(result.action.hint, "/" + PaletteEngine.slug(result.action.label)).filter { it.isNotBlank() }.joinToString("  \u00b7  ")

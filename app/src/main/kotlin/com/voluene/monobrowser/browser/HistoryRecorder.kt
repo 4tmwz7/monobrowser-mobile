@@ -76,7 +76,7 @@ internal class HistoryRecorder(
 
     /** History matches for the palette (blocking IO: call from a background dispatcher). */
     fun paletteHistory(query: String): List<HistoryEntry> =
-        runCatching { if (query.isBlank()) history.recent(limit = 8) else history.suggest(query, limit = 8) }.getOrDefault(emptyList())
+        runCatching { if (query.isBlank()) history.recent(limit = 30) else history.suggest(query, limit = 8) }.getOrDefault(emptyList())
 
     /** "Clear browsing data" / exit cleaning: history and the start page's icons go (blocking IO). */
     fun clear() {

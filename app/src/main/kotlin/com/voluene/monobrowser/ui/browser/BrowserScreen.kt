@@ -1598,7 +1598,11 @@ fun BrowserScreen(manager: TabManager) {
                     tabs = rememberEqual(tabs.filter { it.id !in lockedPrivateIds }.sortedBy { it.workspaceId != currentWorkspaceId }.map {
                         PaletteTab(it.id, it.title, it.url, it.isPrivate, if (workspaces.size > 1) workspaceNames[it.workspaceId].orEmpty() else "")
                     }),
-                    bookmarks = remember(bookmarks) { bookmarks.bookmarks.asReversed().map { PaletteLink(it.title, it.url) } },
+                    bookmarks = remember(bookmarks) {
+                        bookmarks.bookmarks.asReversed().map {
+                            PaletteLink(it.title, it.url, com.voluene.monobrowser.data.BookmarkOps.path(bookmarks, it.folderId).joinToString(" / "))
+                        }
+                    },
                     actions = paletteActions(),
                     historyLookup = { q -> manager.paletteHistory(q).map { PaletteLink(it.title, it.url) } },
                     suggestionLookup = if (settings.searchSuggestions && !tab.isPrivate) {

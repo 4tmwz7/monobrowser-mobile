@@ -35,7 +35,8 @@ data class PaletteAction(
 
 /** An open tab; [workspace] is the name of its workspace (blank when workspaces are not worth showing) and is searchable. */
 data class PaletteTab(val id: Long, val title: String, val url: String, val isPrivate: Boolean, val workspace: String = "")
-data class PaletteLink(val title: String, val url: String)
+/** [folder]: path of the bookmark's folder ("A / B"), empty for top-level bookmarks and history. */
+data class PaletteLink(val title: String, val url: String, val folder: String = "")
 
 sealed interface PaletteResult {
     /** First row: load the typed text as a URL or search it. */
@@ -71,7 +72,9 @@ object PaletteEngine {
     const val MAX_HISTORY = 5
     const val MAX_ACTIONS = 8
     const val MAX_SUGGESTIONS = 4
-    const val MAX_RECENT = 4
+    /** Empty field: recent history pages shown, and how many bookmarks (all of them, folders included, up to this). */
+    const val MAX_RECENT = 30
+    const val MAX_ALL_BOOKMARKS = 500
 
     private val MARKS = Regex("\\p{M}+")
 
@@ -278,8 +281,10 @@ object PaletteEngine {
         tabHits.forEach { out.add(PaletteResult.OpenTab(it)) }
         val seen = tabHits.map { it.url }.toMutableSet()
 
-        val bookmarkHits = filterLinks(bookmarks, words, { it.title }, { it.url }, MAX_BOOKMARKS + seen.size)
-            .filter { seen.add(it.url) }.take(MAX_BOOKMARKS)
+        // Empty field: every bookmark (top level and in folders), newest first; otherwise the best matches.
+        val bookmarkLimit = if (words.isEmpty()) MAX_ALL_BOOKMARKS else MAX_BOOKMARKS
+        val bookmarkHits = filterLinks(bookmarks, words, { it.title }, { it.url }, bookmarkLimit + seen.size)
+            .filter { seen.add(it.url) }.take(bookmarkLimit)
         bookmarkHits.forEach { out.add(PaletteResult.Bookmark(it)) }
 
         // With a query: matches; without one, the caller passes the most recent pages ("pick up where you left off").
