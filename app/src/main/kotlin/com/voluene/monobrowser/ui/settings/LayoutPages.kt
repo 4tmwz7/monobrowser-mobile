@@ -92,6 +92,15 @@ internal fun menuItemLabel(id: MenuId): String = stringResource(
     },
 )
 
+@Composable
+private fun menuTileSizeLabel(size: com.voluene.monobrowser.settings.MenuTileSize): String = stringResource(
+    when (size) {
+        com.voluene.monobrowser.settings.MenuTileSize.SMALL -> R.string.menu_tile_size_small
+        com.voluene.monobrowser.settings.MenuTileSize.NORMAL -> R.string.menu_tile_size_normal
+        com.voluene.monobrowser.settings.MenuTileSize.WIDE -> R.string.menu_tile_size_wide
+    },
+)
+
 /** Settings -> Address bar: which elements the bar shows and in what order (live preview on top). */
 @Composable
 internal fun BarLayoutPage(manager: TabManager, onBack: () -> Unit) {
@@ -165,7 +174,11 @@ internal fun MenuLayoutPage(manager: TabManager, onBack: () -> Unit) {
     val settings by manager.settings.collectAsState()
     val hidden = MenuLayout.hidden(settings.menuHidden)
     val entries = MenuLayout.order(settings.menuOrder).map {
-        EditorEntry(it.name, menuItemLabel(it), enabled = it !in hidden, locked = it.mandatory)
+        val sizeName = menuTileSizeLabel(MenuLayout.size(settings.menuTileSizes, it))
+        EditorEntry(
+            it.name, menuItemLabel(it), enabled = it !in hidden, locked = it.mandatory, sideLabel = sizeName,
+            sideDescription = stringResource(R.string.menu_tile_size_label, sizeName),
+        )
     }
     ScreenScaffold(stringResource(R.string.settings_menu_layout), onBack) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
@@ -174,9 +187,10 @@ internal fun MenuLayoutPage(manager: TabManager, onBack: () -> Unit) {
                 onToggle = { id -> manager.updateSettings { it.copy(menuHidden = MenuLayout.toggle(it.menuHidden, MenuId.valueOf(id))) } },
                 onMove = { id, delta -> manager.updateSettings { it.copy(menuOrder = MenuLayout.move(it.menuOrder, MenuId.valueOf(id), delta)) } },
                 onReset = { manager.updateSettings { it.copy(menuOrder = emptyList(), menuHidden = emptyList(), menuTileSizes = emptyMap()) } },
+                onSideClick = { id -> manager.updateSettings { com.voluene.monobrowser.settings.MenuEditing.cycleSize(it, MenuId.valueOf(id)) } },
                 header = {
                     Text(
-                        stringResource(R.string.settings_menu_layout_hint), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                        stringResource(R.string.settings_menu_layout_hint) + "\n\n" + stringResource(R.string.settings_menu_layout_sizes_hint), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 },
