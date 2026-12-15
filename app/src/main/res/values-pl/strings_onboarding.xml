@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Look -->
+    <string name="ob_look_heading">Wygląd</string>
+    <string name="ob_look_text">Wybierz styl. Cała aplikacja przełączy się od razu, a zmienisz go później w Ustawieniach.</string>
+    <string name="ob_look_recommended">Polecany</string>
+
+    <!-- Search engines -->
+    <string name="ob_engine_google">Najlepsze wyniki i podpowiedzi. Twoje wyszukiwania mogą być powiązane z kontem Google.</string>
+    <string name="ob_engine_duckduckgo">Nie śledzi wyszukiwań ani nie buduje Twojego profilu.</string>
+    <string name="ob_engine_bing">Wyszukiwarka Microsoftu. Zbiera dane o wyszukiwaniach, by personalizować wyniki i reklamy.</string>
+    <string name="ob_engine_brave">Własny, niezależny indeks, bez śledzenia wyszukiwań.</string>
+    <string name="ob_engine_ecosia">Sadzi drzewa z zysków z reklam. Wyniki pochodzą głównie z Bing.</string>
+    <string name="ob_engine_startpage">Wyniki Google bez ujawniania Google, kim jesteś.</string>
+    <string name="ob_engine_custom">Własny adres</string>
+    <string name="ob_engine_custom_hint">Dowolna wyszukiwarka: wpisz jej adres z {query} w miejscu szukanej frazy.</string>
+    <string name="ob_engine_custom_field">https://example.com/search?q={query}</string>
+    <string name="ob_engine_custom_empty">Wpisz adres swojej wyszukiwarki, aby przejść dalej, albo wybierz jedną z wyszukiwarek powyżej.</string>
+    <string name="ob_engine_custom_invalid">Adres musi zaczynać się od http:// lub https://, zawierać {query} i nie mieć spacji.</string>
+
+    <!-- Address bar -->
+    <string name="ob_bar_text">Gdzie jest pasek adresu i jak wygląda. Obrazek pokazuje Twoje wybory.</string>
+    <string name="ob_bar_position">Pozycja</string>
+    <string name="ob_pos_auto">Auto</string>
+    <string name="ob_pos_bottom">Dół</string>
+    <string name="ob_pos_top">Góra</string>
+    <string name="ob_bar_style">Styl</string>
+    <string name="ob_bar_style_auto">Automatyczny</string>
+    <string name="ob_bar_style_auto_hint">Pływający przy nawigacji gestami, przypięty przy przyciskach nawigacji.</string>
+    <string name="ob_bar_style_floating">Pływający</string>
+    <string name="ob_bar_style_floating_hint">Pigułka odsunięta od krawędzi ekranu, strona widoczna dookoła.</string>
+    <string name="ob_bar_style_docked">Przypięty</string>
+    <string name="ob_bar_style_docked_hint">Pasek na całą szerokość, przypięty do krawędzi ekranu.</string>
+    <string name="ob_bar_note_raised">Telefon używa nawigacji gestami, więc pływający pasek jest nieco nad systemową kreską gestów i nie przeszkadza w geście powrotu na ekran główny.</string>
+    <string name="ob_bar_note_touches">Uwaga: przy nawigacji gestami przypięty pasek dotyka systemowej kreski gestów, więc przesunięcie od dolnej krawędzi może wywołać gest ekranu głównego. Pływający pasek tego unika.</string>
+    <string name="ob_bar_note_top">Pasek jest u góry ekranu, z dala od systemowej kreski gestów i przycisków nawigacji.</string>
+    <string name="ob_bar_note_buttons">Telefon używa przycisków nawigacji, więc pasek jest tuż nad nimi.</string>
+
+    <!-- Gestures -->
+    <string name="ob_gestures_heading">Gesty</string>
+    <string name="ob_gestures_text">Przesuwaj pasek adresu, by poruszać się po kartach. Wybierz zestaw gestów; każdy z nich zmienisz później w Ustawieniach.</string>
+    <string name="ob_preset_new">Nowe</string>
+    <string name="ob_preset_new_hint">Sidebar kart, nowa karta, poprzednia karta.</string>
+    <string name="ob_preset_classic">Klasyczne</string>
+    <string name="ob_preset_classic_hint">Sąsiednie karty i siatka kart.</string>
+    <string name="ob_gestures_note_raised">Pasek unosi się nieco nad systemową kreską gestów, więc te przesunięcia nigdy nie kolidują z gestem ekranu głównego.</string>
+    <string name="ob_gestures_note_docked">Pasek jest przypięty na systemowej kresce gestów: przesuwaj sam pasek w bok lub w górę, a nie od samej krawędzi ekranu.</string>
+    <string name="ob_gestures_note_top">Pasek jest u góry ekranu, więc przesunięcie pionowe idzie w dół, a nie w górę. Przesunięcia na boki działają tak samo.</string>
+    <string name="ob_gestures_note_buttons">Przy przyciskach nawigacji przesunięcia działają tak samo; pasek jest nad przyciskami.</string>
+    <string name="ob_gestures_more">Resztę (długie przytrzymania, odświeżanie przeciągnięciem i inne) znajdziesz w Ustawieniach.</string>
+
+    <!-- Descriptions of the bar swipes (onboarding and the gesture list in Settings) -->
+    <string name="gt_right">Przesuń pasek w prawo</string>
+    <string name="gt_left">Przesuń pasek w lewo</string>
+    <string name="gt_up">Przesuń pasek w górę</string>
+    <string name="gt_down">Przesuń pasek w dół</string>
+    <string name="gt_act_none">Nic nie robi.</string>
+    <string name="gt_act_sidebar">Wysuwa z lewej listę kart nad stroną.</string>
+    <string name="gt_act_new_tab">Otwiera nową kartę; strona startowa wjeżdża razem z paskiem.</string>
+    <string name="gt_act_previous">Przeskakuje do karty używanej przed tą, jak Alt+Tab.</string>
+    <string name="gt_act_neighbour">Przełącza na sąsiednią kartę w kierunku przesunięcia; za ostatnią otwiera nową.</string>
+    <string name="gt_act_grid">Pokazuje wszystkie karty w siatce.</string>
+    <string name="gt_act_back">Cofa o jedną stronę.</string>
+    <string name="gt_act_forward">Przechodzi o jedną stronę naprzód.</string>
+    <string name="gt_act_reload">Odświeża stronę.</string>
+    <string name="gt_act_close">Zamyka bieżącą kartę.</string>
+</resources>

@@ -1,22 +1,24 @@
 package com.voluene.monobrowser.ui.onboarding
 
-import androidx.compose.ui.draw.clip
-import com.voluene.monobrowser.ui.common.cutoutPadding
-import com.voluene.monobrowser.ui.common.maxWidth
-
-import android.app.Activity
 import android.app.role.RoleManager
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.remember
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,42 +26,41 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
-import com.voluene.monobrowser.settings.AppLanguage
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.SearchEngine
-import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.ui.common.MonoButton
-
-/** Pure step arithmetic (desktop `onboarding.ts`: clampStep / nextStep / prevStep / isLastStep). */
-object OnboardingSteps {
-    const val COUNT = 5 // welcome, search engine, toolbar position, gestures, default browser
-    fun clamp(index: Int) = index.coerceIn(0, COUNT - 1)
-    fun next(index: Int) = minOf(COUNT - 1, index + 1)
-    fun prev(index: Int) = maxOf(0, index - 1)
-    fun isLast(index: Int) = index >= COUNT - 1
-}
+import com.voluene.monobrowser.ui.common.cutoutPadding
+import com.voluene.monobrowser.ui.common.maxWidth
+import com.voluene.monobrowser.ui.common.rememberWindowClass
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
 
 /** Whether this app is the system's default browser (the browser role on API 29+, else who opens a web link). */
 object DefaultBrowser {
@@ -99,21 +100,36 @@ fun rememberDefaultBrowserRequest(): () -> Unit {
 }
 
 /**
- * First-launch welcome flow (shown once, skippable): welcome + language, search engine, toolbar position,
- * default browser. Every choice is applied immediately; [onFinish] marks the flow as done.
+ * First-launch welcome flow (shown once, skippable): language, look (MATERIAL / MONO, applied at once, so the rest of the
+ * flow is already in the chosen style), search engine, address bar (position + floating / docked), gestures (NEW / CLASSIC
+ * with an animated demo) and default browser. Every choice is applied immediately; [onFinish] marks the flow as done.
  */
 @Composable
 fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSettings) -> Unit, onFinish: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val tokens = LocalUiTokens.current
     val requestDefault = rememberDefaultBrowserRequest()
     var step by rememberSaveable { mutableIntStateOf(0) }
+    // A new installation starts in MATERIAL: set once when the flow starts (not on reaching the "look" page, which flashed
+    // the old style for a frame). A flow restored in a later step keeps whatever was chosen.
+    var lookSeeded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!lookSeeded) {
+            lookSeeded = true
+            if (step == 0) onChange { OnboardingLogic.seedLook(it) }
+        }
+    }
+    // The custom search address typed on the "search" page; the page cannot be left while that row holds no valid address.
+    var customOpen by rememberSaveable { mutableStateOf(settings.searchEngine == SearchEngine.CUSTOM) }
+    var customText by rememberSaveable { mutableStateOf(OnboardingLogic.customFieldInitial(settings)) }
+    val nextBlocked = OnboardingSteps.stepAt(step) == OnboardingStep.SEARCH && OnboardingLogic.searchBlocked(customOpen, customText, settings)
     BackHandler(enabled = step > 0) { step = OnboardingSteps.prev(step) }
     BackHandler(enabled = step == 0, onBack = onFinish)
 
     // Wide windows: one centred column of readable width (the progress line stays full width).
-    val maxWidth = com.voluene.monobrowser.ui.common.rememberWindowClass().contentMaxWidthDp
+    val maxWidth = rememberWindowClass().contentMaxWidthDp
     Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().cutoutPadding(),
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().imePadding().cutoutPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.maxWidth(maxWidth).padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -124,44 +140,36 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
             )
             MonoButton(stringResource(R.string.onboarding_skip), onFinish)
         }
-        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(scheme.outlineVariant)) {
-            Box(Modifier.fillMaxWidth((step + 1) / OnboardingSteps.COUNT.toFloat()).height(2.dp).background(scheme.onBackground))
-        }
-        Column(Modifier.weight(1f).maxWidth(maxWidth).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            when (step) {
-                0 -> {
-                    com.voluene.monobrowser.ui.common.AppLogo(size = 80.dp)
-                    Text(stringResource(R.string.app_name), color = scheme.onBackground, fontSize = 34.sp, fontWeight = FontWeight.Black)
-                    Text(stringResource(R.string.onboarding_welcome_pitch), color = scheme.onBackground, fontSize = 17.sp)
-                    Heading(R.string.onboarding_language)
-                    Text(stringResource(R.string.onboarding_language_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp)
-                    Choice(stringResource(R.string.settings_language_system), null, settings.language == AppLanguage.SYSTEM) { onChange { it.copy(language = AppLanguage.SYSTEM) } }
-                    Choice("Polski", null, settings.language == AppLanguage.PL) { onChange { it.copy(language = AppLanguage.PL) } }
-                    Choice("English", null, settings.language == AppLanguage.EN) { onChange { it.copy(language = AppLanguage.EN) } }
+        ProgressLine(step)
+        AnimatedContent(
+            targetState = step,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                if (!tokens.isMaterial) {
+                    // MONO: pages switch at once, as they always did.
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val d = OnboardingSteps.direction(initialState, targetState)
+                    val m = tokens.motion
+                    (slideInHorizontally(m.slideSpring) { w -> w / 4 * d } + fadeIn(tween(m.fadeInMs))) togetherWith
+                        (slideOutHorizontally(m.exitTween<IntOffset>()) { w -> -w / 4 * d } + fadeOut(tween(m.fadeOutMs)))
                 }
-                1 -> {
-                    Heading(R.string.onboarding_search_heading)
-                    Text(stringResource(R.string.onboarding_search_text), color = scheme.onBackground, fontSize = 15.sp)
-                    Choice("Google", stringResource(R.string.onboarding_google_hint), settings.searchEngine == SearchEngine.GOOGLE) { onChange { it.copy(searchEngine = SearchEngine.GOOGLE) } }
-                    Choice("DuckDuckGo", stringResource(R.string.onboarding_ddg_hint), settings.searchEngine == SearchEngine.DUCKDUCKGO) { onChange { it.copy(searchEngine = SearchEngine.DUCKDUCKGO) } }
-                    Text(stringResource(R.string.onboarding_search_more), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp)
-                }
-                2 -> {
-                    Heading(R.string.onboarding_toolbar_heading)
-                    Text(stringResource(R.string.onboarding_toolbar_text), color = scheme.onBackground, fontSize = 15.sp)
-                    Choice(stringResource(R.string.settings_toolbar_auto), stringResource(R.string.onboarding_toolbar_auto_hint), settings.toolbarPosition == ToolbarPosition.AUTO) { onChange { it.copy(toolbarPosition = ToolbarPosition.AUTO) } }
-                    Choice(stringResource(R.string.settings_toolbar_bottom), stringResource(R.string.onboarding_toolbar_bottom_hint), settings.toolbarPosition == ToolbarPosition.BOTTOM) { onChange { it.copy(toolbarPosition = ToolbarPosition.BOTTOM) } }
-                    Choice(stringResource(R.string.settings_toolbar_top), stringResource(R.string.onboarding_toolbar_top_hint), settings.toolbarPosition == ToolbarPosition.TOP) { onChange { it.copy(toolbarPosition = ToolbarPosition.TOP) } }
-                }
-                3 -> {
-                    Heading(R.string.tips_title)
-                    GestureTips()
-                }
-                else -> {
-                    Heading(R.string.onboarding_default_heading)
-                    Text(stringResource(R.string.onboarding_default_text), color = scheme.onBackground, fontSize = 15.sp)
-                    MonoButton(stringResource(R.string.onboarding_default_button), requestDefault, Modifier.fillMaxWidth(), inverted = true)
-                    Text(stringResource(R.string.onboarding_privacy_note), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp)
+            },
+            label = "onboardingPage",
+        ) { index ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier.maxWidth(maxWidth).verticalScroll(rememberScrollState()).selectableGroup().padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    when (OnboardingSteps.stepAt(index)) {
+                        OnboardingStep.LANGUAGE -> LanguagePage(settings, onChange)
+                        OnboardingStep.LOOK -> LookPage(settings, onChange)
+                        OnboardingStep.SEARCH -> SearchPage(settings, onChange, customOpen, { customOpen = it }, customText, { customText = it })
+                        OnboardingStep.BAR -> BarPage(settings, onChange)
+                        OnboardingStep.GESTURES -> GesturesPage(settings, onChange)
+                        OnboardingStep.DEFAULT_BROWSER -> DefaultBrowserPage(requestDefault)
+                    }
                 }
             }
         }
@@ -170,24 +178,28 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
             MonoButton(
                 stringResource(if (OnboardingSteps.isLast(step)) R.string.onboarding_start else R.string.onboarding_next),
                 { if (OnboardingSteps.isLast(step)) onFinish() else step = OnboardingSteps.next(step) },
-                Modifier.weight(1f), inverted = true,
+                Modifier.weight(1f), enabled = !nextBlocked, inverted = true,
             )
         }
     }
 }
 
+/** The thin progress line under the header: a hard 2 dp line in MONO, a soft rounded one that glides in MATERIAL. */
 @Composable
-private fun Heading(res: Int) {
-    Text(stringResource(res), color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-}
-
-@Composable
-private fun Choice(title: String, hint: String?, selected: Boolean, onClick: () -> Unit) {
+private fun ProgressLine(step: Int) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (selected) scheme.onBackground else scheme.background
-    val fg = if (selected) scheme.background else scheme.onBackground
-    Column(Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg).border(2.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable(onClick = onClick).padding(14.dp)) {
-        Text(title, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        if (hint != null) Text(hint, color = fg.copy(alpha = 0.75f), fontSize = 13.sp)
+    val tokens = LocalUiTokens.current
+    val target = (step + 1) / OnboardingSteps.COUNT.toFloat()
+    val fraction by animateFloatAsState(target, if (tokens.isMaterial) tokens.motion.settleSpring else snap(), label = "onboardingProgress")
+    if (tokens.isMaterial) {
+        val track = RoundedCornerShape(50)
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp).height(4.dp).clip(track).background(scheme.onBackground.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(4.dp).clip(track).background(scheme.onBackground))
+        }
+    } else {
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(scheme.outlineVariant)) {
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(scheme.onBackground))
+        }
     }
 }
+
