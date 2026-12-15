@@ -142,6 +142,8 @@ private const val TILE_ROW_DP = 80
 private const val COMPACT_ROW_DP = 48
 /** Touch target of the editor's hide badge: 32 dp ends before the 24 dp icon of a phone-sized (>= 90 dp) tile. */
 private const val EYE_TARGET_DP = 32
+/** Side margin of the editor's grids: its tiles and corner badges would otherwise touch the screen's edges. */
+private const val EDIT_GRID_INSET_DP = 8
 
 /**
  * Main menu: a bottom sheet with an info row and a grid of tiles ([columns] per row; sizes and the "More" cut-off come
@@ -576,6 +578,7 @@ private fun MenuEditor(
         )
         val rows = remember(order, byId, columns) { MenuPacking.pack(order.map { byId[it]?.size ?: MenuTileSize.NORMAL }, columns) }
         val gridBounds = Modifier
+            .padding(horizontal = EDIT_GRID_INSET_DP.dp)
             .then(frozen?.let { (_, g) -> Modifier.heightIn(min = with(density) { g.toDp() }) } ?: Modifier)
             .onGloballyPositioned { c ->
             if (frozen == null) gridPx = c.size.height
@@ -615,7 +618,7 @@ private fun MenuEditor(
             )
         } else {
             val hiddenRows = remember(hiddenTiles, columns) { MenuPacking.pack(hiddenTiles.map { MenuTileSize.NORMAL }, columns) }
-            PackedGrid(hiddenRows, columns, lines = null, compactRows = false, keyOf = { hiddenTiles[it].id ?: it }) { p ->
+            PackedGrid(hiddenRows, columns, lines = null, modifier = Modifier.padding(horizontal = EDIT_GRID_INSET_DP.dp), compactRows = false, keyOf = { hiddenTiles[it].id ?: it }) { p ->
                 val tile = hiddenTiles[p.index]
                 HiddenTile(tile, onRestore = { tile.id?.let { id -> onUpdate { s -> MenuEditing.restore(s, id, order) } } })
             }

@@ -125,17 +125,23 @@ object SidebarMath {
 /** The "new tab" pull: the start page rises with the finger. Pure, unit-tested. */
 object NewTabPull {
     /** Share of the screen height that commits. */
-    const val COMMIT_FRACTION = 0.3f
+    const val COMMIT_FRACTION = 0.15f
 
-    /** The most travel (dp) that is ever needed (a tall DeX window). */
-    const val COMMIT_MAX_DP = 260f
+    /** The most travel (dp) that is ever needed: a deliberate drag from the bar, not a stretch across the screen. */
+    const val COMMIT_MAX_DP = 120f
 
     /** 0..1: how much of the start page has come in for a travel of [dy] px towards the page on a screen of [height] px. */
     fun progress(dy: Float, height: Float): Float = if (height <= 0f) 0f else (dy / height).coerceIn(0f, 1f)
 
-    /** Past [COMMIT_FRACTION] of [height] (at most [maxPx]), or a flick of [flingVelocity] px/s that moved [minFlingDistance]. */
-    fun shouldCommit(dy: Float, velocity: Float, height: Float, flingVelocity: Float, minFlingDistance: Float, maxPx: Float = Float.MAX_VALUE): Boolean =
-        (height > 0f && dy > 0f && dy >= (height * COMMIT_FRACTION).coerceAtMost(maxPx)) || (velocity >= flingVelocity && dy >= minFlingDistance)
+    /**
+     * Past [COMMIT_FRACTION] of [height] (at most [maxPx]), or a flick of [flingVelocity] px/s that moved
+     * [minFlingDistance]. A flick back towards the bar cancels, however far the finger went.
+     */
+    fun shouldCommit(dy: Float, velocity: Float, height: Float, flingVelocity: Float, minFlingDistance: Float, maxPx: Float = Float.MAX_VALUE): Boolean {
+        if (velocity <= -flingVelocity) return false
+        if (velocity >= flingVelocity && dy >= minFlingDistance) return true
+        return height > 0f && dy > 0f && dy >= (height * COMMIT_FRACTION).coerceAtMost(maxPx)
+    }
 }
 
 /** Rules of the floating (pill) address bar. Pure, unit-tested. */
@@ -143,7 +149,7 @@ object FloatingBar {
     /** The widest the pill (with its side buttons) gets, centred (tablet, DeX, landscape). */
     const val MAX_WIDTH_DP = 480
 
-    /** Gap between the pill and the edge of the screen / the system navigation area. */
+    /** Gap between the pill and the edge of the screen / the system navigation and gesture areas. */
     const val LIFT_DP = 12
 
     /** Room the pill needs in the page's corner (row + lift): what overlays above the page keep clear of. */

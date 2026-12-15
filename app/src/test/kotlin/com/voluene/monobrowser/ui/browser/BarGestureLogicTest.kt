@@ -121,9 +121,26 @@ class BarGestureLogicTest {
 
     // ---- new tab pull ----
 
-    @Test fun newTabCommitsPastThirtyPercent() {
-        assertTrue(NewTabPull.shouldCommit(260f, 0f, 800f, 1000f, 40f))
-        assertFalse(NewTabPull.shouldCommit(200f, 0f, 800f, 1000f, 40f))
+    @Test fun newTabCommitsPastTheThreshold() {
+        // 15 % of 800 px = 120 px
+        assertTrue(NewTabPull.shouldCommit(121f, 0f, 800f, 1000f, 40f))
+        assertFalse(NewTabPull.shouldCommit(119f, 0f, 800f, 1000f, 40f))
+    }
+
+    /** A 1080x2424 phone at density 2.625: the drags of the bug report. */
+    @Test fun newTabSlowDragCommitsAndShortOneCancels() {
+        val density = 2.625f
+        fun commits(travel: Float, velocity: Float) =
+            NewTabPull.shouldCommit(travel, velocity, 2424f, 600f * density, 24f * density, NewTabPull.COMMIT_MAX_DP * density)
+        assertTrue(commits(394f, 800f)) // 415 px in 500 ms, less the touch slop
+        assertTrue(commits(394f, 0f)) // ... or held still before lifting
+        assertTrue(commits(100f, 2000f)) // fast fling, moderate distance
+        assertFalse(commits(65f, 200f)) // a short drag
+        assertFalse(commits(20f, 3000f)) // barely moved
+    }
+
+    @Test fun newTabFlickBackCancels() {
+        assertFalse(NewTabPull.shouldCommit(500f, -1800f, 800f, 1000f, 40f))
     }
 
     @Test fun newTabCommitsOnAFlick() {
@@ -133,9 +150,9 @@ class BarGestureLogicTest {
     }
 
     @Test fun newTabDistanceIsCappedOnTallWindows() {
-        // 30 % of 2000 px would be 600 px; the cap keeps it at 400
-        assertTrue(NewTabPull.shouldCommit(400f, 0f, 2000f, 1000f, 40f, maxPx = 400f))
-        assertFalse(NewTabPull.shouldCommit(399f, 0f, 2000f, 1000f, 40f, maxPx = 400f))
+        // 15 % of 4000 px would be 600 px; the cap keeps it at 400
+        assertTrue(NewTabPull.shouldCommit(400f, 0f, 4000f, 1000f, 40f, maxPx = 400f))
+        assertFalse(NewTabPull.shouldCommit(399f, 0f, 4000f, 1000f, 40f, maxPx = 400f))
     }
 
     @Test fun newTabProgressFollowsTheFinger() {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -482,9 +485,28 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
             Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp).then(closeDrag),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MonoButton(stringResource(R.string.tab_new), calls.onNewTab, Modifier.weight(1f), inverted = true)
-            MonoButton(stringResource(R.string.tab_new_private), calls.onNewPrivateTab, Modifier.weight(1f))
+            MonoButton(stringResource(R.string.tab_new), calls.onNewTab, Modifier.weight(1f), inverted = true, horizontalPadding = DRAWER_BUTTON_PADDING, maxLines = 1)
+            DrawerPrivateButton(calls.onNewPrivateTab, Modifier.weight(1f))
         }
+    }
+}
+
+private val DRAWER_BUTTON_PADDING = 8.dp
+
+/** "New private tab" on one line: where it does not fit (a narrow sidebar), the short label, spoken in full. */
+@Composable
+private fun DrawerPrivateButton(onClick: () -> Unit, modifier: Modifier) {
+    val full = stringResource(R.string.tab_new_private)
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    BoxWithConstraints(modifier) {
+        val room = constraints.maxWidth - with(LocalDensity.current) { (DRAWER_BUTTON_PADDING * 2).roundToPx() }
+        val fits = measurer.measure(full, style, maxLines = 1).size.width <= room
+        MonoButton(
+            if (fits) full else stringResource(R.string.tab_new_private_short), onClick,
+            Modifier.fillMaxWidth().then(if (fits) Modifier else Modifier.semantics { contentDescription = full }),
+            horizontalPadding = DRAWER_BUTTON_PADDING, maxLines = 1,
+        )
     }
 }
 

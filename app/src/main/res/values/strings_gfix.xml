@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sidebar button when "New private tab" does not fit on one line. -->
+    <string name="tab_new_private_short">Private tab</string>
+</resources>

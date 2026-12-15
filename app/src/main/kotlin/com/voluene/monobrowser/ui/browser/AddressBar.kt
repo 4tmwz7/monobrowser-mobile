@@ -1,6 +1,12 @@
 package com.voluene.monobrowser.ui.browser
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.union
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.voluene.monobrowser.ui.common.handCursor
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import com.voluene.monobrowser.ui.common.ScreenAwareShape
@@ -280,7 +286,7 @@ internal fun AddressBar(
         onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
         onBookmarks, onToggleBookmark, onShare, onReader, blockedCount,
     )
-    val insets = barInsets(toolbarTop)
+    val insets = barInsets(toolbarTop, floating)
     // The bar's touch area: the whole docked bar, only the pill (and its side buttons) of a floating one.
     val gestures = areaModifier
             .pointerInput(toolbarTop, gapPx, flingVelocity, minFlingDistance, commitMin, commitMax, openMax, pullDistance, swipe, slide, sidebarWidth, newTabMax) {
@@ -494,13 +500,27 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.int
 }
 
 /**
- * Insets of the bar's row. Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses); a
- * navigation bar at the side (landscape, 3-button) still keeps the row clear. Bottom: navigation bar on any side + keyboard.
+ * What a bottom floating pill stands above: the navigation bar, the keyboard and the system gesture strips at the
+ * bottom. The strips are taller than the navigation bar with gesture navigation, and a swipe up that starts in them is
+ * the system's "home" (the mandatory area cannot be excluded), so the pill's whole touch area stays clear of them.
  */
 @Composable
-internal fun barInsets(toolbarTop: Boolean): Modifier =
-    if (toolbarTop) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-    else Modifier.navigationBarsPadding().imePadding()
+internal fun pillBottomInsets(): WindowInsets =
+    WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).union(WindowInsets.systemGestures)
+        .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
+
+/**
+ * Insets of the bar's row. Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses); a
+ * navigation bar at the side (landscape, 3-button) still keeps the row clear. Bottom: navigation bar on any side +
+ * keyboard, and for a [floating] pill the gesture strips too (see [pillBottomInsets]).
+ */
+@Composable
+internal fun barInsets(toolbarTop: Boolean, floating: Boolean): Modifier = when {
+    toolbarTop -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+    floating -> Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal))
+        .windowInsetsPadding(pillBottomInsets())
+    else -> Modifier.navigationBarsPadding().imePadding()
+}
 
 /** A picture of the bar of [tab] (not interactive): the bar a new tab will have, drawn on the new-tab sheet. */
 @Composable
@@ -521,7 +541,7 @@ internal fun BarPicture(
         bg = if (tab.isPrivate) scheme.onBackground else scheme.background,
         fg = if (tab.isPrivate) scheme.background else scheme.onBackground,
         fullAddress = fullAddress, bookmarked = false, interactive = false, chrome = chrome ?: own,
-        calls = BarCalls(onReader = {}), progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop),
+        calls = BarCalls(onReader = {}), progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop, floating),
         floating = floating, modifier = modifier.fillMaxWidth().clearAndSetSemantics {},
     )
 }
@@ -606,13 +626,14 @@ private fun BarBody(
     val shownItems = remember(items, window.barMaxButtons) { BarLayout.limit(items, window.barMaxButtons) }
     // One element of the row; [first] / [last] are its place in the group it is drawn in (the address field pads its outer side).
     // [bare]: a round button beside the floating pill, which has its own outline.
-    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean) -> Unit = { item, first, last, bare ->
+    // [fieldDp]: the width of the address field, which decides what is shown inside it (see [BarFit]).
+    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit = { item, first, last, bare, fieldDp ->
         when (item) {
             BarItem.BACK -> BarButton(Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, interactive, onLongClick = { calls.onHistory(false) }, onClick = calls.onBack)
             BarItem.FORWARD -> BarButton(Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, interactive, onLongClick = { calls.onHistory(true) }, onClick = calls.onForward)
             BarItem.ADDRESS -> AddressField(
-                tab, fg, fullAddress, interactive, chrome.field, newTabHint, calls,
-                Modifier.weight(1f).padding(start = if (first) 8.dp else 0.dp, end = if (last) 8.dp else 0.dp),
+                tab, fg, fullAddress, interactive, chrome.field, newTabHint, calls, fieldDp,
+                Modifier.weight(1f).padding(start = if (first) BarFit.FIELD_EDGE_DP.dp else 0.dp, end = if (last) BarFit.FIELD_EDGE_DP.dp else 0.dp),
             )
             // A blank tab has nothing to reload: the button stays, greyed out like back / forward without history.
             BarItem.RELOAD -> BarButton(
@@ -675,10 +696,27 @@ private fun BarBody(
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                shownItems.forEachIndexed { index, item -> renderItem(item, index == 0, index == shownItems.lastIndex, false) }
+                BarRow(shownItems, Modifier.weight(1f), renderItem)
             }
         }
         if (toolbarTop) line()
+    }
+}
+
+/** The elements of the bar that fit the row's width (see [BarFit]), measured where they are laid out. */
+@Composable
+private fun BarRow(
+    items: List<BarItem>,
+    modifier: Modifier,
+    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        val width = maxWidth.value
+        val shown = remember(items, width) { BarFit.items(width, items) }
+        val fieldDp = BarFit.fieldDp(width, shown)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            shown.forEachIndexed { index, item -> renderItem(item, index == 0, index == shown.lastIndex, false, fieldDp) }
+        }
     }
 }
 
@@ -698,7 +736,7 @@ private fun FloatingBarBody(
     modifier: Modifier,
     motion: Modifier,
     touchArea: Modifier,
-    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean) -> Unit,
+    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit,
 ) {
     val tokens = com.voluene.monobrowser.ui.theme.LocalUiTokens.current
     val material = tokens.isMaterial
@@ -732,14 +770,12 @@ private fun FloatingBarBody(
             ) {
                 Column(surface(Modifier.weight(1f), pillShape)) {
                     if (!toolbarTop) pillLine()
-                    Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        inside.forEachIndexed { index, item -> renderItem(item, index == 0, index == inside.lastIndex, false) }
-                    }
+                    BarRow(inside, Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), renderItem)
                     if (toolbarTop) pillLine()
                 }
                 aside.forEach { item ->
                     Box(surface(Modifier.defaultMinSize(48.dp, 48.dp), roundShape), contentAlignment = Alignment.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true, true) }
+                        Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true, true, 0f) }
                     }
                 }
             }
@@ -761,6 +797,7 @@ private fun AddressField(
     fieldCorners: ScreenAwareShape,
     newTabHint: Boolean,
     calls: BarCalls,
+    fieldDp: Float,
     modifier: Modifier,
 ) {
     val shown = if (UrlUtils.isAboutBlankUrl(tab.url)) "" else UrlUtils.displayUrl(tab.url)
@@ -774,16 +811,27 @@ private fun AddressField(
                     onLongClick = calls.onAddressLongPress,
                     onClick = calls.onOpenPalette,
                 ).pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Text) else Modifier,
-            ).padding(horizontal = 8.dp),
+            ).padding(horizontal = BarFit.FIELD_PADDING_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A page shown past a certificate warning is "Not secure" even over https.
         val display = AddressDisplay.of(tab.url).let { if (tab.certBypassed && it.secure == true) it.copy(secure = false) else it }
+        // A narrow field keeps the address readable: the extras only take what is left beside it.
+        val warningDp = if (tab.certBypassed) {
+            val words = rememberTextMeasurer().measure(
+                stringResource(R.string.site_not_secure_short),
+                style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f), fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
+            with(LocalDensity.current) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
+        } else 0f
+        val onReader = calls.onReader?.takeIf { tab.readerAvailable && !tab.isLoading }
+        val extras = BarFit.extras(fieldDp, display.secure != null, warningDp, onReader != null)
         if (display.secure != null) {
             // Lock (https) or warning (http): opens the site information sheet.
             val siteLabel = stringResource(if (display.secure) R.string.site_secure else R.string.site_not_secure)
             Box(
-                Modifier.padding(end = 4.dp).size(28.dp)
+                Modifier.padding(end = 2.dp).size(24.dp)
                     .then(if (interactive) Modifier.clickable(onClickLabel = stringResource(R.string.site_info), onClick = calls.onSiteInfo).semantics { contentDescription = siteLabel } else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
@@ -793,12 +841,12 @@ private fun AddressField(
                 )
             }
         }
-        if (tab.certBypassed) {
+        if (extras.warning) {
             // Certificate warning passed: said in words, not only by the icon.
             Text(
                 stringResource(R.string.site_not_secure_short), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f),
                 lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(12f), fontWeight = FontWeight.Bold, maxLines = 1,
-                modifier = Modifier.padding(end = 6.dp),
+                modifier = Modifier.padding(end = NOT_SECURE_GAP_DP.dp),
             )
         }
         if (display.secure != null && !fullAddress) {
@@ -821,29 +869,37 @@ private fun AddressField(
                 modifier = Modifier.weight(1f),
             )
         }
-        val onReader = calls.onReader
-        if (onReader != null && tab.readerAvailable && !tab.isLoading) {
+        if (onReader != null && extras.reader) {
             val readerLabel = stringResource(R.string.menu_reader)
             Box(
-                Modifier.padding(start = 4.dp).size(28.dp)
+                Modifier.size(BarFit.READER_DP.dp)
                     .then(if (interactive) Modifier.clickable(onClickLabel = readerLabel, onClick = onReader).semantics { contentDescription = readerLabel } else Modifier),
                 contentAlignment = Alignment.Center,
             ) { Icon(MenuIcons.Article, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp)) }
         }
-        BlockedBadge(tab, fg, calls.blockedCount)
+        BlockedBadge(tab, fg, calls.blockedCount, extras.badgeRoomDp)
     }
 }
 
-/** Blocked-requests counter of the page: its own recomposition scope, so a new count redraws only this badge. */
+/** The gap after the "Not secure" words. */
+private const val NOT_SECURE_GAP_DP = 6f
+
+/**
+ * Blocked-requests counter of the page: a shield and the number (not a boxed number, which reads as the tab counter).
+ * Its own recomposition scope, so a new count redraws only this badge. Left out when wider than [roomDp].
+ */
 @Composable
-internal fun BlockedBadge(tab: Tab, fg: Color, count: (Tab) -> Int) {
+internal fun BlockedBadge(tab: Tab, fg: Color, count: (Tab) -> Int, roomDp: Float = Float.MAX_VALUE) {
     val blocked = count(tab)
-    if (blocked <= 0) return
+    if (blocked <= 0 || BarFit.badgeDp(blocked) > roomDp) return
     val description = stringResource(R.string.tab_blocked_count, blocked)
-    Box(
-        Modifier.padding(start = 6.dp).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)
-            .semantics { contentDescription = description }.padding(horizontal = 4.dp),
-    ) { Text(blocked.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(11f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(11f), fontWeight = FontWeight.Bold, maxLines = 1) }
+    Row(
+        Modifier.padding(start = 2.dp).clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(MenuIcons.Shield, contentDescription = null, tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
+        Text(blocked.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(11f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(11f), fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 2.dp))
+    }
 }
 
 @Composable
