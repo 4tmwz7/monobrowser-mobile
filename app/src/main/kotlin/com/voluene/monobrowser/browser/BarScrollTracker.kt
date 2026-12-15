@@ -64,8 +64,8 @@ object PageEndReserve {
     const val AT_EDGE_DP = 2f
 
     /**
-     * This far (dp) from the edge the room is given up. More than the room itself (pill + lift + navigation area, about
-     * 116 dp at most): resizing the page changes the distance by that much and must not flip the decision back.
+     * This far (dp) from the edge the room is given up. More than the room itself (pill + lift + navigation or gesture
+     * area, about 116 dp at most): resizing the page changes the distance by that much and must not flip the decision back.
      */
     const val RELEASE_DP = 160f
 

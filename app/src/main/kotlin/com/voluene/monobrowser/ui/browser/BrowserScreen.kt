@@ -1281,9 +1281,14 @@ fun BrowserScreen(manager: TabManager) {
     val imeInsets = WindowInsets.ime
     val densityNow = androidx.compose.ui.platform.LocalDensity.current
     val imeShown by remember(imeInsets, densityNow) { androidx.compose.runtime.derivedStateOf { imeInsets.getBottom(densityNow) > 0 } }
-    // The pill's room at its edge; a bottom pill also stands above the gesture area, which the page reaches.
-    val pillRoom = FloatingBar.RESERVE_DP.dp +
-        if (!toolbarTop && !buttonsNavigation && !imeShown) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+    // The pill's room at its edge; a bottom pill also stands above the gesture area, which the page reaches. With
+    // 3 buttons the page already stops above the navigation bar, so only what the pill stands above beyond it counts.
+    val pillLift = if (toolbarTop || imeShown) 0.dp else {
+        val below = pillBottomInsets().asPaddingValues().calculateBottomPadding()
+        val padded = if (buttonsNavigation) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+        (below - padded).coerceAtLeast(0.dp)
+    }
+    val pillRoom = FloatingBar.RESERVE_DP.dp + pillLift
     fun pillPadding(on: Boolean) = if (!on) PaddingValues() else if (toolbarTop) PaddingValues(top = pillRoom) else PaddingValues(bottom = pillRoom)
     // A web page is resized (once) only at the edge the bar is on, or with the keyboard up (the field just above it).
     fun webReserve(blank: Boolean) = pillPadding(floatingBar && barVisible && !pip && !blank && (pageReserve || (imeShown && !toolbarTop)))
@@ -1446,8 +1451,9 @@ fun BrowserScreen(manager: TabManager) {
             val barReserve = androidx.compose.animation.core.animateDpAsState(
                 if (floatingBar && barVisible) FloatingBar.RESERVE_DP.dp else 0.dp, label = "barReserve",
             )
-            val clearBottom = if (!floatingBar) Modifier else
-                Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
+            val clearBottom = if (!floatingBar) Modifier else Modifier.windowInsetsPadding(
+                if (toolbarTop) WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom) else pillBottomInsets(),
+            )
             Box(
                 Modifier.weight(1f).fillMaxWidth()
                     .then(if (!toolbarTop) Modifier.statusBarsPadding() else if (!floatingBar) Modifier.navigationBarsPadding() else Modifier)
@@ -1644,8 +1650,9 @@ fun BrowserScreen(manager: TabManager) {
                 val barReserve = androidx.compose.animation.core.animateDpAsState(
                     if (floatingBar && barVisible && !startOwnsBar && !pip) FloatingBar.RESERVE_DP.dp else 0.dp, label = "barReserve",
                 )
-                val clearBottom = if (!floatingBar) Modifier else
-                    Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
+                val clearBottom = if (!floatingBar) Modifier else Modifier.windowInsetsPadding(
+                    if (toolbarTop) WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom) else pillBottomInsets(),
+                )
                 // The page (and the start page) slides with the address bar; the neighbour's preview comes in beside it.
                 Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipe.shownOffset(tab.id) }) {
                     androidx.compose.runtime.key(webViewGeneration) { WebViewHost(

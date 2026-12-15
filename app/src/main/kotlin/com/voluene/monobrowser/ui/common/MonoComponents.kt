@@ -66,7 +66,7 @@ import com.voluene.monobrowser.ui.theme.MonoShape
 
 /** Rectangular text button: outlined, or filled when [inverted]. In the MATERIAL style: rounded, tonal fill, no outline. */
 @Composable
-fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, inverted: Boolean = false, enabled: Boolean = true, horizontalPadding: Dp = 14.dp) {
+fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, inverted: Boolean = false, enabled: Boolean = true, horizontalPadding: Dp = 14.dp, maxLines: Int = 2) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     val bg = if (inverted) scheme.onBackground else tokens.secondaryFill(scheme)
@@ -83,7 +83,7 @@ fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
         // Large system fonts / narrow windows: wraps to a second line (then ellipsis) instead of being cut off.
         Text(
             label, color = fg.copy(alpha = if (enabled) 1f else 0.4f), fontWeight = FontWeight.Medium, fontSize = 14.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
 }
