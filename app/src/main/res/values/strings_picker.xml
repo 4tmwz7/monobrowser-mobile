@@ -10,6 +10,7 @@
     <string name="picker_cancel">Cancel</string>
     <string name="picker_failed">Can\'t build a rule for this element</string>
     <string name="picker_unavailable">Elements can\'t be removed on this page</string>
+    <string name="picker_loading">Wait until the page has loaded</string>
     <string name="picker_private">Removing elements isn\'t available in private tabs: the rule would be saved on this device</string>
     <string name="picker_removed">Element removed</string>
     <string name="picker_removed_off">Element removed here · ad blocking is off for this site, so it returns after a reload</string>

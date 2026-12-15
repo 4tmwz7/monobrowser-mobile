@@ -25,9 +25,15 @@ object ElementSelector {
         "data-testid", "data-test-id", "data-test", "data-qa", "data-cy", "data-component", "data-role", "data-ad-slot",
         "aria-label", "role", "name", "itemprop",
     )
-    const val MAX_CHAIN = 12
-    const val MAX_SELECTOR = 300
+    /** How many ancestors (the element included) the page reports; a deeper chain is reported as not [PickedElement.rooted]. */
+    const val MAX_CHAIN = 40
+    /** Long enough for a full structural path of [MAX_CHAIN] `tag:nth-of-type(n)` steps (the fallback candidate). */
+    const val MAX_SELECTOR = 2048
     const val MAX_CANDIDATES = 30
+    /** The largest `:nth-of-type` index the picker builds and accepts (the page's report is clamped to it). */
+    const val MAX_NTH = 9999
+    /** Stable ancestors tried as anchors of a candidate (the nearest ones). */
+    private const val MAX_ANCHORS = 4
     private const val MAX_ATTR_VALUE = 80
 
     private val TAG = Regex("^[a-z][a-z0-9-]{0,30}$")
@@ -54,6 +60,8 @@ object ElementSelector {
             val letters = segment.count { it.isLetter() }
             if (digits == segment.length && segment.length >= 4) return true // 12345
             if (segment.length >= 5 && digits >= 2 && letters >= 1) return true // a1b2c3, ember123, x7Kq92
+            // CSS-module hashes with one digit: aB3cD (upper and lower case around a digit).
+            if (segment.length >= 5 && digits >= 1 && letters >= 1 && segment.any { it.isUpperCase() } && segment.any { it.isLowerCase() }) return true
             if (segment.length in 5..12 && segment.count { it.isUpperCase() } >= 2 && !CAMEL_WORDS.matches(segment) &&
                 segment.none { it.isDigit() } && !segment.all { it.isUpperCase() }
             ) return true // bdVaJa
@@ -106,32 +114,37 @@ object ElementSelector {
 
     /**
      * Candidate selectors for `chain[level]`, best first: stable single-node selectors, the same anchored under a stable
-     * ancestor (descendant, then child path), and in the end the full structural path from `<body>` (always unique).
+     * ancestor (descendant, then child path), and in the end the structural path (always tried last, its place is reserved).
+     * With [rooted] (the chain reaches `<body>`) the path starts at `<body>` and is unique by construction; otherwise the
+     * chain was cut and the path starts at its top node without `body > `: it may match more than one element, which
+     * the page's exact-match test then refuses (the rule is only ever saved for a selector that matched exactly the element).
      */
-    fun candidates(chain: List<NodeInfo>, level: Int): List<String> {
+    fun candidates(chain: List<NodeInfo>, level: Int, rooted: Boolean = true): List<String> {
         if (level !in chain.indices) return emptyList()
         val out = LinkedHashSet<String>()
-        fun add(s: String?) {
-            if (s != null && out.size < MAX_CANDIDATES && isSafeSelector(s)) out += s
+        fun add(s: String?, limit: Int = MAX_CANDIDATES - 1) {
+            if (s != null && out.size < limit && isSafeSelector(s)) out += s
         }
         val node = chain[level]
-        simple(node).forEach(::add)
-        // Anchored under a stable ancestor: `anchor node`, and the strict child path.
-        for (j in level + 1 until minOf(chain.size, level + 5)) {
+        val nodeSimple = simple(node)
+        nodeSimple.forEach { add(it) }
+        // Anchored under the nearest stable ancestors: `anchor node` (descendant), and the child path from the anchor.
+        var anchors = 0
+        for (j in level + 1 until chain.size) {
+            if (anchors >= MAX_ANCHORS) break
             val a = chain[j]
             if (!strong(a)) continue
             val anchorSel = anchor(a) ?: continue
+            anchors++
             val path = (j - 1 downTo level).map { step(chain[it]) }
             if (path.any { it == null }) continue
-            val nodeSimple = simple(node).firstOrNull()
-            if (nodeSimple != null) add("$anchorSel $nodeSimple")
+            nodeSimple.firstOrNull()?.let { add("$anchorSel $it") }
             add("$anchorSel > " + path.joinToString(" > "))
             if (j > level + 1) add("$anchorSel " + path.joinToString(" > "))
         }
-        // Structural path from the top: unique by construction.
+        // The structural path from the top of the chain; its place among the candidates is reserved.
         val full = (chain.size - 1 downTo level).map { step(chain[it]) }
-        if (full.none { it == null }) add("body > " + full.joinToString(" > "))
-        // Without a tag we cannot build a thing for this node; fall back to nothing.
+        if (full.none { it == null }) add((if (rooted) "body > " else "") + full.joinToString(" > "), MAX_CANDIDATES)
         return out.toList()
     }
 
@@ -167,14 +180,18 @@ object ElementSelector {
     }
 
     private val QUOTED = Regex("\"(?:[^\"\\\\]|\\\\.)*\"")
-    private val ESCAPE = Regex("\\\\(?:[0-9a-fA-F]{1,6} ?|.)")
-    private val NTH = Regex(":nth-of-type\\(\\d{1,3}\\)")
-    private val FORBIDDEN_INSIDE = Regex("[{};<@!$%^&|`',()\\u0000-\\u001f\\u007f]")
+    /** The only escapes outside quotes that [escapeIdent] emits for what the picker uses: a leading digit (`\\31 `) and a lone `-`. */
+    private val ESCAPE = Regex("\\\\(?:3[0-9] |-)")
+    /** The only escapes inside a quoted value ([quote]): `\\` and `\"`. */
+    private val QUOTED_ESCAPE = Regex("\\\\[\\\\\"]")
+    private val NTH = Regex(":nth-of-type\\(\\d{1,4}\\)")
+    private val FORBIDDEN_INSIDE = Regex("[{};<@!$%^&|`',()+~\\u0000-\\u001f\\u007f]")
 
     /**
      * The last gate before a selector becomes a `host##selector` rule: only what [candidates] can produce (tags, `#id`,
      * `.class`, `[attr="value"]`, `:nth-of-type(n)`, descendant / child combinators). Nothing that starts another kind of
-     * filter (`+js(...)`, procedural `:has-text(...)`, a second rule on a new line, a comment...).
+     * filter (`+js(...)`, procedural `:has-text(...)`, a second rule on a new line, a comment...), no stray backslash
+     * (an escape could hide `{` or `:style(`), no dangling or doubled combinator.
      */
     fun isSafeSelector(selector: String): Boolean {
         if (selector.isBlank() || selector.length > MAX_SELECTOR || selector != selector.trim()) return false
@@ -182,9 +199,11 @@ object ElementSelector {
         if (selector.contains("##") || selector.contains("#@#") || selector.contains("#?#") || selector.contains("#$#")) return false
         // Quoted attribute values may hold anything printable except what is forbidden below; look at the rest without them.
         val values = QUOTED.findAll(selector).map { it.value }.toList()
-        if (values.any { FORBIDDEN_INSIDE.containsMatchIn(it.replace(ESCAPE, "")) }) return false
+        if (values.any { v -> v.replace(QUOTED_ESCAPE, "").let { FORBIDDEN_INSIDE.containsMatchIn(it) || it.substring(1, it.length - 1).any { c -> c == '\\' || c == '"' } } }) return false
         val skeleton = selector.replace(QUOTED, "\"\"").replace(ESCAPE, "x").replace(NTH, "")
-        if (skeleton.contains(':')) return false
+        if (skeleton.contains(':') || skeleton.contains('\\')) return false
+        // No dangling / doubled combinators (`a >`, `a > > b`).
+        if (skeleton.trimEnd().endsWith('>') || Regex(">\\s*>").containsMatchIn(skeleton)) return false
         if (FORBIDDEN_INSIDE.containsMatchIn(skeleton) || skeleton.replace("\"\"", "").contains('"')) return false
         // Balanced brackets, no comment.
         if (selector.contains("/*") || selector.contains("*/")) return false

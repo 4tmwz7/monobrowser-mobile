@@ -22,13 +22,24 @@ class MonoWebView(context: Context) : WebView(context) {
     /** Extra entries of the text selection menu (see [SelectionMenu]); null = the system's menu only. */
     internal var selectionMenu: SelectionMenu? = null
 
+    /**
+     * The element picker owns the page: no text selection toolbar, no long-press / right-click / middle-click menus, no
+     * pull-to-refresh (see [ElementPickerController]); the page script covers the page with its own overlay.
+     */
+    @Volatile var pickerLocked = false
+
+    /** The picker's bridge and page script are installed on this WebView (see [ElementPickerController.wire]). */
+    internal var pickerReady = false
+
     override fun startActionMode(callback: android.view.ActionMode.Callback?): android.view.ActionMode? {
+        if (pickerLocked) return null
         val extra = selectionMenu
         if (callback == null || extra == null) return super.startActionMode(callback)
         return super.startActionMode(extra.wrap(callback))
     }
 
     override fun startActionMode(callback: android.view.ActionMode.Callback?, type: Int): android.view.ActionMode? {
+        if (pickerLocked) return null
         val extra = selectionMenu
         if (callback == null || extra == null) return super.startActionMode(callback, type)
         return super.startActionMode(extra.wrap(callback), type)

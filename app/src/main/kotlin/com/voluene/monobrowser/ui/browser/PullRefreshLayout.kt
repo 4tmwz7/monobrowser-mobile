@@ -78,7 +78,7 @@ class PullRefreshLayout(context: Context) : FrameLayout(context) {
                 track(ev)
                 // A mouse (DeX) never pulls to refresh: dragging with it selects or drags, and the wheel scrolls.
                 canStart = PullRefresh.acceptsTool(isMouse = ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) &&
-                    content()?.canScrollVertically(-1) == false
+                    content()?.canScrollVertically(-1) == false && (content() as? MonoWebView)?.pickerLocked != true
                 (content() as? MonoWebView)?.pulledPastTop = false
                 pulling = false
             }

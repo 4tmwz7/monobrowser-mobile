@@ -112,7 +112,7 @@ internal class PageMenuController(
      * ([MonoWebView.takeSecondaryPress]) - this report or the native fallback - owns the menu, the other finds it gone.
      */
     private fun onPageMenuMessage(tabId: Long, webView: MonoWebView, message: String?, isMainFrame: Boolean, sourceOrigin: String) {
-        if (core.webViews[tabId] !== webView) return
+        if (core.webViews[tabId] !== webView || webView.pickerLocked) return // the element picker owns the page
         if (!isMainFrame || !PageMenuLogic.fromPageOrigin(sourceOrigin, webView.url)) return
         answered[tabId] = SystemClock.uptimeMillis()
         val tab = core.tab(tabId) ?: return

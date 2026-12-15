@@ -544,7 +544,7 @@ fun BrowserScreen(manager: TabManager) {
             ) { manager.toggleSplit() } else null,
             MenuId.SWAP_PANES to if (splitActive) MenuTile(R.string.split_swap, MenuIcons.Swap) { manager.swapSplit() } else null,
             MenuId.DEVICES to MenuTile(R.string.menu_devices, MenuIcons.Desktop) { devicesMenu = true },
-            MenuId.REMOVE_ELEMENT to MenuTile(R.string.menu_remove_element, MenuIcons.RemoveElement, enabled = isWeb && !tab.isPrivate) { manager.startElementPicker(tab.id) },
+            MenuId.REMOVE_ELEMENT to MenuTile(R.string.menu_remove_element, MenuIcons.RemoveElement, enabled = isWeb && !tab.isPrivate && manager.elementPickerSupported) { manager.startElementPicker(tab.id) },
             MenuId.EXIT to MenuTile(R.string.menu_exit, MenuIcons.Exit) { manager.host?.exitApp() },
             // Print / PDF: "/drukuj" or "/print" in the address bar.
         )
@@ -745,7 +745,8 @@ fun BrowserScreen(manager: TabManager) {
         glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null || aiSheet != null ||
             siteOptions != null || startBookmarkOptions != null || startFolderOptions != null || textSizeOpen ||
             (pageThemeDialog && siteHost != null) || creatingWorkspace || visibleDialog != null || highlightUi != null
-    fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None
+    // The element picker counts for Escape / Alt+Left (they act as Back, which closes it), not for [somethingElseOpen]: that one ends it.
+    fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None || manager.elementPickerUi.value != null
     fun onShortcut(shortcut: com.voluene.monobrowser.browser.Shortcut): Boolean {
         if (!settings.onboardingDone || pip) return false
         // Locked private page under the lock pane: no shortcut acts on it (MainActivity swallows the keys as well).
@@ -1454,6 +1455,8 @@ fun BrowserScreen(manager: TabManager) {
             if (!toolbarTop && !pip && !startOwnsBar) bar()
         } }
         } }
+        // "Remove element" mode: above the page and the bar, below every screen, sheet and menu (any of them ends it).
+        ElementPickerLayer(manager, activeId, suspended = pip || overlay != Overlay.None || somethingElseOpen())
         // Re-keyed when a private tab's UI is dismissed (see privateScopeEpoch): it goes without exit animations.
         if (!pip) androidx.compose.runtime.key(privateLayerKey) {
         // Full-screen overlays (and the menu sheet) follow the predictive back gesture.
@@ -1800,7 +1803,10 @@ fun BrowserScreen(manager: TabManager) {
         Presence(siteInfo) { info ->
             val host = HostUtils.hostOfUrl(tab.url)
             val rulesVersion by manager.removedElementsVersion.collectAsState()
-            val removedElements by produceState(emptyList<com.voluene.monobrowser.elementpicker.RemovedElement>(), host, rulesVersion) { value = manager.removedElements(host) }
+            val removedElements by produceState(emptyList<com.voluene.monobrowser.elementpicker.RemovedElement>(), host, rulesVersion, tab.isPrivate) {
+                // A private tab neither reads nor writes the rules file: the section stays hidden there.
+                value = if (tab.isPrivate) emptyList() else manager.removedElements(host)
+            }
             SiteInfoSheet(
                 info = info,
                 blockedCount = blockedCounts.value[tab.id] ?: 0,
@@ -1905,7 +1911,6 @@ fun BrowserScreen(manager: TabManager) {
                 onDismiss = { creatingWorkspace = false },
             )
         }
-        ElementPickerLayer(manager, activeId)
         HighlightsLayer(
             manager, tabs, privateLocked, ::shareText,
             openNote = { id -> notesOpenId = id; overlay = Overlay.Notes },

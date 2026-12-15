@@ -9,7 +9,7 @@ import org.junit.Test
 
 class PickerMessagesTest {
     private val token = "tok-123"
-    private fun msg(t: String = "sel", k: String = token, c: String) = """{"t":"$t","k":"$k","c":$c}"""
+    private fun msg(t: String = "sel", k: String = token, c: String, r: String = "") = """{"t":"$t","k":"$k",${if (r.isEmpty()) "" else "\"r\":$r,"}"c":$c}"""
 
     @Test fun parsesAChain() {
         val c = """[{"tag":"P","id":"x","cl":["a","b"],"a":{"data-testid":"t","evil":"y"},"n":2,"s":3},{"tag":"div","id":"","cl":[],"a":{},"n":1,"s":1}]"""
@@ -37,7 +37,7 @@ class PickerMessagesTest {
         assertNull(PickerMessages.parseSelection(msg(c = """[{"id":"x"}]"""), token))
         val tooMany = (0 until ElementSelector.MAX_CHAIN + 1).joinToString(",", "[", "]") { """{"tag":"div"}""" }
         assertNull(PickerMessages.parseSelection(msg(c = tooMany), token))
-        assertNull(PickerMessages.parseSelection("x".repeat(70_000), token))
+        assertNull(PickerMessages.parseSelection("x".repeat(210_000), token))
     }
 
     @Test fun clampsNumbers() {
@@ -62,11 +62,30 @@ class PickerMessagesTest {
         assertEquals("\"[\\\"a b\\\",\\\".c\\\"]\"", PickerMessages.candidatesArg(listOf("a b", ".c")))
     }
 
+    @Test fun readsWhetherTheChainIsRooted() {
+        val c = """[{"tag":"p"}]"""
+        assertTrue(PickerMessages.parseSelection(msg(c = c, r = "1"), token)!!.rooted)
+        assertFalse(PickerMessages.parseSelection(msg(c = c, r = "0"), token)!!.rooted)
+        assertTrue(PickerMessages.parseSelection(msg(c = c), token)!!.rooted)
+    }
+
     @Test fun scriptHasItsPlaceholdersFilled() {
-        val js = PickerScript.SCRIPT
-        assertFalse(js.contains("@ATTRS@") || js.contains("@MAXC@"))
+        val js = PickerScript.script("k3y")
+        assertFalse(js.contains("@ATTRS@") || js.contains("@MAXC@") || js.contains("@API@") || js.contains("@KEY@") || js.contains("@BRIDGE@"))
         assertTrue(js.contains("'data-testid'"))
-        assertTrue(js.contains("window.__monoPickBridge"))
-        assertEquals("(window.__monoPick?window.__monoPick.test(0,\"x\"):-1)", PickerScript.call("test", "0", "\"x\""))
+        // Strict: page code the script calls cannot walk `caller.arguments` to the key or the token.
+        assertTrue(js.startsWith("(function(){'use strict';"))
+        assertTrue(js.contains("NAME='__monoPickApi'") && js.contains("KEY='k3y'"))
+        assertTrue(js.contains("__monoPickBridge"))
+        // The page cannot replace the entry point, and nothing else is stored on `window`.
+        assertTrue(js.contains("defProp(win,NAME,{value:api,configurable:false,enumerable:false,writable:false})"))
+        // Untrusted events are ignored; the token never goes through JSON.stringify.
+        assertTrue(js.contains("gTrusted(e)"))
+        assertFalse(js.contains("stringify({"))
+        assertEquals(
+            "(typeof window.__monoPickApi==='function'?window.__monoPickApi(\"k3y\",'test',0,\"x\"):-1)",
+            PickerScript.call("k3y", "test", "0", "\"x\""),
+        )
+        assertEquals("(typeof window.__monoPickApi==='function'?window.__monoPickApi(\"k3y\",'stop'):-1)", PickerScript.call("k3y", "stop"))
     }
 }

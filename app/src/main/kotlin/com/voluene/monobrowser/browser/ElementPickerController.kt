@@ -44,11 +44,15 @@ data class ElementPickerUi(
  * (the same file as Settings -> Ad blocking -> My rules, so backup, sync and the engine rebuild come for free). The element
  * is hidden in the open page at once; later visits get it from the engine (cosmetic filtering).
  *
- * Safety: the page talks to the app through one WebMessageListener, accepted from the top frame of the tab's own origin
- * while the picker is on, with the one-time token the app gave the script. What a page can say is only a description of its own
+ * Safety: the page script is a document-start script that runs before the page's own ([PickerScript] describes what that
+ * buys); the page talks to the app through one WebMessageListener, accepted from the top frame of the tab's own origin
+ * while the picker is on, with the per-start token the app gave the script. What a page can say is only a description of its own
  * elements; the selectors are built here from it ([ElementSelector], which also checks the final text), so a page cannot put
- * other filter syntax into the rules file. Private tabs are not supported: a saved rule would put the visited host into
- * the on-disk rules (and backups), which a private tab must not do. Main thread, except the rules file (IO).
+ * other filter syntax into the rules file. While picking, the WebView is [MonoWebView.pickerLocked]. The picker ends at
+ * every new document (also a reload), when the WebView goes, with Cancel / Back / another tab / anything opening over the
+ * page - except while a rule is being saved, which always ends with the message (and Undo). Private tabs are not
+ * supported: a saved rule would put the visited host into the on-disk rules (and backups), which a private tab must not
+ * do. Main thread, except the rules file (IO).
  */
 internal class ElementPickerController(
     private val core: TabCore,
@@ -64,23 +68,36 @@ internal class ElementPickerController(
     private var token = ""
     private var startUrl = ""
     private var chain: List<NodeInfo> = emptyList()
+    private var rooted = true
     private var level = 0
     private var generation = 0
-    private val rulesLock = Any()
 
-    /** The picker's bridge on a WebView (normal tabs only; not the Glance preview). */
+    /** Random per app run: the key every call to the page script carries. */
+    private val apiKey = java.util.UUID.randomUUID().toString()
+
+    private fun page(function: String, vararg args: String) = PickerScript.call(apiKey, function, *args)
+
+    /** The picker needs a message listener and a document-start script (the page's own scripts must not get in first). */
+    val supported: Boolean get() = WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER) && core.documentStartScripts
+
+    /** The picker's bridge and page script on a WebView (normal tabs only; not the Glance preview). */
     fun wire(tab: Tab, webView: MonoWebView) {
-        if (tab.isPrivate || core.glance.value?.id == tab.id) return
-        if (!WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        if (tab.isPrivate || core.glance.value?.id == tab.id || !supported) return
         val id = tab.id
         runCatching {
             WebViewCompat.addWebMessageListener(webView, PickerScript.BRIDGE, setOf("*")) { _, message, sourceOrigin, isMainFrame, _ ->
                 onMessage(id, webView, message.data, isMainFrame, sourceOrigin.toString())
             }
+            WebViewCompat.addDocumentStartJavaScript(webView, PickerScript.script(apiKey), setOf("*"))
+            webView.pickerReady = true
         }
     }
 
     private fun current(tabId: Long): ElementPickerUi? = _ui.value?.takeIf { it.tabId == tabId }
+
+    private fun lock(tabId: Long, on: Boolean) {
+        (core.webViews[tabId] as? MonoWebView)?.pickerLocked = on
+    }
 
     // --- Starting and stopping ---
 
@@ -90,61 +107,78 @@ internal class ElementPickerController(
         val webView = core.webViews[tabId]
         val url = webView?.url.orEmpty()
         if (tab.isPrivate) return core.toast(R.string.picker_private)
+        if (tab.isLoading) return core.toast(R.string.picker_loading)
         val host = ElementRules.ruleHost(HostUtils.hostOfUrl(url))
         if (webView == null || host == null || !url.startsWith("http", ignoreCase = true) || tabId in core.errorUrls ||
-            core.glance.value?.id == tabId || !WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)
+            core.glance.value?.id == tabId || (webView as? MonoWebView)?.pickerReady != true
         ) return core.toast(R.string.picker_unavailable)
+        if (_ui.value?.busy == true) return // a rule is being saved
         cancel()
         token = java.util.UUID.randomUUID().toString()
         startUrl = url
         chain = emptyList()
+        rooted = true
         level = 0
         _ui.value = ElementPickerUi(tabId, host)
+        lock(tabId, true)
         val started = token
-        runCatching {
-            webView.evaluateJavascript(PickerScript.run("start", PickerMessages.jsString(started))) { raw ->
-                if (raw != "1" && token == started) {
-                    cancel()
-                    core.toast(R.string.picker_unavailable)
-                }
+        val failed = {
+            if (token == started) {
+                hardReset(tabId)
+                core.toast(R.string.picker_unavailable)
             }
-        }.onFailure {
-            cancel()
-            core.toast(R.string.picker_unavailable)
         }
+        runCatching {
+            webView.evaluateJavascript(page("start", PickerMessages.jsString(started))) { raw -> if (raw != "1") failed() }
+        }.onFailure { failed() }
     }
 
-    /** Ends picking without saving anything (Cancel, Back, another tab, a navigation). */
+    /** Ends picking without saving anything (Cancel, Back, another tab, something opening over the page). Ignored while a rule is being saved. */
     fun cancel() {
         val open = _ui.value ?: return
-        _ui.value = null
-        token = ""
-        chain = emptyList()
-        generation++
-        core.webViews[open.tabId]?.let { web -> runCatching { web.evaluateJavascript(PickerScript.call("stop"), null) } }
+        if (open.busy) return
+        hardReset(open.tabId, stopPage = true)
     }
 
-    fun forgetTab(id: Long) {
-        if (_ui.value?.tabId == id) {
+    /** Ends picking whatever is going on: the page script is told to stop only when [stopPage] (its document may be gone). */
+    private fun hardReset(tabId: Long, stopPage: Boolean = false) {
+        if (_ui.value?.tabId == tabId) {
             _ui.value = null
             token = ""
+            chain = emptyList()
+            generation++
         }
+        lock(tabId, false)
+        if (stopPage) core.webViews[tabId]?.let { web -> runCatching { web.evaluateJavascript(page("stop"), null) } }
     }
 
-    /** The page moved on (another document): what was picked is gone with it. */
+    /** The tab's WebView goes (closed, asleep, rebuilt, renderer died): nothing to tell its page any more. */
+    fun forgetTab(id: Long) = hardReset(id)
+
+    /**
+     * A new document starts in the tab (navigation, reload, also of the same URL): what was picked is gone with the old one.
+     * The page is told to stop too: should the load not replace the document after all, its overlay must not stay.
+     */
+    fun onPageStarted(tabId: Long) {
+        if (_ui.value?.tabId == tabId) hardReset(tabId, stopPage = true)
+    }
+
+    /** The page moved on without a new document (history API) or finished loading: a different URL ends picking too. */
     fun onNavigated(tabId: Long, url: String) {
-        if (_ui.value?.tabId != tabId) return
-        if (url.substringBefore('#') != startUrl.substringBefore('#')) cancel()
+        if (current(tabId) == null) return
+        if (url.substringBefore('#') != startUrl.substringBefore('#')) hardReset(tabId, stopPage = true)
     }
 
     // --- Picking ---
 
-    /** The page reported a tap. Accepted from the top frame at the tab's own origin, while picking, with the token only. */
+    /** The page reported a tap. Accepted from the top frame at the tab's own origin, while picking (and not saving), with the token only. */
     private fun onMessage(tabId: Long, webView: MonoWebView, message: String?, isMainFrame: Boolean, sourceOrigin: String) {
         if (core.webViews[tabId] !== webView || !isMainFrame || !PageMenuLogic.fromPageOrigin(sourceOrigin, webView.url)) return
-        if (current(tabId) == null || token.isEmpty()) return
+        val open = current(tabId) ?: return
+        if (open.busy || token.isEmpty()) return
         val picked = PickerMessages.parseSelection(message, token) ?: return
         chain = picked.chain
+        rooted = picked.rooted
         level = 0
         resolve()
     }
@@ -154,7 +188,7 @@ internal class ElementPickerController(
         val open = _ui.value ?: return
         val webView = core.webViews[open.tabId] ?: return
         val node = chain.getOrNull(level) ?: return
-        val candidates = ElementSelector.candidates(chain, level)
+        val candidates = ElementSelector.candidates(chain, level, rooted)
         val label = ElementSelector.label(node)
         val ask = ++generation
         val show = { selector: String? ->
@@ -165,9 +199,13 @@ internal class ElementPickerController(
                 )
             }
         }
-        if (candidates.isEmpty()) return show(null)
+        if (candidates.isEmpty()) {
+            // Nothing to test, but a preview of the element we leave must not stay (the page's `test` would have ended it).
+            runCatching { webView.evaluateJavascript(page("preview", "false"), null) }
+            return show(null)
+        }
         runCatching {
-            webView.evaluateJavascript(PickerScript.call("test", level.toString(), PickerMessages.candidatesArg(candidates))) { raw ->
+            webView.evaluateJavascript(page("test", level.toString(), PickerMessages.candidatesArg(candidates))) { raw ->
                 show(candidates.getOrNull(PickerMessages.parseTest(raw, candidates.size)))
             }
         }.onFailure { show(null) }
@@ -175,14 +213,14 @@ internal class ElementPickerController(
 
     /** "Wider" (the parent element) / "Narrower" (back towards the tapped one). */
     fun wider() {
-        if (chain.isNotEmpty() && level + 1 < chain.size) {
+        if (_ui.value?.busy != true && chain.isNotEmpty() && level + 1 < chain.size) {
             level++
             resolve()
         }
     }
 
     fun narrower() {
-        if (level > 0) {
+        if (_ui.value?.busy != true && level > 0) {
             level--
             resolve()
         }
@@ -194,55 +232,69 @@ internal class ElementPickerController(
         if (open.selector == null || open.busy) return
         val on = !open.previewing
         val webView = core.webViews[open.tabId] ?: return
+        val ask = generation // another selection (or the end of picking) meanwhile makes the answer stale
         runCatching {
-            webView.evaluateJavascript(PickerScript.call("preview", on.toString())) { raw ->
-                if (raw == "1") _ui.value = _ui.value?.takeIf { it.tabId == open.tabId }?.copy(previewing = on)
+            webView.evaluateJavascript(page("preview", on.toString())) { raw ->
+                if (raw == "1" && ask == generation) _ui.value = _ui.value?.takeIf { it.tabId == open.tabId }?.copy(previewing = on)
             }
         }
     }
 
     // --- Saving ---
 
-    /** "Remove": saves `host##selector`, hides the element in the open page, offers Undo. */
+    /**
+     * "Remove": saves `host##selector`, hides the element in the open page, offers Undo. Once started, saving always ends
+     * with the message (and a rule it added can be undone): Cancel is ignored meanwhile ([cancel]), and a reset of picking
+     * (a new page) only skips hiding the element in a document that is not the picked one.
+     */
     fun remove() {
         val open = _ui.value ?: return
         val selector = open.selector ?: return
         if (open.busy) return
         val rule = ElementRules.build(open.host, selector) ?: return core.toast(R.string.picker_failed)
         _ui.value = open.copy(busy = true)
+        val session = token
         core.scope.launch {
-            val saved = withContext(Dispatchers.IO) { addRule(rule) }
-            if (_ui.value?.tabId != open.tabId) return@launch // cancelled / left meanwhile; the rule stays saved
-            if (!saved) {
-                _ui.value = _ui.value?.copy(busy = false)
+            val result = withContext(Dispatchers.IO) { addRule(rule) }
+            // Not merely the same tab: picking may have been reset by a new page and started again meanwhile.
+            val sameSession = token == session
+            if (result == RuleResult.FAILED) {
+                if (sameSession) _ui.value = _ui.value?.copy(busy = false)
                 return@launch core.toast(R.string.adblock_rules_failed)
             }
             val webView = core.webViews[open.tabId]
             val pageHost = HostUtils.hostOfUrl(webView?.url)
-            _ui.value = null
-            token = ""
-            chain = emptyList()
-            generation++
-            // The same document only: after a navigation the engine applies the rule by itself.
-            if (webView != null) runCatching { webView.evaluateJavascript(PickerScript.call("commit", PickerMessages.jsString(selector)), null) }
+            if (sameSession) {
+                _ui.value = null
+                token = ""
+                chain = emptyList()
+                generation++
+                // The same document only: after a navigation the engine applies the rule by itself.
+                if (webView != null) runCatching { webView.evaluateJavascript(page("commit", PickerMessages.jsString(selector)), null) }
+                lock(open.tabId, false)
+            }
             _version.value++
             val active = adBlocker.isEnabledFor(pageHost) && !NativeAdblock.failed
-            core.showMessage(
-                core.str(if (active) R.string.picker_removed else R.string.picker_removed_off),
-                core.str(R.string.picker_undo),
-            ) { restore(open.tabId, RemovedElement(selector, rule), silent = true) }
+            val text = core.str(if (active) R.string.picker_removed else R.string.picker_removed_off)
+            // Undo only takes back what this save added: a rule that was there already stays.
+            if (result == RuleResult.ADDED) {
+                core.showMessage(text, core.str(R.string.picker_undo)) { restore(open.tabId, RemovedElement(selector, rule), silent = true) }
+            } else {
+                core.showMessage(text)
+            }
         }
     }
 
-    /** Brings an element back: the rule leaves the user's rules; the open page shows it again as far as it can without a reload. */
+    /** Brings an element back: the rule leaves the user's rules; the open page shows it again as far as it can without a reload. Not from a private tab (it must not write the rules file). */
     fun restore(tabId: Long, element: RemovedElement, silent: Boolean = false) {
+        if (core.isPrivate(tabId) && !silent) return
         core.scope.launch {
             val ok = withContext(Dispatchers.IO) { removeRule(element.line) }
             if (!ok) return@launch core.toast(R.string.adblock_rules_failed)
             _version.value++
             val webView = core.webViews[tabId]
             if (webView != null) {
-                runCatching { webView.evaluateJavascript(PickerScript.run("unhide", PickerMessages.jsString(element.selector)), null) }
+                runCatching { webView.evaluateJavascript(page("unhide", PickerMessages.jsString(element.selector)), null) }
             }
             if (!silent) core.toast(R.string.picker_restored)
         }
@@ -252,18 +304,20 @@ internal class ElementPickerController(
     suspend fun removedFor(pageHost: String?): List<RemovedElement> =
         withContext(Dispatchers.IO) { ElementRules.forHost(adBlocker.readUserRules(), pageHost) }
 
-    private fun addRule(rule: String): Boolean = synchronized(rulesLock) {
-        val current = adBlocker.readUserRules()
-        val next = ElementRules.add(current, rule)
-        if (next == current) return true
-        if (next.length > FilterListManager.MAX_USER_RULES_CHARS) return false
-        adBlocker.writeUserRules(next)
+    private enum class RuleResult { ADDED, EXISTED, FAILED }
+
+    private fun addRule(rule: String): RuleResult {
+        var existed = false
+        val ok = adBlocker.updateUserRules { current ->
+            val next = ElementRules.add(current, rule)
+            when {
+                next == current -> { existed = true; current }
+                next.length > FilterListManager.MAX_USER_RULES_CHARS -> null
+                else -> next
+            }
+        }
+        return if (!ok) RuleResult.FAILED else if (existed) RuleResult.EXISTED else RuleResult.ADDED
     }
 
-    private fun removeRule(line: String): Boolean = synchronized(rulesLock) {
-        val current = adBlocker.readUserRules()
-        val next = ElementRules.remove(current, line)
-        if (next == current) return true
-        adBlocker.writeUserRules(next)
-    }
+    private fun removeRule(line: String): Boolean = adBlocker.updateUserRules { current -> ElementRules.remove(current, line) }
 }

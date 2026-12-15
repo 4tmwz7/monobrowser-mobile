@@ -61,8 +61,23 @@ class RustAdBlocker internal constructor(
     /** The user's own rules (blocking IO: call off the main thread). */
     fun readUserRules(): String = runCatching { manager.userRulesFile.takeIf { it.isFile }?.readText().orEmpty() }.getOrDefault("")
 
+    /** One writer at a time: [updateUserRules] reads, changes and writes under it, [writeUserRules] writes under it. */
+    private val userRulesLock = Any()
+
+    /**
+     * Read - change - write of the user's own rules in one step (blocking IO, off the main thread): [transform] gets the
+     * current text and returns the new one (the same text = nothing to write, true) or null to refuse (false). Settings,
+     * backup import and the element picker all go through the same lock, so none of them loses another's change.
+     */
+    fun updateUserRules(transform: (current: String) -> String?): Boolean = synchronized(userRulesLock) {
+        val current = readUserRules()
+        val next = transform(current) ?: return false
+        if (next == current) return true
+        writeUserRules(next)
+    }
+
     /** Saves the user's own rules (blocking IO, atomic) and rebuilds the engine with them. */
-    fun writeUserRules(text: String): Boolean {
+    fun writeUserRules(text: String): Boolean = synchronized(userRulesLock) {
         val clean = text.take(FilterListManager.MAX_USER_RULES_CHARS)
         val ok = runCatching {
             val file = manager.userRulesFile
@@ -70,7 +85,7 @@ class RustAdBlocker internal constructor(
             if (clean.isBlank()) file.delete() else com.voluene.monobrowser.util.writeTextAtomically(file, clean)
         }.isSuccess
         if (ok) manager.userRulesChanged()
-        return ok
+        ok
     }
 
     /** Downloads all lists now (ignores staleness and the Wi-Fi-only switch). */

@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,14 +44,18 @@ import com.voluene.monobrowser.ui.theme.MonoShape
 /**
  * "Remove element" mode: while it runs, the page behind shows an outline round the touched element (drawn by the page
  * script) and this bar sits at the bottom: what is selected (`tag.class` and the selector), Wider / Narrower (parent /
- * back), Preview (hide it for a moment), Remove and Cancel. The picker ends when the tab is not the one on screen any more.
+ * back), Preview (hide it for a moment), Remove and Cancel. The picker ends when the tab is not the one on screen any more
+ * or when [suspended] (a screen, sheet, menu or dialog opens over the page; picture-in-picture): the layer is composed below
+ * those, and its Back handler is only created while picking, so Back closes the picker first. While a rule is being saved
+ * nothing cancels it (the controller ignores Cancel until the save is done).
  */
 @Composable
-fun ElementPickerLayer(manager: TabManager, activeTabId: Long) {
+fun ElementPickerLayer(manager: TabManager, activeTabId: Long, suspended: Boolean) {
     val ui by manager.elementPickerUi.collectAsState()
     val state = ui ?: return
-    if (state.tabId != activeTabId) {
-        LaunchedEffect(state.tabId, activeTabId) { manager.cancelElementPicker() }
+    if (state.tabId != activeTabId || suspended) {
+        // Keyed on busy too: a save that fails while the picker is out of sight must still end it.
+        LaunchedEffect(state.tabId, activeTabId, suspended, state.busy) { manager.cancelElementPicker() }
         return
     }
     BackHandler { manager.cancelElementPicker() }
@@ -91,8 +94,8 @@ private fun ElementPickerBar(
                 .then(if (tokens.elevation > 0.dp) Modifier.shadow(tokens.elevation, shape) else Modifier)
                 .background(tokens.surface(scheme), shape)
                 .then(if (tokens.dividers) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-                // The bar is a surface of its own: taps on it never reach the page below.
-                .pointerInput(Unit) { detectTapGestures { } }
+                // The bar is a surface of its own: nothing done on it (taps, swipes, drags) reaches what is below or around it.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -122,7 +125,7 @@ private fun ElementPickerBar(
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MonoButton(stringResource(R.string.picker_cancel), onCancel, Modifier.weight(1f))
+                MonoButton(stringResource(R.string.picker_cancel), onCancel, Modifier.weight(1f), enabled = !state.busy)
                 MonoButton(stringResource(R.string.picker_remove), onRemove, Modifier.weight(1f), inverted = true, enabled = selected && !state.busy)
             }
         }

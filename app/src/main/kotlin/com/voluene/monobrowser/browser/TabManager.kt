@@ -347,6 +347,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Changes whenever a removed-element rule is added or taken back (site information reloads its list). */
     val removedElementsVersion: StateFlow<Int> = elementPicker.rulesVersion
 
+    /** The WebView can run the picker (a message listener and document-start scripts). */
+    val elementPickerSupported: Boolean get() = elementPicker.supported
     fun startElementPicker(tabId: Long) = elementPicker.start(tabId)
     fun cancelElementPicker() = elementPicker.cancel()
     fun elementPickerWider() = elementPicker.wider()
@@ -1284,6 +1286,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onRendererGone(tabId: Long, didCrash: Boolean) {
         val webView = webViews.remove(tabId) ?: return
         android.util.Log.w(TAG, "renderer of tab $tabId gone (crash=$didCrash)")
+        elementPicker.forgetTab(tabId)
         media.onRendererGone(tabId)
         cancelDialogsOf(tabId)
         _loadProgress.update { it - tabId }
@@ -1327,6 +1330,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         override fun wire(tab: Tab, webView: MonoWebView, pageContext: PageThemeContext) = wireWebView(tab, webView)
 
         override fun releasing(id: Long) {
+            elementPicker.forgetTab(id) // the WebView goes (sleep, rebuilt for a new window / profile): the page script goes with it
             media.clearTab(id)
             zoomControl.forgetPinch(id)
             cancelDialogsOf(id)
@@ -1362,13 +1366,15 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             startDownload(tab.id, url, userAgent, contentDisposition, mimeType)
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
-        webView.setOnLongClickListener { pageMenus.handleLongPress(tab.id, webView) }
-        webView.onSecondaryClick = { pageMenus.handleMouseSecondary(tab.id, webView) }
+        webView.setOnLongClickListener { webView.pickerLocked || pageMenus.handleLongPress(tab.id, webView) }
+        webView.onSecondaryClick = { if (!webView.pickerLocked) pageMenus.handleMouseSecondary(tab.id, webView) }
         webView.onDropPermissions = { host?.requestDropPermissions(it) }
         webView.acceptsDrops = { privateSession.pageAcceptsDrop(tab.id) }
+        // The picker's document-start script goes in before the page menu's: its listeners are the first on the page.
+        elementPicker.wire(tab, webView)
         // The page's real context menu (links, pictures, text, the page); the Glance preview keeps the native hit test.
         if (_glance.value?.id != tab.id) pageMenus.installBridge(tab.id, webView)
-        webView.onMiddleClick = { pageMenus.handleMouseLink(tab.id, webView, background = true) }
+        webView.onMiddleClick = { if (!webView.pickerLocked) pageMenus.handleMouseLink(tab.id, webView, background = true) }
         // A touch or click in a pane of a split focuses it (the active tab is always the focused pane's).
         webView.onTouchDown = { if (tab.id != _activeTabId.value && tab.id in visibleTabIds) activate(tab.id) }
         webView.onWheelZoom = { up ->
@@ -1377,7 +1383,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
         highlightControl.wire(tab, webView)
-        elementPicker.wire(tab, webView)
         if (tab.muted) media.applyMute(tab.id, webView, true)
         userscriptControl.applyUserscripts(tab.isPrivate, webView)
         fingerprint.sync(webView, tab.isPrivate, tab.url)
@@ -1667,6 +1672,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onPageStarted(tabId: Long, url: String) {
         pool.restoring.remove(tabId) // a load that started on its own wins over a saved state still being read
         pool.markStateDirty(tabId)
+        elementPicker.onPageStarted(tabId) // a new document (also a reload of the same URL): what was picked is gone
         appearance.applyPageTheme(tabId, url)
         if (errorUrls[tabId] != url) errorUrls.remove(tabId)
         pendingBlocked[tabId]?.set(0) // counts of the previous page

@@ -10,6 +10,7 @@
     <string name="picker_cancel">Anuluj</string>
     <string name="picker_failed">Nie da się zbudować reguły dla tego elementu</string>
     <string name="picker_unavailable">Na tej stronie nie można usuwać elementów</string>
+    <string name="picker_loading">Poczekaj, aż strona się załaduje</string>
     <string name="picker_private">Usuwanie elementów nie działa w kartach prywatnych: reguła zostałaby zapisana na urządzeniu</string>
     <string name="picker_removed">Usunięto element</string>
     <string name="picker_removed_off">Usunięto element · blokowanie reklam jest wyłączone dla tej witryny, więc wróci po przeładowaniu</string>

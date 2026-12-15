@@ -22,6 +22,7 @@ class ElementSelectorTest {
         listOf(
             "css-1x2y3z", "sc-bdVaJa", "jsx-3892174", "_ngcontent-abc-c12", "ember123", "a1b2c3d4", "e0f1a2b3c4d5", "x7Kq92",
             "svelte-1abcd", "post-12345", ":r1:", "md:flex", "550e8400-e29b-41d4-a716-446655440000", "bdVaJa", "",
+            "aB3cD", "Banner_root__aB3cD", "Button_label__x9Ypq",
         ).forEach { assertTrue(it, ElementSelector.looksRandom(it)) }
     }
 
@@ -94,7 +95,7 @@ class ElementSelectorTest {
     @Test fun safeSelectorAcceptsWhatTheBuilderMakes() {
         listOf(
             "#a", ".b", "div.c.d", "a[href=\"x/y\"]", "body > div:nth-of-type(2) > p", "#x div > p:nth-of-type(12)", "section[aria-label=\"Close ad\"]",
-            "[data-x=\"1\"]", ".a\\:b", "div.\\31 x",
+            "[data-x=\"1\"]", "div.\\31 x", "#\\-", "div:nth-of-type(9999)", "a[title=\"a\\\"b\\\\\"]",
         ).forEach { assertTrue(it, ElementSelector.isSafeSelector(it)) }
     }
 
@@ -103,7 +104,33 @@ class ElementSelectorTest {
             "", " ", "+js(set-constant, a, b)", "^script:has-text(x)", "div\n||evil.com^", "div##.x", "div#@#x", "div:has-text(ad)", "div:not(.x)",
             "div:matches-css(display: block)", "div{display:none}", "div;", "/* c */ div", "div[a=\"x\"", "div]", "div[[a]]", "a > ", "div\u0000",
             "div[a=\"x{y}\"]", "div'x'", "x".repeat(ElementSelector.MAX_SELECTOR + 1), "!comment", "div,p", "div:nth-of-type(2", "-div",
+            // escapes can hide syntax: only the ones the builder emits (a leading digit, a lone dash) pass
+            "div\\{background\\:red\\}", "div\\", ".a\\:b", "div[a=\"\\:style(x)\"]", "a[b=\"\\\"]", "a >", "a > > b", "a > b >", "div:nth-of-type(10000)", "a+b", "a~b",
         ).forEach { assertFalse(it, ElementSelector.isSafeSelector(it)) }
+    }
+
+    @Test fun theFullPathAlwaysSurvivesTheCandidateLimit() {
+        // Every ancestor is a stable anchor and the node has many names: the limited slots fill up with non-unique candidates.
+        val chain = (0 until 8).map { node(tag = "div", classes = listOf("a$it", "b$it", "c$it", "d$it").map { c -> c.replace(Regex("[0-9]"), "x") }, attrs = mapOf("data-component" to "box"), nth = 2, same = 3) }
+        val c = ElementSelector.candidates(chain, 0)
+        assertTrue(c.size <= ElementSelector.MAX_CANDIDATES)
+        assertTrue(c.last().startsWith("body > div:nth-of-type(2) > "))
+    }
+
+    @Test fun aCutChainDoesNotGetABodyPrefix() {
+        // 40 anonymous levels: the chain stops at MAX_CHAIN and does not reach <body>.
+        val chain = (0 until ElementSelector.MAX_CHAIN).map { node(tag = "div", nth = 2, same = 3) }
+        val cut = ElementSelector.candidates(chain, 0, rooted = false)
+        assertTrue(cut.isNotEmpty())
+        assertTrue(cut.none { it.startsWith("body") })
+        assertTrue(cut.all { ElementSelector.isSafeSelector(it) })
+        assertTrue(ElementSelector.candidates(chain, 0, rooted = true).last().startsWith("body > "))
+    }
+
+    @Test fun aFarAnchorIsUsedForADeepNode() {
+        val chain = listOf(node(tag = "span", nth = 1, same = 2)) + (1..9).map { node(tag = "div") } + listOf(node(id = "content"), node(tag = "div"))
+        val c = ElementSelector.candidates(chain, 0, rooted = false)
+        assertTrue(c.any { it.startsWith("#content > ") && it.endsWith("span:nth-of-type(1)") })
     }
 
     @Test fun nonIdentifierTagIsIgnored() {

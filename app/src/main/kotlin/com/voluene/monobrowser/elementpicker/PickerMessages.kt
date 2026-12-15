@@ -9,15 +9,19 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** What the page reports about a tapped element. */
-data class PickedElement(val chain: List<NodeInfo>)
+data class PickedElement(
+    val chain: List<NodeInfo>,
+    /** The chain ends just below `<body>` (it was not cut at [ElementSelector.MAX_CHAIN]): a path from `<body>` is exact. */
+    val rooted: Boolean = true,
+)
 
 /** Messages between the app and the picker script ([PickerScript]). Pages post anything: every field is checked here. */
 object PickerMessages {
-    private const val MAX_MESSAGE = 60_000
+    private const val MAX_MESSAGE = 200_000
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * A `{"t":"sel","k":"<token>","c":[{tag,id,cl,a,n,s},...]}` message: the picked element and its ancestors. Null for anything
+     * A `{"t":"sel","k":"<token>","r":0|1,"c":[{tag,id,cl,a,n,s},...]}` message: the picked element and its ancestors. Null for anything
      * else, a wrong [token] (the page cannot know it), or an empty / oversized chain.
      */
     fun parseSelection(message: String?, token: String): PickedElement? {
@@ -27,7 +31,7 @@ object PickerMessages {
         val arr = obj["c"] as? JsonArray ?: return null
         if (arr.isEmpty() || arr.size > ElementSelector.MAX_CHAIN) return null
         val chain = arr.map { node(it as? JsonObject ?: return null) ?: return null }
-        return PickedElement(chain)
+        return PickedElement(chain, rooted = (obj["r"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull != 0)
     }
 
     private fun node(o: JsonObject): NodeInfo? {
@@ -42,8 +46,8 @@ object PickerMessages {
             id = o.str("id")?.takeIf { it.length <= 80 },
             classes = classes,
             attrs = attrs,
-            nth = o.int("n")?.coerceIn(1, 9999) ?: 1,
-            sameTag = o.int("s")?.coerceIn(1, 9999) ?: 1,
+            nth = o.int("n")?.coerceIn(1, ElementSelector.MAX_NTH) ?: 1,
+            sameTag = o.int("s")?.coerceIn(1, ElementSelector.MAX_NTH) ?: 1,
         )
     }
 
