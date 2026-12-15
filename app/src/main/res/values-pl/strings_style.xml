@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ui_style">Styl</string>
+    <string name="ui_style_material">Material</string>
+    <string name="ui_style_mono">Mono</string>
+    <string name="ui_style_material_hint">Zaokrąglony i miękki, ze sprężystymi animacjami, rozmyciem i cieniami.</string>
+    <string name="ui_style_mono_hint">Płaski i monochromatyczny, z ostrymi krawędziami i cienkimi liniami.</string>
+    <string name="menu_remove_element">Usuń element</string>
+</resources>

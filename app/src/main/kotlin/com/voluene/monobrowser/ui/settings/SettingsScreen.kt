@@ -431,6 +431,7 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
                 stringResource(R.string.settings_remove), { env.manager.clearAllIdentities() }, dismiss,
             )
         }
+        "uiStyle" -> ChoiceDialog(stringResource(R.string.settings_ui_style), names.uiStyles.toList(), settings.uiStyle, { c -> update { it.copy(uiStyle = c) } }, dismiss)
         "mode" -> ChoiceDialog(stringResource(R.string.settings_mode), names.modes.toList(), settings.themeMode, { c -> update { it.copy(themeMode = c) } }, dismiss)
         "pageMode" -> ChoiceDialog(stringResource(R.string.settings_page_theme), names.modes.toList(), settings.pageThemeMode, { c -> update { it.copy(pageThemeMode = c) } }, dismiss)
         "customUrl" -> TextInputDialog(

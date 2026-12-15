@@ -88,6 +88,7 @@ internal fun menuItemLabel(id: MenuId): String = stringResource(
         MenuId.HIGHLIGHTS -> R.string.menu_highlights
         MenuId.DEVICES -> R.string.menu_devices
         MenuId.EXIT -> R.string.menu_exit
+        MenuId.REMOVE_ELEMENT -> R.string.menu_remove_element
     },
 )
 
@@ -172,7 +173,7 @@ internal fun MenuLayoutPage(manager: TabManager, onBack: () -> Unit) {
                 entries = entries,
                 onToggle = { id -> manager.updateSettings { it.copy(menuHidden = MenuLayout.toggle(it.menuHidden, MenuId.valueOf(id))) } },
                 onMove = { id, delta -> manager.updateSettings { it.copy(menuOrder = MenuLayout.move(it.menuOrder, MenuId.valueOf(id), delta)) } },
-                onReset = { manager.updateSettings { it.copy(menuOrder = emptyList(), menuHidden = emptyList()) } },
+                onReset = { manager.updateSettings { it.copy(menuOrder = emptyList(), menuHidden = emptyList(), menuTileSizes = emptyMap()) } },
                 header = {
                     Text(
                         stringResource(R.string.settings_menu_layout_hint), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),

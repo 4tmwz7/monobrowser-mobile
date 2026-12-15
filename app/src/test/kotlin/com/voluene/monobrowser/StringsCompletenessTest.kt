@@ -8,20 +8,28 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** Every text of the app exists in English and Polish (nothing hard-coded, nothing missing in one language). */
 class StringsCompletenessTest {
-    private fun resFile(dir: String): File {
+    /** Every `strings*.xml` of a resource directory (each feature keeps its texts in its own file, e.g. `strings_style.xml`). */
+    private fun resFiles(dir: String): List<File> {
         // Unit tests run in the module directory; tolerate the repository root as well.
-        val candidates = listOf(File("src/main/res/$dir/strings.xml"), File("app/src/main/res/$dir/strings.xml"))
-        return candidates.first { it.isFile }
+        val base = listOf(File("src/main/res/$dir"), File("app/src/main/res/$dir")).first { it.isDirectory }
+        return base.listFiles { f -> f.isFile && f.name.startsWith("strings") && f.name.endsWith(".xml") }!!.sortedBy { it.name }
     }
 
     private class Entry(val name: String, val text: String, val translatable: Boolean)
 
     private fun read(dir: String): Map<String, Entry> {
-        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(resFile(dir))
-        val nodes = doc.documentElement.getElementsByTagName("string")
-        return (0 until nodes.length).map { nodes.item(it) as org.w3c.dom.Element }.associate { e ->
-            e.getAttribute("name") to Entry(e.getAttribute("name"), e.textContent, e.getAttribute("translatable") != "false")
+        val result = LinkedHashMap<String, Entry>()
+        for (file in resFiles(dir)) {
+            val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+            val nodes = doc.documentElement.getElementsByTagName("string")
+            for (i in 0 until nodes.length) {
+                val e = nodes.item(i) as org.w3c.dom.Element
+                val name = e.getAttribute("name")
+                assertTrue("string $name is defined twice (also in ${file.name})", name !in result)
+                result[name] = Entry(name, e.textContent, e.getAttribute("translatable") != "false")
+            }
         }
+        return result
     }
 
     private val english = read("values")

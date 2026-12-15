@@ -40,6 +40,18 @@ enum class ToolbarPosition { BOTTOM, TOP, AUTO }
 @Serializable
 enum class TabBarMode { OFF, TOP, SIDE }
 
+/**
+ * The look of the whole UI: MATERIAL = the familiar rounded Android look (soft shapes, springy motion, blur, shadows,
+ * few dividers); MONO = the strictly monochrome, hard-edged look (its corners can still be rounded, see
+ * [AppSettings.roundedCorners]).
+ */
+@Serializable
+enum class UiStyle { MATERIAL, MONO }
+
+/** How the address bar sits: a floating pill above the gesture line, docked full width, or AUTO = floating with gesture navigation, docked with buttons. */
+@Serializable
+enum class BarStyle { AUTO, FLOATING, DOCKED }
+
 /** Light/dark choice; only the default theme follows it (colour presets are intrinsically light or dark). */
 @Serializable
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -73,6 +85,18 @@ data class AppSettings(
     val customTheme: CustomTheme? = null,
     /** Rounded corners on the UI surfaces, matched to the screen's corners (default: strictly rectangular; see `MonoShapes`). */
     val roundedCorners: Boolean = false,
+    /** Look of the UI. Settings written before this existed read as MONO, so nobody's UI changes by an update. */
+    val uiStyle: UiStyle = UiStyle.MONO,
+    /** Floating pill or docked bar (AUTO follows the system navigation mode). */
+    val barStyle: BarStyle = BarStyle.AUTO,
+    /** Which ready-made set of bar gestures is in use; see [GestureBindings]. The three actions below are what counts. */
+    val gesturePreset: GesturePreset = GesturePreset.NEW,
+    /** Swipe on the address bar, left to right. */
+    val gestureSwipeRight: GestureAction = GestureAction.TAB_SIDEBAR,
+    /** Swipe on the address bar, right to left. */
+    val gestureSwipeLeft: GestureAction = GestureAction.PREVIOUS_USED_TAB,
+    /** Swipe up on the address bar (down when the bar is at the top). */
+    val gestureSwipeUp: GestureAction = GestureAction.NEW_TAB,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Light/dark of web pages (`prefers-color-scheme`), independent of the browser UI [themeMode]; per-site overrides win. */
     val pageThemeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -120,6 +144,8 @@ data class AppSettings(
     val menuOrder: List<String> = emptyList(),
     /** Main menu entries the user hid (names of [MenuId]); Settings can never be hidden. */
     val menuHidden: List<String> = emptyList(),
+    /** Main menu: tile size per entry (key = [MenuId] name); a missing entry is NORMAL. See [MenuLayout.size]. */
+    val menuTileSizes: Map<String, MenuTileSize> = emptyMap(),
     /** Start page tiles show the site's icon (from the pages you visit; nothing is downloaded for it) instead of a letter. */
     val showFavicons: Boolean = true,
     /** Site icons are drawn in greyscale (applied when drawing). */
@@ -244,7 +270,7 @@ object SettingsCodec {
         val custom = s.customSearchUrl.trim().takeIf(::isValidSearchUrl) ?: AppSettings.DEFAULT_CUSTOM_SEARCH_URL
         val home = s.homepageUrl.trim().takeIf(::isValidHomepage).orEmpty()
         val customTheme = s.customTheme?.let(CustomThemes::sanitize)
-        return s.copy(
+        return GestureBindings.sanitize(s).copy(
             customSearchUrl = custom,
             homepageUrl = home,
             customTheme = customTheme,
@@ -265,6 +291,7 @@ object SettingsCodec {
             startBackgroundDim = StartBackground.clampDim(s.startBackgroundDim),
             menuOrder = MenuLayout.sanitizeOrder(s.menuOrder),
             menuHidden = MenuLayout.sanitizeHidden(s.menuHidden),
+            menuTileSizes = MenuLayout.sanitizeSizes(s.menuTileSizes),
             barItems = BarLayout.ids(BarLayout.parse(s.barItems)),
             clearOnExit = ClearOnExit.ids(ClearOnExit.parse(s.clearOnExit)),
             privateLockDelaySec = s.privateLockDelaySec.takeIf { it in AppSettings.PRIVATE_LOCK_DELAYS } ?: 60,

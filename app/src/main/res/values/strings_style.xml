@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_ui_style">Style</string>
+    <string name="ui_style_material">Material</string>
+    <string name="ui_style_mono">Mono</string>
+    <string name="ui_style_material_hint">Rounded and soft, with springy motion, blur and shadows.</string>
+    <string name="ui_style_mono_hint">Flat and monochrome, with hard edges and thin lines.</string>
+    <string name="menu_remove_element">Remove element</string>
+</resources>

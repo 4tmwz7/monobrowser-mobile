@@ -15,7 +15,7 @@ enum class SettingsItem {
     NEWTAB_PAGE, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND, NEWTAB_FOCUS,
 
     // Appearance
-    THEME, MODE, ROUNDED_CORNERS, TOOLBAR_POSITION, TAB_BAR, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR,
+    UI_STYLE, THEME, MODE, ROUNDED_CORNERS, TOOLBAR_POSITION, TAB_BAR, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR,
 
     // Tabs and gestures
     LINK_LONG_PRESS, GESTURE_TIPS, PAGE_COST, PAGE_COST_MEASURE, THROTTLE_BACKGROUND,
@@ -55,7 +55,7 @@ object SettingsStructure {
             SettingsItem.START_BACKGROUND, SettingsItem.NEWTAB_FOCUS,
         ),
         SettingsCategory.APPEARANCE to listOf(
-            SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS, SettingsItem.TOOLBAR_POSITION, SettingsItem.TAB_BAR, SettingsItem.BAR_LAYOUT,
+            SettingsItem.UI_STYLE, SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS, SettingsItem.TOOLBAR_POSITION, SettingsItem.TAB_BAR, SettingsItem.BAR_LAYOUT,
             SettingsItem.MENU_LAYOUT, SettingsItem.FULL_ADDRESS, SettingsItem.ALWAYS_SHOW_BAR,
         ),
         SettingsCategory.TABS_GESTURES to listOf(

@@ -27,6 +27,7 @@ import com.voluene.monobrowser.settings.TabBarMode
 import com.voluene.monobrowser.settings.ThemeMode
 import com.voluene.monobrowser.settings.Themes
 import com.voluene.monobrowser.settings.ToolbarPosition
+import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.update.UpdateNotesSheet
 import com.voluene.monobrowser.ui.update.updateStatusText
@@ -62,6 +63,7 @@ internal class SettingsNames(
     val tabBars: Map<TabBarMode, String>,
     val links: Map<LinkLongPress, String>,
     val modes: Map<ThemeMode, String>,
+    val uiStyles: Map<UiStyle, String>,
 )
 
 @Composable
@@ -84,6 +86,7 @@ internal fun rememberSettingsNames(): SettingsNames {
             tabBars = mapOf(TabBarMode.TOP to text(R.string.settings_tabbar_top), TabBarMode.SIDE to text(R.string.settings_tabbar_side), TabBarMode.OFF to text(R.string.settings_tabbar_off)),
             links = mapOf(LinkLongPress.GLANCE to text(R.string.settings_link_glance), LinkLongPress.MENU to text(R.string.settings_link_menu)),
             modes = mapOf(ThemeMode.SYSTEM to text(R.string.settings_mode_system), ThemeMode.LIGHT to text(R.string.settings_mode_light), ThemeMode.DARK to text(R.string.settings_mode_dark)),
+            uiStyles = mapOf(UiStyle.MATERIAL to text(R.string.ui_style_material), UiStyle.MONO to text(R.string.ui_style_mono)),
         )
     }
 }
@@ -189,7 +192,13 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             else Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_default),
             onClick = { env.open(Page.Theme) },
         )
-        SettingsItem.ROUNDED_CORNERS -> SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
+        SettingsItem.UI_STYLE -> SettingRow(
+            stringResource(R.string.settings_ui_style),
+            names.uiStyles[settings.uiStyle],
+            onClick = { env.showDialog("uiStyle") },
+        )
+        // Rounded corners are an option of the MONO look; MATERIAL is always rounded.
+        SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })

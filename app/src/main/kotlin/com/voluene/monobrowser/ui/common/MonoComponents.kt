@@ -2,6 +2,7 @@ package com.voluene.monobrowser.ui.common
 
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
@@ -60,18 +61,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
 
-/** Rectangular text button: outlined, or filled when [inverted]. */
+/** Rectangular text button: outlined, or filled when [inverted]. In the MATERIAL style: rounded, tonal fill, no outline. */
 @Composable
 fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, inverted: Boolean = false, enabled: Boolean = true, horizontalPadding: Dp = 14.dp) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (inverted) scheme.onBackground else scheme.background
+    val tokens = LocalUiTokens.current
+    val bg = if (inverted) scheme.onBackground else tokens.secondaryFill(scheme)
     val fg = if (inverted) scheme.background else scheme.onBackground
     // Square, except where it reaches into a rounded screen corner (bottom buttons of full-screen pages).
     val corners = rememberScreenAwareShape()
     Box(
-        modifier.then(corners.modifier).clip(corners.shape).background(bg, corners.shape).border(1.dp, scheme.outline, corners.shape)
+        modifier.then(corners.modifier).clip(corners.shape).background(bg, corners.shape)
+            .then(if (tokens.dividers) Modifier.border(1.dp, scheme.outline, corners.shape) else Modifier)
             .clickable(enabled = enabled, onClick = onClick).pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = horizontalPadding, vertical = 12.dp),
         contentAlignment = Alignment.Center,
@@ -89,10 +93,14 @@ fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 fun Scrim(onDismiss: (() -> Unit)?, modifier: Modifier = Modifier, content: @Composable ModalScope.() -> Unit) =
     ModalHost(onDismiss, modifier, content)
 
-/** Centered dialog with a hard border (rectangular unless "Rounded corners" is on; no shadow); pops in with a soft spring. */
+/**
+ * Centered dialog with a hard border (rectangular unless "Rounded corners" is on; no shadow); pops in with a soft spring.
+ * In the MATERIAL style: rounded, a tonal surface with a shadow instead of the border.
+ */
 @Composable
 fun MonoDialog(onDismiss: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val tokens = LocalUiTokens.current
     val source = remember { MutableInteractionSource() }
     val window = rememberWindowClass()
     val containerShape = MonoShape.container
@@ -102,7 +110,9 @@ fun MonoDialog(onDismiss: (() -> Unit)?, content: @Composable ColumnScope.() -> 
             // Kept clear of the status/navigation bars, a cutout and the keyboard; content that does not fit (large
             // fonts, short landscape windows) scrolls inside the border instead of being clipped off-screen.
             Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp).maxWidth(window.dialogMaxWidthDp).dialogMotion()
-                .background(scheme.background, containerShape).border(2.dp, scheme.outline, containerShape)
+                .then(if (tokens.elevation > 0.dp) Modifier.shadow(tokens.elevation, containerShape) else Modifier)
+                .background(tokens.surface(scheme), containerShape)
+                .then(if (tokens.dividers) Modifier.border(2.dp, scheme.outline, containerShape) else Modifier)
                 // Swallow taps so they do not reach the scrim.
                 .clickable(interactionSource = source, indication = null) {}
                 .verticalScroll(rememberScrollState())
@@ -147,26 +157,47 @@ fun ScreenScaffold(title: String, onClose: () -> Unit, actions: @Composable () -
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+        if (LocalUiTokens.current.dividers) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
         Column(Modifier.weight(1f).windowInsetsPadding(side).maxWidth(window.contentMaxWidthDp)) { content() }
     }
 }
 
-/** Rectangular on/off switch: a hard-edged track with a square thumb that springs across and inverts. */
+/**
+ * Rectangular on/off switch: a hard-edged track with a square thumb that springs across and inverts.
+ * In the MATERIAL style: a pill track with a round thumb.
+ */
 @Composable
 fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    val tokens = LocalUiTokens.current
     // One animated value drives position and colours; it is only read in the draw phase (no recomposition per frame).
     val t = androidx.compose.animation.core.animateFloatAsState(
-        if (checked) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 700f), label = "switch",
+        if (checked) 1f else 0f, tokens.motion.toggleSpring, label = "switch",
     )
     val on = scheme.onBackground
     val off = scheme.background
+    val material = tokens.isMaterial
     Box(
         modifier.size(width = 46.dp, height = 26.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange).handCursor()
             .drawBehind {
                 val f = t.value.coerceIn(0f, 1f)
+                if (material) {
+                    val radius = size.height / 2
+                    drawRoundRect(
+                        androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(off, on, 0.16f), on, f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                    )
+                    // The thumb grows a little while it is on; the spring's overshoot moves it, never past the track.
+                    val thumbRadius = radius - androidx.compose.ui.unit.Dp(if (f > 0.5f) 4f else 6f).toPx()
+                    val travel = size.width - size.height
+                    val x = (radius + travel * t.value).coerceIn(radius, radius + travel)
+                    drawCircle(
+                        androidx.compose.ui.graphics.lerp(on.copy(alpha = 0.6f), off, f),
+                        thumbRadius, androidx.compose.ui.geometry.Offset(x, radius),
+                    )
+                    return@drawBehind
+                }
                 drawRect(androidx.compose.ui.graphics.lerp(off, on, f))
                 val stroke = 2.dp.toPx()
                 drawRect(scheme.outline, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke * 2))
@@ -193,8 +224,9 @@ fun MonoCheckbox(checked: Boolean, label: String, onChange: (Boolean) -> Unit, m
         modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange).handCursor().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(22.dp).border(2.dp, scheme.outline, RectangleShape).padding(4.dp)) {
-            if (checked) Box(Modifier.fillMaxSize().background(scheme.onBackground))
+        val boxShape = if (LocalUiTokens.current.isMaterial) MonoShape.small else RectangleShape
+        Box(Modifier.size(22.dp).border(2.dp, scheme.outline, boxShape).padding(4.dp)) {
+            if (checked) Box(Modifier.fillMaxSize().background(scheme.onBackground, boxShape))
         }
         Text(label, color = scheme.onBackground, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
     }
@@ -213,8 +245,15 @@ fun MonoTextField(
     focusRequester: FocusRequester? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val tokens = LocalUiTokens.current
+    val fieldShape = MonoShape.medium
     Box(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, scheme.outline, MonoShape.medium).padding(horizontal = 10.dp),
+        modifier.fillMaxWidth().heightIn(min = 44.dp)
+            .then(
+                if (tokens.dividers) Modifier.border(1.dp, scheme.outline, fieldShape)
+                else Modifier.background(tokens.secondaryFill(scheme), fieldShape),
+            )
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         BasicTextField(
@@ -244,6 +283,7 @@ fun <T> ChoiceDialog(
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val dotShape = if (LocalUiTokens.current.isMaterial) androidx.compose.foundation.shape.CircleShape else RectangleShape
     MonoDialog(onDismiss) {
         Text(title, color = scheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         options.forEach { (value, label) ->
@@ -251,8 +291,8 @@ fun <T> ChoiceDialog(
                 Modifier.fillMaxWidth().clickable { onSelect(value); onDismiss() }.handCursor().padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(18.dp).border(2.dp, scheme.outline, RectangleShape).padding(3.dp)) {
-                    if (value == selected) Box(Modifier.fillMaxSize().background(scheme.onBackground))
+                Box(Modifier.size(18.dp).border(2.dp, scheme.outline, dotShape).padding(3.dp)) {
+                    if (value == selected) Box(Modifier.fillMaxSize().background(scheme.onBackground, dotShape))
                 }
                 Text(label, color = scheme.onBackground, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
             }
@@ -300,8 +340,9 @@ fun ConfirmDialog(title: String, message: String, confirmLabel: String, onConfir
     }
 }
 
-/** Full-width hairline. */
+/** Full-width hairline (not drawn in the MATERIAL style). */
 @Composable
 fun HairLine(modifier: Modifier = Modifier) {
+    if (!LocalUiTokens.current.dividers) return // MATERIAL: rows are told apart by spacing, not by lines
     Box(modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }

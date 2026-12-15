@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -19,9 +20,10 @@ import androidx.core.view.WindowCompat
 import com.voluene.monobrowser.settings.CustomTheme
 import com.voluene.monobrowser.settings.ResolvedTheme
 import com.voluene.monobrowser.settings.ThemeMode
+import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.settings.Themes
 
-/** Strictly flat; rectangular unless the "Rounded corners" setting is on (see [MonoShapes]). No dynamic color / Material You. */
+/** Strictly flat; rectangular unless "Rounded corners" is on or the style is MATERIAL (see [MonoShapes]). No dynamic color / Material You. */
 private fun materialShapes(shapes: MonoShapes) = Shapes(
     extraSmall = RoundedCornerShape(shapes.radius(ShapeSize.Small)),
     small = RoundedCornerShape(shapes.radius(ShapeSize.Small)),
@@ -55,13 +57,17 @@ private fun ResolvedTheme.toColorScheme() =
         )
     }
 
-/** Applies the chosen colour theme live (see `Themes.resolve`); also tints the system bars and the window. */
+/**
+ * Applies the chosen colour theme live (see `Themes.resolve`); also tints the system bars and the window. [uiStyle]
+ * picks the look of the components ([LocalUiTokens]): MATERIAL is always rounded, MONO only with [roundedCorners].
+ */
 @Composable
 fun MonoTheme(
     themeId: String = Themes.DEFAULT_ID,
     mode: ThemeMode = ThemeMode.SYSTEM,
     custom: CustomTheme? = null,
     roundedCorners: Boolean = false,
+    uiStyle: UiStyle = UiStyle.MONO,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -76,9 +82,11 @@ fun MonoTheme(
             window.decorView.setBackgroundColor(scheme.background.toArgb())
         }
     }
-    val monoShapes = rememberMonoShapes(roundedCorners)
+    val material = uiStyle == UiStyle.MATERIAL
+    val monoShapes = rememberMonoShapes(roundedCorners || material, material)
     val shapes = remember(monoShapes) { materialShapes(monoShapes) }
-    CompositionLocalProvider(LocalMonoShapes provides monoShapes) {
+    val tokens = remember(uiStyle, roundedCorners) { UiTokens.create(uiStyle, roundedCorners, Build.VERSION.SDK_INT) }
+    CompositionLocalProvider(LocalMonoShapes provides monoShapes, LocalUiTokens provides tokens) {
         MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
     }
 }

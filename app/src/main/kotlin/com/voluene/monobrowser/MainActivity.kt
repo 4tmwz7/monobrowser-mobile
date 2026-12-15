@@ -262,7 +262,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         }
         setContent {
             val settings by tabManager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners) { BrowserScreen(tabManager) }
+            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners, settings.uiStyle) { BrowserScreen(tabManager) }
         }
         whenFirstFrameDrawn(::onFirstFrame)
     }

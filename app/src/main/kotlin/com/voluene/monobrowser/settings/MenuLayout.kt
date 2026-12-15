@@ -1,5 +1,24 @@
 package com.voluene.monobrowser.settings
 
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+
+/** Size of a main menu tile: SMALL = the icon only (half height), NORMAL = icon and label, WIDE = two cells wide. */
+@Serializable(with = MenuTileSizeSerializer::class)
+enum class MenuTileSize { SMALL, NORMAL, WIDE }
+
+/** Reads an unknown size (a newer app's) as NORMAL instead of failing the whole settings file (map values are not coerced by the JSON reader). */
+object MenuTileSizeSerializer : KSerializer<MenuTileSize> {
+    override val descriptor = PrimitiveSerialDescriptor("MenuTileSize", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: MenuTileSize) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): MenuTileSize =
+        decoder.decodeString().let { name -> MenuTileSize.entries.firstOrNull { it.name == name } ?: MenuTileSize.NORMAL }
+}
+
 /**
  * Entries of the main menu (the grid behind the address bar's menu button). The enum name is the stable id stored
  * in the settings; the declaration order is the default order. Add new entries at the end of a release's block:
@@ -23,7 +42,12 @@ enum class MenuId {
     /** Devices: send this tab to a paired device, continue from one, share the workspace live (see handoff/). */
     DEVICES,
     /** Leaves the app (and runs "Clear data on exit" when it is on). */
-    EXIT;
+    EXIT,
+    /**
+     * Element picker: tap an element of the page to hide it for good (saved as a cosmetic rule `host##selector` in the
+     * personal ad-block rules). The menu skips an entry that has no action, so this one only shows once the picker exists.
+     */
+    REMOVE_ELEMENT;
 
     /** Settings cannot be hidden (it is the way back to this configuration). */
     val mandatory: Boolean get() = this == SETTINGS
@@ -76,4 +100,21 @@ object MenuLayout {
         list.add(target, list.removeAt(index))
         return ids(list)
     }
+
+    /** Size of [id] in the stored map (keys are [MenuId] names); a tile without an entry is NORMAL. */
+    fun size(stored: Map<String, MenuTileSize>, id: MenuId): MenuTileSize = stored[id.name] ?: MenuTileSize.NORMAL
+
+    /** Canonical form of the stored sizes: known ids only, NORMAL (= no entry) dropped, in menu order. */
+    fun sanitizeSizes(stored: Map<String, MenuTileSize>): Map<String, MenuTileSize> {
+        val out = LinkedHashMap<String, MenuTileSize>()
+        for (id in MenuId.entries) {
+            val size = stored[id.name] ?: continue
+            if (size != MenuTileSize.NORMAL) out[id.name] = size
+        }
+        return out
+    }
+
+    /** [stored] with the size of [id] set (NORMAL removes the entry). */
+    fun withSize(stored: Map<String, MenuTileSize>, id: MenuId, size: MenuTileSize): Map<String, MenuTileSize> =
+        sanitizeSizes(stored + (id.name to size))
 }

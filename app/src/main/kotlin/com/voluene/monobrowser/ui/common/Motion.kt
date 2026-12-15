@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.IntOffset
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
 
 /**
  * Motion tokens shared by every screen: Material 3 emphasized easing for things that enter or leave, springs for
@@ -83,10 +84,11 @@ fun Presence(visible: Boolean, content: @Composable () -> Unit) = Presence(if (v
 fun <T : Any> PushedPage(key: T?, onBack: () -> Unit, backEnabled: Boolean = true, content: @Composable (T) -> Unit) {
     val held = remember { arrayOfNulls<Any>(1) }
     if (key != null) held[0] = key
+    val motion = LocalUiTokens.current.motion
     AnimatedVisibility(
         visible = key != null,
-        enter = slideInHorizontally(Motion.slideSpring) { it } + fadeIn(Motion.enterTween(Motion.FADE_IN_MS)),
-        exit = slideOutHorizontally(Motion.exitTween(260)) { it / 3 } + fadeOut(Motion.exitTween(220)),
+        enter = slideInHorizontally(motion.slideSpring) { it } + fadeIn(motion.enterTween(motion.fadeInMs)),
+        exit = slideOutHorizontally(motion.exitTween(260)) { it / 3 } + fadeOut(motion.exitTween(220)),
     ) {
         @Suppress("UNCHECKED_CAST")
         val shown = (key ?: held[0]) as T? ?: return@AnimatedVisibility

@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
+import com.voluene.monobrowser.ui.theme.UiMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -60,6 +62,7 @@ class ModalScope internal constructor(
     box: BoxScope,
     private val visibility: AnimatedVisibilityScope,
     private val back: Animatable<Float, *>,
+    private val motion: UiMotion = UiMotion.Mono,
 ) : BoxScope by box {
     /**
      * Bottom sheet: rises from below; during the back gesture it shrinks towards the bottom edge. [fromTop]: a sheet
@@ -68,8 +71,8 @@ class ModalScope internal constructor(
     fun Modifier.sheetMotion(fromTop: Boolean = false): Modifier = with(visibility) {
         val sign = if (fromTop) -1 else 1
         this@sheetMotion.animateEnterExit(
-            enter = slideInVertically(Motion.slideSpring) { sign * it } + fadeIn(Motion.enterTween(Motion.FADE_IN_MS)),
-            exit = slideOutVertically(Motion.exitTween(240)) { sign * it } + fadeOut(Motion.exitTween(240)),
+            enter = slideInVertically(motion.slideSpring) { sign * it } + fadeIn(motion.enterTween(motion.fadeInMs)),
+            exit = slideOutVertically(motion.exitTween(240)) { sign * it } + fadeOut(motion.exitTween(240)),
         )
     }.graphicsLayer {
         val p = back.value
@@ -101,8 +104,8 @@ class ModalScope internal constructor(
     /** Centered dialog: grows in with a soft spring, shrinks and fades out. */
     fun Modifier.dialogMotion(): Modifier = with(visibility) {
         this@dialogMotion.animateEnterExit(
-            enter = scaleIn(Motion.scaleSpring, initialScale = 0.86f) + fadeIn(Motion.enterTween(Motion.FADE_IN_MS)),
-            exit = scaleOut(Motion.exitTween(Motion.EXIT_MS), targetScale = 0.92f) + fadeOut(Motion.exitTween(160)),
+            enter = scaleIn(motion.scaleSpring, initialScale = motion.dialogInitialScale) + fadeIn(motion.enterTween(motion.fadeInMs)),
+            exit = scaleOut(motion.exitTween(motion.exitMs), targetScale = 0.92f) + fadeOut(motion.exitTween(160)),
         )
     }.graphicsLayer {
         val p = back.value
@@ -115,8 +118,8 @@ class ModalScope internal constructor(
     /** Items of a sheet or list arriving one after another ([index] from the top, small delay each). */
     fun Modifier.stagger(index: Int): Modifier = with(visibility) {
         this@stagger.animateEnterExit(
-            enter = fadeIn(Motion.enterTween(260, delay = 50 + 22 * index.coerceAtMost(12))) +
-                slideInVertically(Motion.enterTween(380, delay = 50 + 22 * index.coerceAtMost(12))) { it / 3 },
+            enter = fadeIn(motion.enterTween(260, delay = 50 + 22 * index.coerceAtMost(12))) +
+                slideInVertically(motion.enterTween(380, delay = 50 + 22 * index.coerceAtMost(12))) { it / 3 },
             exit = ExitTransition.None,
         )
     }
@@ -155,6 +158,8 @@ private fun ModalBody(
     modifier: Modifier,
     content: @Composable ModalScope.() -> Unit,
 ) {
+    val tokens = LocalUiTokens.current
+    val motion = tokens.motion
     val leaving = visibility.transition.targetState == EnterExitState.PostExit
     val close by rememberUpdatedState(requestDismiss)
     val progress = remember { Animatable(0f) }
@@ -164,7 +169,7 @@ private fun ModalBody(
             events.collect { progress.snapTo(BackGesture.ease(it.progress)) }
             close?.invoke()
         } catch (e: CancellationException) {
-            scope.launch { progress.animateTo(0f, Motion.settleSpring) }
+            scope.launch { progress.animateTo(0f, motion.settleSpring) }
             throw e
         }
     }
@@ -173,12 +178,12 @@ private fun ModalBody(
         with(visibility) {
             Box(
                 Modifier.matchParentSize()
-                    .animateEnterExit(enter = fadeIn(Motion.enterTween(260)), exit = fadeOut(Motion.exitTween(220)))
+                    .animateEnterExit(enter = fadeIn(motion.enterTween(260)), exit = fadeOut(motion.exitTween(220)))
                     .graphicsLayer { alpha = 1f - 0.5f * progress.value }
-                    .background(Color.Black.copy(alpha = 0.55f)),
+                    .background(tokens.scrimColor()),
             )
         }
-        ModalScope(this, visibility, progress).content()
+        ModalScope(this, visibility, progress, motion).content()
         // Nothing reacts to taps while the modal is on its way out.
         if (leaving) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
