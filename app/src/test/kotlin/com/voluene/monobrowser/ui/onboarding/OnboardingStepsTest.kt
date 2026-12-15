@@ -18,4 +18,24 @@ class OnboardingStepsTest {
         assertFalse(OnboardingSteps.isLast(0))
         assertTrue(OnboardingSteps.isLast(OnboardingSteps.COUNT - 1))
     }
+
+    @Test fun theFlowIsLanguageLookSearchBarGesturesDefaultBrowser() {
+        assertEquals(
+            listOf(OnboardingStep.LANGUAGE, OnboardingStep.LOOK, OnboardingStep.SEARCH, OnboardingStep.BAR, OnboardingStep.GESTURES, OnboardingStep.DEFAULT_BROWSER),
+            OnboardingStep.entries.toList(),
+        )
+        assertEquals(6, OnboardingSteps.COUNT)
+    }
+
+    @Test fun stepAtIsClamped() {
+        assertEquals(OnboardingStep.LANGUAGE, OnboardingSteps.stepAt(-1))
+        assertEquals(OnboardingStep.LOOK, OnboardingSteps.stepAt(1))
+        assertEquals(OnboardingStep.DEFAULT_BROWSER, OnboardingSteps.stepAt(100))
+    }
+
+    @Test fun directionOfTheSlide() {
+        assertEquals(1, OnboardingSteps.direction(1, 2))
+        assertEquals(-1, OnboardingSteps.direction(3, 2))
+        assertEquals(0, OnboardingSteps.direction(2, 2))
+    }
 }

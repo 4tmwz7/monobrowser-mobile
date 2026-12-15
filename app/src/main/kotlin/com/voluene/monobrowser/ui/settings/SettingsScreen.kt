@@ -208,7 +208,8 @@ private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit, 
             Page.Pairing -> PairingPage(manager, back)
             Page.Cost -> SubPage(stringResource(R.string.cost_title), back) { com.voluene.monobrowser.ui.cost.PageCostBody(manager) }
             Page.Tips -> SubPage(stringResource(R.string.tips_title), back) {
-                com.voluene.monobrowser.ui.onboarding.GestureTips(Modifier.padding(20.dp))
+                val current by manager.settings.collectAsState()
+                com.voluene.monobrowser.ui.onboarding.GestureTips(Modifier.padding(20.dp), current)
             }
         }
 }
