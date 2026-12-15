@@ -112,31 +112,50 @@ class NotesRepository(
     /** Pinned notes and the sort order of the list. */
     val prefs: StateFlow<NotesPrefs> = _prefs.asStateFlow()
 
+    /** Edits not on disk yet (guarded by [lock]); an entry leaves only once its file is written. */
     private val pending = HashMap<String, String>()
     private val lock = Any()
-    private var writeJob: Job? = null
 
-    /** Notes deleted while the background read may still be running (it must not bring them back). */
-    private val deletedEarly = HashSet<String>()
+    /**
+     * Held while files are written: every writer of this repository goes through it, so two never share a temp file and an
+     * older text never lands after a newer one. Never take it on the main thread (an fsync may be running under it).
+     */
+    private val writeLock = Any()
+    private var writeJob: Job? = null
+    private var prefsDirty = false
+    private var prefsLoaded = false
+
+    /**
+     * Deleted notes (until saved or restored again): a write already running must not leave their file behind, and the
+     * background read must not bring them back.
+     */
+    private val deleted = HashSet<String>()
 
     /** The note files have been read into [notes] (at once without [loadInBackground]). */
     @Volatile private var loaded = !loadInBackground
 
     init {
         // After every field above: the read may run on another thread before the constructor returns.
-        if (!loadInBackground) _prefs.value = store.readPrefs()
+        if (!loadInBackground) loadPrefs()
         if (loadInBackground) scope.launch(dispatcher) {
-            _prefs.update { current -> if (current == NotesPrefs()) store.readPrefs() else current }
+            loadPrefs()
             val loaded = store.list()
             _notes.update { current ->
                 val known = current.mapTo(HashSet()) { it.id }
-                val gone = synchronized(lock) { HashSet(deletedEarly) }
+                val gone = synchronized(lock) { HashSet(deleted) }
                 (current + loaded.filter { it.id !in known && it.id !in gone }).sortedByDescending { it.modified }
             }
             this@NotesRepository.loaded = true
         }
     }
 
+
+    private fun loadPrefs() = synchronized(lock) {
+        if (!prefsLoaded) {
+            _prefs.value = store.readPrefs()
+            prefsLoaded = true
+        }
+    }
 
     /** Creates an empty note (the file is written right away so it survives a crash) and returns its id. */
     fun create(initial: String = ""): String {
@@ -151,7 +170,10 @@ class NotesRepository(
     /** Updates the list immediately; the file follows after the debounce. */
     fun save(id: String, text: String) {
         val clamped = NoteText.clamp(text)
-        synchronized(lock) { pending[id] = clamped }
+        synchronized(lock) {
+            pending[id] = clamped
+            deleted.remove(id)
+        }
         // Per keystroke only the cheap parts (title, preview); tags and the search key of a long note are worked out
         // with the debounced write, off the main thread (see [refreshDerived]).
         val modified = clock()
@@ -168,23 +190,57 @@ class NotesRepository(
         }
     }
 
-    /** Writes every pending edit now (blocking; called from background sync/debounce and tests). */
+    /** Writes every pending edit and changed preference now (blocking: not for the main thread). */
     fun flush() {
-        val batch = synchronized(lock) { HashMap(pending).also { pending.clear() } }
-        batch.forEach { (id, text) -> store.write(id, text) }
-        if (batch.isNotEmpty()) scope.launch(dispatcher) { refreshDerived(batch) }
+        val written = synchronized(writeLock) {
+            writePrefsIfDirty()
+            writePending()
+        }
+        if (written.isNotEmpty()) scope.launch(dispatcher) { refreshDerived(written) }
     }
 
-    /** Drains pending edits without blocking the caller and writes them on [targetScope] (e.g. `MonoApp.persistScope`). */
-    fun flushAsync(targetScope: CoroutineScope = scope) {
-        val batch = synchronized(lock) {
-            if (pending.isEmpty()) return
-            HashMap(pending).also { pending.clear() }
+    /**
+     * The same without blocking the caller: on [targetScope] (e.g. `MonoApp.persistScope`, which outlives this
+     * repository's owner), else on this repository's [dispatcher].
+     */
+    fun flushAsync(targetScope: CoroutineScope? = null) {
+        if (synchronized(lock) { pending.isEmpty() && !prefsDirty }) return
+        val block: suspend CoroutineScope.() -> Unit = {
+            val written = synchronized(writeLock) {
+                writePrefsIfDirty()
+                writePending()
+            }
+            refreshDerived(written)
         }
-        targetScope.launch {
-            batch.forEach { (id, text) -> store.write(id, text) }
-            refreshDerived(batch)
+        if (targetScope != null) targetScope.launch(block = block) else scope.launch(dispatcher, block = block)
+    }
+
+    /** Call with [writeLock] held. Returns what was written; a failed write stays pending for the next try. */
+    private fun writePending(): Map<String, String> {
+        val batch = synchronized(lock) { HashMap(pending) }
+        val written = HashMap<String, String>()
+        batch.forEach { (id, text) ->
+            // Deleted or restored since the copy was taken: that newer state wins.
+            if (synchronized(lock) { pending[id] !== text }) return@forEach
+            if (!store.write(id, text)) return@forEach
+            synchronized(lock) {
+                if (pending[id] === text) pending.remove(id)
+                // Deleted while the file was being written.
+                if (id in deleted) store.delete(id)
+            }
+            written[id] = text
         }
+        return written
+    }
+
+    /** Call with [writeLock] held. */
+    private fun writePrefsIfDirty() {
+        val next = synchronized(lock) {
+            if (!prefsDirty) return
+            prefsDirty = false
+            _prefs.value
+        }
+        if (!store.writePrefs(next)) synchronized(lock) { prefsDirty = true }
     }
 
     /** Tags and search keys of the written texts (unless the note changed again meanwhile: its next write does it). */
@@ -201,31 +257,43 @@ class NotesRepository(
     fun delete(id: String) {
         synchronized(lock) {
             pending.remove(id)
-            deletedEarly.add(id)
+            deleted.add(id)
         }
         store.delete(id)
         _notes.update { list -> list.filterNot { it.id == id } }
-        if (_prefs.value.isPinned(id)) setPrefs(_prefs.value.withPinned(id, false))
+        updatePrefs { it.withPinned(id, false) }
     }
 
-    /** Brings a deleted note back with its text (the "Undo" of a delete); [modified] keeps its place in the list. */
+    /**
+     * Brings a deleted note back with its text (the "Undo" of a delete); [modified] keeps its place in the list. The file
+     * is written on [dispatcher].
+     */
     fun restore(id: String, text: String, modified: Long = clock(), pinned: Boolean = false) {
         if (!store.isValidId(id)) return
-        synchronized(lock) { deletedEarly.remove(id); pending.remove(id) }
-        store.write(id, text)
         val clamped = NoteText.clamp(text)
+        synchronized(lock) {
+            deleted.remove(id)
+            pending[id] = clamped
+        }
         _notes.update { list -> (list.filterNot { it.id == id } + NoteMeta.of(id, clamped, modified)).sortedByDescending { it.modified } }
-        if (pinned) setPrefs(_prefs.value.withPinned(id, true))
+        if (pinned) updatePrefs { it.withPinned(id, true) }
+        flushAsync()
     }
 
-    fun setPinned(id: String, pinned: Boolean) = setPrefs(_prefs.value.withPinned(id, pinned))
+    fun setPinned(id: String, pinned: Boolean) = updatePrefs { it.withPinned(id, pinned) }
 
-    fun setSort(sort: NoteSort) = setPrefs(_prefs.value.withSort(sort))
+    fun setSort(sort: NoteSort) = updatePrefs { it.withSort(sort) }
 
-    private fun setPrefs(next: NotesPrefs) {
-        if (next == _prefs.value) return
-        _prefs.value = next
-        scope.launch(dispatcher) { store.writePrefs(next) }
+    private fun updatePrefs(change: (NotesPrefs) -> NotesPrefs) {
+        synchronized(lock) {
+            // A change made before the background read must not replace the saved pins with the defaults.
+            loadPrefs()
+            val next = change(_prefs.value)
+            if (next == _prefs.value) return
+            _prefs.value = next
+            prefsDirty = true
+        }
+        scope.launch(dispatcher) { synchronized(writeLock) { writePrefsIfDirty() } }
     }
 
     /** Creates a note for each of [texts] (import); returns the new ids. Blocking: file writes, call off the main thread. */
@@ -266,7 +334,7 @@ class NotesRepository(
 
     private fun newestOnDiskBeforeLoad(): String? {
         if (loaded) return null
-        val gone = synchronized(lock) { HashSet(deletedEarly) }
+        val gone = synchronized(lock) { HashSet(deleted) }
         return store.list().firstOrNull { it.id !in gone }?.id
     }
 
@@ -279,8 +347,11 @@ class NotesRepository(
     /** Sync: makes the notes match [notes] (blocking). A blank note being written right now is never removed. */
     fun applySynced(notes: Map<String, String>) {
         flush()
-        notes.forEach { (id, text) -> if (store.isValidId(id) && store.read(id) != text) store.write(id, text) }
-        store.list().forEach { meta -> if (meta.id !in notes && !store.read(meta.id).isNullOrBlank()) store.delete(meta.id) }
+        synchronized(writeLock) {
+            notes.forEach { (id, text) -> if (store.isValidId(id) && store.read(id) != text) store.write(id, text) }
+            store.list().forEach { meta -> if (meta.id !in notes && !store.read(meta.id).isNullOrBlank()) store.delete(meta.id) }
+        }
+        synchronized(lock) { deleted.removeAll(notes.keys) }
         _notes.value = store.list()
     }
 

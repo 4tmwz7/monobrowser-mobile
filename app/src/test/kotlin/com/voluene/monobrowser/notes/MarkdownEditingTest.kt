@@ -144,9 +144,46 @@ class MarkdownEditingTest {
         assertEquals(s("a #b c", 3, 4), MarkdownEditing.insertTag(s("a b c", 2, 3)))
     }
 
-    @Test fun insertOnOwnLineAddsABreakOnlyMidLine() {
-        assertEquals("abc\n[x](u)", MarkdownEditing.insertOnOwnLine(s("abc", 3), "[x](u)").text)
-        assertEquals("[x](u)abc", MarkdownEditing.insertOnOwnLine(s("abc", 0), "[x](u)").text)
+    @Test fun tagNeverRemovesTheSelection() {
+        // Several words: the # goes in front, everything stays.
+        assertEquals(s("#hello world", 1, 12), MarkdownEditing.insertTag(s("hello world", 0, 11)))
+        assertEquals(s("a  #b c", 4, 7), MarkdownEditing.insertTag(s("a  b c", 1, 6)))
+        // Already a tag, punctuation or blank: nothing changes.
+        for (state in listOf(s("my #work task", 3, 8), s("my #work task", 4, 8), s("a - b", 2, 5), s("a   b", 1, 4))) {
+            assertEquals(state, MarkdownEditing.insertTag(state))
+        }
+    }
+
+    @Test fun checklistKeepsTickedBoxesInAMixedSelection() {
+        assertEquals("- [x] done\n- [ ] plain\n- [ ] item", MarkdownEditing.toggleLinePrefix(s("- [x] done\nplain\n- item", 0, 23), LineKind.TASK).text)
+    }
+
+    @Test fun starAndPlusTasksAreTasks() {
+        for (mark in listOf("*", "+")) {
+            assertEquals("milk", MarkdownEditing.toggleLinePrefix(s("$mark [ ] milk", 8), LineKind.TASK).text)
+            assertEquals("- milk", MarkdownEditing.toggleLinePrefix(s("$mark [x] milk", 8), LineKind.BULLET).text)
+            assertEquals("$mark [x] a\n$mark [ ] ", enter("$mark [x] a", 7)!!.text)
+        }
+    }
+
+    @Test fun italicInsideAnEmptyBoldPairAddsItalic() {
+        assertEquals(s("******", 3), MarkdownEditing.toggleWrap(s("****", 2), "*"))
+        // And takes it away again, leaving the bold pair.
+        assertEquals(s("****", 2), MarkdownEditing.toggleWrap(s("******", 3), "*"))
+        assertEquals(s("", 0), MarkdownEditing.toggleWrap(s("**", 1), "*"))
+    }
+
+    @Test fun enterIsRecognisedWithAnAutocorrection() {
+        assertTrue(MarkdownEditing.isEnter("- the", "- the\n", 6))
+        // The keyboard fixes the composed word "teh" and adds the line break at once.
+        assertTrue(MarkdownEditing.isEnter("- teh", "- the\n", 6, 2, 5))
+        assertTrue(MarkdownEditing.isEnter("- teh end", "- the\n end", 6, 2, 5))
+        assertFalse(MarkdownEditing.isEnter("- teh", "- the\n", 6))
+        // A paste is not Enter.
+        assertFalse(MarkdownEditing.isEnter("- ", "- pasted line\n", 14))
+        assertFalse(MarkdownEditing.isEnter("- a", "- a pasted much longer line\n", 28, 2, 3))
+        assertFalse(MarkdownEditing.isEnter("- a", "- a\nb\n", 6, 2, 3))
+        assertFalse(MarkdownEditing.isEnter("- teh", "* the\n", 6, 2, 5))
     }
 
     // ---- smart Enter ----

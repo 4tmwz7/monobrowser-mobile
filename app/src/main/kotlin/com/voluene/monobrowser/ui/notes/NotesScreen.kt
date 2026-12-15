@@ -32,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +78,7 @@ fun NotesScreen(
     currentPage: Pair<String, String>? = null,
 ) {
     var openId by remember { mutableStateOf(initialId) }
-    DisposableEffect(repository) { onDispose { repository.flush() } }
+    DisposableEffect(repository) { onDispose { repository.flushAsync() } }
     val id = openId
     // The list stays underneath the editor, so a predictive back gesture reveals it.
     NotesList(
@@ -91,7 +90,7 @@ fun NotesScreen(
     )
     val back: () -> Unit = {
         id?.let { open ->
-            repository.flush()
+            repository.flushAsync()
             repository.discardIfBlank(open)
         }
         openId = null
@@ -108,7 +107,6 @@ private class DeletedNote(val id: String, val text: String, val modified: Long, 
 private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: (String) -> Unit, onNew: () -> Unit, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val all by repository.notes.collectAsState()
     val prefs by repository.prefs.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -168,7 +166,7 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
                             onOpen = { onOpen(note.id) },
                             onTogglePin = { repository.setPinned(note.id, !prefs.isPinned(note.id)) },
                             onDelete = {
-                                repository.flush()
+                                // read() includes an edit that is not written yet.
                                 undo = DeletedNote(note.id, repository.read(note.id), note.modified, prefs.isPinned(note.id))
                                 repository.delete(note.id)
                             },
@@ -193,12 +191,12 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
         MonoButton(stringResource(R.string.notes_sort), { menu = false; sortDialog = true }, Modifier.fillMaxWidth())
         MonoButton(
             stringResource(R.string.notes_export_all),
-            { menu = false; NoteTransfer.exportAll(context, host, scope, repository) },
+            { menu = false; NoteTransfer.exportAll(context, host, repository) },
             Modifier.fillMaxWidth(), enabled = all.isNotEmpty(),
         )
         MonoButton(
             stringResource(R.string.notes_import),
-            { menu = false; NoteTransfer.import(context, host, scope, repository) },
+            { menu = false; NoteTransfer.import(context, host, repository) },
             Modifier.fillMaxWidth(),
         )
     }

@@ -64,6 +64,13 @@ class MarkdownHighlightTest {
         assertEquals(listOf("#a", "#b/c"), kinds("#a x #b/c page#no", HlSpan.Kind.TAG))
     }
 
+    @Test fun italicRightAfterALinePrefix() {
+        for (text in listOf("# *it*", "- *it*", "- [ ] *it*", "> *it*", "1. *it*")) {
+            assertEquals(text, listOf("it"), kinds(text, HlSpan.Kind.ITALIC))
+        }
+        assertTrue(kinds("* item", HlSpan.Kind.ITALIC).isEmpty())
+    }
+
     @Test fun spansStayInsideTheText() {
         val text = "# h\n- [ ] **a** *b* `c` [d](http://e) #f\n> q\n---\n```\nz"
         MarkdownHighlight.spans(text).forEach { assertTrue("$it", it.start in 0..it.end && it.end <= text.length) }

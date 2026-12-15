@@ -47,7 +47,7 @@ object MarkdownEditing {
             return TextState(text.substring(0, a - m) + text.substring(a, b) + text.substring(b + m), a - m, b - m)
         }
         // Caret alone between an empty pair: **|** -> |
-        if (a == b && a >= m && text.startsWith(marker, a - m) && text.startsWith(marker, a)) {
+        if (a == b && a >= m && text.startsWith(marker, a - m) && text.startsWith(marker, a) && isEmptyPair(text, a, marker)) {
             return TextState(text.substring(0, a - m) + text.substring(a + m), a - m)
         }
         val wrapped = text.substring(0, a) + marker + text.substring(a, b) + marker + text.substring(b)
@@ -60,6 +60,16 @@ object MarkdownEditing {
         val before = text.getOrNull(at - 1)
         val after = text.getOrNull(at + 1)
         return before != '*' && after != '*'
+    }
+
+    /** With `*` around the caret: an italic pair only for an odd number of stars (`*|*`, `***|***`, not the bold `**|**`). */
+    private fun isEmptyPair(text: String, caret: Int, marker: String): Boolean {
+        if (marker != "*") return true
+        var before = 0
+        while (before < caret && text[caret - 1 - before] == '*') before++
+        var after = 0
+        while (caret + after < text.length && text[caret + after] == '*') after++
+        return minOf(before, after) % 2 == 1
     }
 
     private fun wordAround(text: String, offset: Int): Pair<Int, Int>? {
@@ -93,7 +103,7 @@ object MarkdownEditing {
 
     // ---- line prefixes (lists, tasks, quotes) -------------------------------------------------------------------------
 
-    private val LINE_PREFIX = Regex("^([ \t]*)(- \\[[ xX]\\][ \t]+|[-*+][ \t]+|\\d+[.)][ \t]+|>[ \t]?)")
+    private val LINE_PREFIX = Regex("^([ \t]*)([-*+][ \t]+\\[[ xX]\\][ \t]+|[-*+][ \t]+|\\d+[.)][ \t]+|>[ \t]?)")
 
     private class Prefixed(val indent: Int, val prefixLen: Int, val kind: LineKind?)
 
@@ -102,7 +112,7 @@ object MarkdownEditing {
         val indent = m.groupValues[1].length
         val marker = m.groupValues[2]
         val kind = when {
-            marker.startsWith("- [") -> LineKind.TASK
+            '[' in marker -> LineKind.TASK
             marker.startsWith(">") -> LineKind.QUOTE
             marker[0].isDigit() -> LineKind.NUMBERED
             else -> LineKind.BULLET
@@ -135,6 +145,8 @@ object MarkdownEditing {
         var number = 1
         for ((start, line) in candidates) {
             val p = parsePrefix(line)
+            // A line that is already a task keeps its box (ticked or not) when the others become tasks too.
+            if (!allHave && kind == LineKind.TASK && p.kind == LineKind.TASK) continue
             val replaceFrom = start + p.indent
             val replaceTo = replaceFrom + p.prefixLen
             val newPrefix = if (allHave) "" else when (kind) {
@@ -143,7 +155,6 @@ object MarkdownEditing {
                 LineKind.TASK -> "- [ ] "
                 LineKind.QUOTE -> "> "
             }
-            // Keep a task's checked state when it stays a task (cannot happen here) - nothing else to carry over.
             edits.add(Edit(replaceFrom, replaceTo, newPrefix))
         }
         return applyEdits(state, edits)
@@ -159,6 +170,9 @@ object MarkdownEditing {
         return TextState(text, state.min + link.length)
     }
 
+    private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+    private val HOST_AND_PORT = Regex("^[A-Za-z0-9.-]+:\\d+(/|$)")
+
     /**
      * What the user typed in the link dialog as an address: blank stays blank; `www.x.org` and `x.org/page` get `https://`;
      * anything with a scheme (`https:`, `mailto:`, `tel:`) is kept; spaces are dropped.
@@ -166,7 +180,7 @@ object MarkdownEditing {
     fun normalizeUrl(input: String): String {
         val url = input.trim().filterNot { it.isWhitespace() }
         if (url.isEmpty()) return ""
-        if (Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(url) && !Regex("^[A-Za-z0-9.-]+:\\d+(/|$)").containsMatchIn(url)) return url
+        if (SCHEME.containsMatchIn(url) && !HOST_AND_PORT.containsMatchIn(url)) return url
         return "https://$url"
     }
 
@@ -176,38 +190,45 @@ object MarkdownEditing {
         return t.length in 8..2_000 && t.none { it.isWhitespace() } && (t.startsWith("http://", true) || t.startsWith("https://", true))
     }
 
-    /** `#` for a tag at the caret (a space first when it would stick to a word); a selected word becomes a tag. */
+    /**
+     * `#` for a tag at the caret (a space first when it would stick to a word). With a selection nothing is ever removed:
+     * the `#` goes in front of its first non-blank character, and nothing happens when that cannot start a tag (it is
+     * one already, punctuation, or the selection is blank).
+     */
     fun insertTag(state: TextState): TextState {
         val text = state.text
         if (state.hasSelection) {
-            val sel = state.selected
-            if (sel.isNotBlank() && sel.none { it.isWhitespace() } && !sel.startsWith("#")) {
-                return TextState(text.substring(0, state.min) + "#" + sel + text.substring(state.max), state.min + 1, state.max + 1)
-            }
+            var at = state.min
+            while (at < state.max && text[at].isWhitespace()) at++
+            if (at == state.max || !text[at].isLetterOrDigit() || text.getOrNull(at - 1) == '#') return state
+            return applyEdits(state, listOf(Edit(at, at, "#"))).let { TextState(it.text, at + 1, state.max + 1) }
         }
         val needSpace = state.min > 0 && !text[state.min - 1].isWhitespace() && text[state.min - 1] !in "([{"
         val insert = if (needSpace) " #" else "#"
         return TextState(text.substring(0, state.min) + insert + text.substring(state.max), state.min + insert.length)
     }
 
-    /** Inserts [piece] at the caret on a line of its own (a line break before it unless the caret is at a line start). */
-    fun insertOnOwnLine(state: TextState, piece: String): TextState {
-        val text = state.text
-        val atLineStart = state.min == 0 || text[state.min - 1] == '\n'
-        val prefix = if (atLineStart) "" else "\n"
-        val insert = prefix + piece
-        return TextState(text.substring(0, state.min) + insert + text.substring(state.max), state.min + insert.length)
-    }
-
-    /** `[title](url)` as one Markdown link (or the bare URL when the title is blank or the URL itself). */
-    fun pageLink(title: String, url: String): String {
-        val label = title.replace(Regex("\\s+"), " ").trim().replace('[', '(').replace(']', ')')
-        return if (label.isEmpty() || label == url) url else "[$label]($url)"
-    }
-
     // ---- smart Enter --------------------------------------------------------------------------------------------------
 
-    private val LIST_LINE = Regex("^([ \t]*)(- \\[[ xX]\\][ \t]+|[-*+][ \t]+|(\\d+)([.)])[ \t]+|>[ \t]?)(.*)$")
+    private val LIST_LINE = Regex("^([ \t]*)([-*+][ \t]+\\[[ xX]\\][ \t]+|[-*+][ \t]+|(\\d+)([.)])[ \t]+|>[ \t]?)(.*)$")
+
+    /**
+     * Whether the change from [old] to [new] (caret now at [caret]) is Enter: exactly one line break typed at the caret,
+     * or the keyboard correcting the word it is composing ([composingStart]..[composingEnd] in [old], -1 = none) and
+     * adding the line break in the same step. A paste is not.
+     */
+    fun isEnter(old: String, new: String, caret: Int, composingStart: Int = -1, composingEnd: Int = -1): Boolean {
+        if (caret <= 0 || caret > new.length || new[caret - 1] != '\n') return false
+        if (new.length == old.length + 1 && new.removeRange(caret - 1, caret) == old) return true
+        if (composingStart < 0 || composingEnd < composingStart || composingEnd > old.length || caret - 1 < composingStart) return false
+        val corrected = new.substring(composingStart, caret - 1)
+        // A correction stays about as long as the composed word.
+        if (corrected.length > composingEnd - composingStart + MAX_CORRECTION_GROWTH || '\n' in corrected) return false
+        if ('\n' in old.substring(composingStart, composingEnd)) return false
+        return new.regionMatches(0, old, 0, composingStart) && new.substring(caret) == old.substring(composingEnd)
+    }
+
+    private const val MAX_CORRECTION_GROWTH = 8
 
     /**
      * [state] is the text right after a line break was typed at the caret. Continues a list: `- `, `1. ` → `2. `, `- [ ] `
@@ -232,7 +253,7 @@ object MarkdownEditing {
         }
         // Enter right after the marker of an item with text in front of the caret is handled as a normal split.
         val next = when {
-            marker.startsWith("- [") -> "- [ ] "
+            '[' in marker -> "${marker[0]} [ ] "
             marker.startsWith(">") -> "> "
             m.groupValues[3].isNotEmpty() -> "${m.groupValues[3].toLongOrNull()?.plus(1) ?: 1}${m.groupValues[4]} "
             else -> marker.takeWhile { !it.isWhitespace() } + " "

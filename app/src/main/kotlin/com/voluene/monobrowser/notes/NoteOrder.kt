@@ -3,6 +3,7 @@ package com.voluene.monobrowser.notes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.text.Collator
 
 /** How the note list is ordered (pinned notes always come first). */
 enum class NoteSort {
@@ -60,9 +61,11 @@ object NoteOrder {
         val base = when (sort) {
             NoteSort.MODIFIED -> notes.sortedByDescending { it.modified }
             NoteSort.CREATED -> notes.sortedByDescending { createdAt(it) }
-            NoteSort.NAME -> notes.sortedWith(
-                compareBy<NoteMeta> { it.title.isBlank() }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
-            )
+            NoteSort.NAME -> {
+                // The locale's alphabet (ą after a, not after z), ignoring case.
+                val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
+                notes.sortedWith(compareBy<NoteMeta> { it.title.isBlank() }.then { a, b -> collator.compare(a.title, b.title) })
+            }
         }
         val (first, rest) = base.partition { it.id in pins }
         return first + rest

@@ -43,6 +43,8 @@
     <string name="notes_export_all_empty">There are no notes to export</string>
     <string name="notes_import">Import notes…</string>
     <string name="notes_import_done">Imported %1$d notes, skipped %2$d</string>
+    <string name="notes_import_too_big">The archive or selection is too large. Nothing was imported.</string>
+    <string name="notes_import_lossy">Files not in UTF-8: %1$d (some characters were replaced)</string>
     <string name="notes_import_failed">Nothing could be imported</string>
     <!-- List -->
     <string name="notes_sort">Sort notes</string>

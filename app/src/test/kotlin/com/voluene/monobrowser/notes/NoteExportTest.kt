@@ -2,6 +2,7 @@ package com.voluene.monobrowser.notes
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -84,7 +85,7 @@ class NoteExportTest {
             listOf("Same" to "# Same\none ąę", "Same" to "# Same\ntwo", "" to "untitled text", "Blank" to "  \n"),
         )
         assertEquals(3, written)
-        val read = NoteExport.readZip(ByteArrayInputStream(out.toByteArray()))
+        val read = readZip(out.toByteArray())
         assertEquals(listOf("Same", "Same (2)", "note"), read.map { it.name })
         assertEquals("# Same\none ąę", read[0].text)
     }
@@ -101,28 +102,106 @@ class NoteExportTest {
             add(".hidden.md", "D")
             add("__MACOSX/._a.md", "E")
         }
-        val names = NoteExport.readZip(ByteArrayInputStream(out.toByteArray())).map { it.name to it.text }
+        val names = readZip(out.toByteArray()).map { it.name to it.text }
         assertEquals(listOf("a" to "A", "evil" to "B", "notes" to "C"), names)
     }
 
-    @Test fun tooLargeFilesAreSkipped() {
+    private fun readZip(bytes: ByteArray) = ImportReader().apply { addZip(ByteArrayInputStream(bytes)) }.notes
+
+    private fun readFile(name: String, bytes: ByteArray) = ImportReader().apply { addFile(name, ByteArrayInputStream(bytes)) }
+
+    private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            zip.putNextEntry(ZipEntry("big.md")); zip.write(ByteArray(NoteExport.MAX_FILE_BYTES + 1) { 'a'.code.toByte() }); zip.closeEntry()
-            zip.putNextEntry(ZipEntry("ok.md")); zip.write("ok".toByteArray()); zip.closeEntry()
+            for ((name, data) in entries) { zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() }
         }
-        assertEquals(listOf("ok"), NoteExport.readZip(ByteArrayInputStream(out.toByteArray())).map { it.name })
-        assertEquals(null, NoteExport.readSingle("big.md", ByteArrayInputStream(ByteArray(NoteExport.MAX_FILE_BYTES + 1))))
+        return out.toByteArray()
+    }
+
+    private fun filled(size: Int) = ByteArray(size) { 'a'.code.toByte() }
+
+    @Test fun tooLargeFilesAreSkippedAndCounted() {
+        val big = filled(ImportReader.MAX_FILE_BYTES + 1)
+        val reader = ImportReader()
+        reader.addZip(ByteArrayInputStream(zipOf("big.md" to big, "ok.md" to "ok".toByteArray())))
+        reader.addFile("big.md", ByteArrayInputStream(big))
+        assertEquals(listOf("ok"), reader.notes.map { it.name })
+        assertEquals(2, reader.skipped)
+    }
+
+    @Test fun skippedEntriesCountAgainstTheTotalSize() {
+        // A bomb under a name that is never imported, and one under a note's name.
+        for (name in listOf("bomb.bin", "bomb.md", ".hidden.md", "folder/")) {
+            val zip = zipOf(name to filled(4_000_000), "ok.md" to "ok".toByteArray())
+            val reader = ImportReader(maxTotalBytes = 2_000_000)
+            assertThrows(name, ImportLimitException::class.java) { reader.addZip(ByteArrayInputStream(zip)) }
+            assertTrue(reader.notes.isEmpty())
+        }
+    }
+
+    @Test fun theDefaultTotalLimitStopsABigSkippedEntry() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("zeros.bin"))
+            val block = ByteArray(1 shl 20)
+            repeat((ImportReader.MAX_TOTAL_BYTES shr 20).toInt() + 1) { zip.write(block) }
+            zip.closeEntry()
+        }
+        assertThrows(ImportLimitException::class.java) { readZip(out.toByteArray()) }
+    }
+
+    @Test fun theTotalLimitIsSharedByAllPickedFiles() {
+        val zip = zipOf("pic.png" to filled(600_000))
+        val reader = ImportReader(maxTotalBytes = 1_000_000)
+        reader.addZip(ByteArrayInputStream(zip))
+        assertThrows(ImportLimitException::class.java) { reader.addZip(ByteArrayInputStream(zip)) }
+    }
+
+    @Test fun tooManyEntriesStopTheImport() {
+        val entries = Array(ImportReader.MAX_ENTRIES + 1) { "p$it.png" to ByteArray(0) }
+        assertThrows(ImportLimitException::class.java) { readZip(zipOf(*entries)) }
+    }
+
+    @Test fun tooManyNotesStopTheImport() {
+        val zip = zipOf("a.md" to "a".toByteArray(), "b.md" to "b".toByteArray())
+        assertThrows(ImportLimitException::class.java) { ImportReader(maxNotes = 1).addZip(ByteArrayInputStream(zip)) }
+        assertThrows(ImportLimitException::class.java) { ImportReader(maxNoteBytes = 1).addZip(ByteArrayInputStream(zip)) }
+    }
+
+    @Test fun notesLongerThanANoteAreSkippedNotCut() {
+        val imported = readZip(zipOf("long.md" to filled(NoteText.MAX_CHARS + 1), "full.md" to filled(NoteText.MAX_CHARS)))
+        val plan = NoteExport.planImport(imported, existing = emptyList())
+        assertEquals(listOf(NoteText.MAX_CHARS), plan.texts.map { it.length })
+        assertEquals(1, plan.skippedTooLong)
     }
 
     @Test fun singleFilesAreDecodedLikeNotes() {
-        val note = NoteExport.readSingle("/x/My note.md", ByteArrayInputStream("﻿line1\r\nline2".toByteArray()))!!
+        val note = readFile("/x/My note.md", "\uFEFFline1\r\nline2".toByteArray()).notes.single()
         assertEquals("My note", note.name)
         assertEquals("line1\nline2", note.text)
+        assertFalse(note.lossy)
+    }
+
+    @Test fun utf16WithAByteOrderMarkIsRead() {
+        for (charset in listOf(Charsets.UTF_16LE, Charsets.UTF_16BE)) {
+            val note = readFile("a.txt", "\uFEFFzażółć\r\nx".toByteArray(charset)).notes.single()
+            assertEquals("zażółć\nx", note.text)
+            assertFalse(note.lossy)
+        }
+    }
+
+    @Test fun otherEncodingsAreImportedWithAWarning() {
+        // "żółw" in Windows-1250.
+        val reader = readFile("a.txt", byteArrayOf(0xBF.toByte(), 0xF3.toByte(), 0xB3.toByte(), 'w'.code.toByte()))
+        assertTrue(reader.notes.single().lossy)
+        assertTrue('\uFFFD' in reader.notes.single().text)
+        assertEquals(1, NoteExport.planImport(reader.notes, emptyList()).lossy)
     }
 
     @Test fun binaryFilesAreNotNotes() {
-        assertEquals(null, NoteExport.readSingle("photo.jpg", ByteArrayInputStream(byteArrayOf(-1, -40, 0, 16, 74))))
+        val reader = readFile("photo.jpg", byteArrayOf(-1, -40, 0, 16, 74))
+        assertTrue(reader.notes.isEmpty())
+        assertEquals(1, reader.skipped)
     }
 
     @Test fun importSkipsBlankAndDuplicateNotes() {

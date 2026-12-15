@@ -1,5 +1,9 @@
 package com.voluene.monobrowser.notes
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -36,6 +40,11 @@ class NoteOrderTest {
 
     @Test fun pinnedNotesComeFirstInTheSortOrder() {
         assertEquals(listOf("cherry", "Apple", "", "banana"), NoteOrder.sorted(listOf(a, b, c, blank), NoteSort.MODIFIED, listOf(b.id, c.id)).map { it.title })
+    }
+
+    @Test fun nameSortFollowsTheAlphabetOfTheLocale() {
+        val notes = listOf("Zebra", "ćma", "Śliwka", "Dom", "ala", "").mapIndexed { i, t -> NoteMeta("$i", t, "", i.toLong()) }
+        assertEquals(listOf("ala", "ćma", "Dom", "Śliwka", "Zebra", ""), NoteOrder.sorted(notes, NoteSort.NAME, emptyList()).map { it.title })
     }
 
     @Test fun prefsRoundTripAndSurviveGarbage() {
@@ -87,10 +96,54 @@ class NotesRepositoryExtrasTest {
         repo.delete(id)
         assertTrue(repo.notes.value.isEmpty())
         repo.restore(id, "# Keep me", modified, pinned = true)
+        assertEquals("# Keep me", repo.read(id)) // readable before the file is written
+        assertFalse(File(dir, "$id.md").exists()) // not written on the caller's thread
+        runCurrent()
         assertEquals(listOf(id), repo.notes.value.map { it.id })
         assertEquals("# Keep me", File(dir, "$id.md").readText())
         assertTrue(repo.prefs.value.isPinned(id))
         assertEquals("# Keep me", repo.read(id))
+    }
+
+    @Test fun deletingARestoredNoteBeforeItIsWrittenLeavesNoFile() = runTest {
+        val dir = File(temp.root, "notes")
+        val repo = repo(dir)
+        val id = repo.create("x")
+        repo.delete(id)
+        repo.restore(id, "x")
+        repo.delete(id)
+        runCurrent()
+        repo.flush()
+        assertFalse(File(dir, "$id.md").exists())
+    }
+
+    @Test fun flushWritesThePreferences() = runTest {
+        val dir = File(temp.root, "notes")
+        val repo = repo(dir)
+        repo.setSort(NoteSort.NAME)
+        repo.flush() // before the queued write has run
+        assertEquals(NoteSort.NAME, NotesStore(dir).readPrefs().sort)
+        repo.setPinned("a", true)
+        repo.flushAsync(this)
+        runCurrent()
+        assertEquals(listOf("a"), NotesStore(dir).readPrefs().pinned)
+    }
+
+    @Test fun quickPreferenceChangesAndEditsOnManyThreadsLoseNothing() {
+        val dir = File(temp.root, "notes")
+        val job = SupervisorJob()
+        val repo = NotesRepository(NotesStore(dir), CoroutineScope(job), Dispatchers.IO, debounceMs = 0)
+        val id = repo.create("")
+        repeat(100) {
+            repo.setPinned("p$it", true)
+            repo.save(id, "text $it")
+            if (it % 3 == 0) repo.flushAsync()
+        }
+        runBlocking { job.children.toList().forEach { it.join() } }
+        repo.flush()
+        assertEquals((0 until 100).map { "p$it" }, NotesStore(dir).readPrefs().pinned)
+        assertEquals("text 99", File(dir, "$id.md").readText())
+        assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
     }
 
     @Test fun importCreatesNotesAndExportListsThem() = runTest {

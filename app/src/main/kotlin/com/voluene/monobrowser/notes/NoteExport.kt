@@ -9,8 +9,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** A note file read from an import: [name] is the file name without the extension. */
-data class ImportedNote(val name: String, val text: String)
+/**
+ * A note file read from an import: [name] is the file name without the extension; [lossy] = it was not valid UTF-8 (nor
+ * UTF-16 with a byte order mark), so some characters of [text] are replacement characters.
+ */
+data class ImportedNote(val name: String, val text: String, val lossy: Boolean = false)
 
 /** Export formats of a single note. */
 enum class NoteFormat(val extension: String, val mime: String) {
@@ -115,6 +118,9 @@ ul.tasks li.done{color:#666;text-decoration:line-through}
     private val CHECKED = Regex("^([ \t]*)[-*+][ \t]+\\[[xX]\\][ \t]+")
     private val UNCHECKED = Regex("^([ \t]*)[-*+][ \t]+\\[ \\][ \t]+")
     private val QUOTE = Regex("^([ \t]*)>[ \t]?")
+    private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
+    private val LIST_ITEM = Regex("^([ \t]*(?:[-*+]|\\d+[.)])[ \t]+)(.*)$")
+    private val STAR_BULLET = Regex("^([ \t]*)[*+]")
 
     /** Readable text without Markdown syntax; the line structure the user typed is kept (lists, quotes, code). */
     fun toPlainText(markdown: String): String {
@@ -134,14 +140,14 @@ ul.tasks li.done{color:#666;text-decoration:line-through}
             CHECKED.find(line)?.let { prefix = it.groupValues[1] + "[x] "; line = line.substring(it.value.length) }
                 ?: UNCHECKED.find(line)?.let { prefix = it.groupValues[1] + "[ ] "; line = line.substring(it.value.length) }
                 ?: QUOTE.find(line)?.let { prefix = it.groupValues[1] + "> "; line = line.substring(it.value.length) }
-            if (prefix.isEmpty() && line.isNotBlank() && Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$").matches(line)) {
+            if (prefix.isEmpty() && line.isNotBlank() && RULE.matches(line)) {
                 out.add("----------")
                 continue
             }
             if (prefix.isEmpty()) {
                 // Keep list markers (`- `, `1. `) and their indent; only the text after them is flattened.
-                val m = Regex("^([ \t]*(?:[-*+]|\\d+[.)])[ \t]+)(.*)$").find(line)
-                if (m != null) { out.add(m.groupValues[1].replace(Regex("^([ \t]*)[*+]"), "$1-") + inline(m.groupValues[2])); continue }
+                val m = LIST_ITEM.find(line)
+                if (m != null) { out.add(m.groupValues[1].replace(STAR_BULLET, "$1-") + inline(m.groupValues[2])); continue }
             }
             out.add(prefix + inline(line))
         }
@@ -155,11 +161,12 @@ ul.tasks li.done{color:#666;text-decoration:line-through}
 
     // ---- file names ---------------------------------------------------------------------------------------------------
 
+    private val SPACES = Regex("\\s+")
     private val ILLEGAL = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
 
     /** A file name (without extension) for a note: its title, cleaned for every file system; "note" when untitled. */
     fun baseName(title: String, max: Int = 60): String {
-        val cleaned = title.replace(ILLEGAL, " ").replace(Regex("\\s+"), " ").trim().trim('.', ' ')
+        val cleaned = title.replace(ILLEGAL, " ").replace(SPACES, " ").trim().trim('.', ' ')
         val cut = if (cleaned.length > max) cleaned.take(max).trimEnd('.', ' ') else cleaned
         return cut.ifEmpty { "note" }
     }
@@ -176,7 +183,7 @@ ul.tasks li.done{color:#666;text-decoration:line-through}
         return candidate
     }
 
-    // ---- ZIP ------------------------------------------------------------------------------------------------------------
+    // ---- ZIP (reading: see [ImportReader]) --------------------------------------------------------------------------------
 
     /** Writes `<title>.md` files (conflicting names get a suffix) for the (title, text) pairs; returns how many were written. */
     fun writeZip(out: OutputStream, notes: List<Pair<String, String>>): Int {
@@ -195,77 +202,35 @@ ul.tasks li.done{color:#666;text-decoration:line-through}
         return count
     }
 
-    const val MAX_IMPORT_FILES = 5_000
-    const val MAX_FILE_BYTES = 1_000_000
-    private const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
-    private val NOTE_EXTENSIONS = setOf("md", "markdown", "txt")
-
-    /** Notes of a ZIP: its `.md` / `.markdown` / `.txt` entries (directories and other files are skipped; only the entry's base name is used). */
-    fun readZip(input: InputStream): List<ImportedNote> {
-        val result = ArrayList<ImportedNote>()
-        var total = 0L
-        ZipInputStream(input).use { zip ->
-            while (result.size < MAX_IMPORT_FILES && total < MAX_TOTAL_BYTES) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                val file = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                val ext = file.substringAfterLast('.', "").lowercase()
-                if (file.startsWith(".") || ext !in NOTE_EXTENSIONS) continue
-                val bytes = readLimited(zip, MAX_FILE_BYTES) ?: continue
-                total += bytes.size
-                if (isBinary(bytes)) continue
-                result.add(ImportedNote(file.substringBeforeLast('.'), decode(bytes)))
-            }
-        }
-        return result
-    }
-
-    /** One file as a note (a `.md`/`.txt` picked on its own). Null when it is too large or not text. */
-    fun readSingle(name: String, input: InputStream): ImportedNote? {
-        val bytes = readLimited(input, MAX_FILE_BYTES) ?: return null
-        if (isBinary(bytes)) return null
-        return ImportedNote(name.substringAfterLast('/').substringBeforeLast('.'), decode(bytes))
-    }
-
-    /** The picker lets any file through: a picture or an archive picked by mistake must not become a note. */
-    private fun isBinary(bytes: ByteArray) = bytes.any { it == 0.toByte() }
-
-    /** All bytes of [input], or null when there are more than [limit]. */
-    private fun readLimited(input: InputStream, limit: Int): ByteArray? {
-        val buffer = java.io.ByteArrayOutputStream()
-        val chunk = ByteArray(8192)
-        while (true) {
-            val n = input.read(chunk)
-            if (n < 0) break
-            if (buffer.size() + n > limit) return null
-            buffer.write(chunk, 0, n)
-        }
-        return buffer.toByteArray()
-    }
-
-    private fun decode(bytes: ByteArray): String {
-        val text = String(bytes, Charsets.UTF_8)
-        return text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-    }
-
-    /** Result of [planImport]. */
-    data class ImportPlan(val texts: List<String>, val skippedBlank: Int, val skippedDuplicate: Int)
+    /** Result of [planImport]; [lossy] counts the planned notes that were not valid UTF-8 (characters were replaced). */
+    data class ImportPlan(
+        val texts: List<String>,
+        val skippedBlank: Int,
+        val skippedDuplicate: Int,
+        val skippedTooLong: Int = 0,
+        val lossy: Int = 0,
+    )
 
     /**
-     * Which of [imported] become notes: blank ones and ones whose text is already in [existing] (or earlier in the same
-     * import) are skipped, so importing the same export twice does not double the notes.
+     * Which of [imported] become notes: blank ones, ones longer than a note can be (never cut short) and ones whose text
+     * is already in [existing] (or earlier in the same import) are skipped, so importing the same export twice does not
+     * double the notes.
      */
     fun planImport(imported: List<ImportedNote>, existing: Collection<String>): ImportPlan {
         val seen = HashSet<String>(existing.map { it.trim() })
         val texts = ArrayList<String>()
         var blank = 0
         var dup = 0
+        var tooLong = 0
+        var lossy = 0
         for (note in imported) {
-            val text = NoteText.clamp(note.text)
+            val text = note.text
+            if (text.length > NoteText.MAX_CHARS) { tooLong++; continue }
             if (text.isBlank()) { blank++; continue }
             if (!seen.add(text.trim())) { dup++; continue }
             texts.add(text)
+            if (note.lossy) lossy++
         }
-        return ImportPlan(texts, blank, dup)
+        return ImportPlan(texts, blank, dup, tooLong, lossy)
     }
 }

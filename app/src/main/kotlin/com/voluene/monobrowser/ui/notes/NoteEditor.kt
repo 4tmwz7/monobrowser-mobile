@@ -29,12 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +114,6 @@ internal fun NoteEditor(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var value by remember(id) { mutableStateOf(TextFieldValue(repository.read(id), TextRange(0))) }
     val history = remember(id) { EditHistory(TextState(value.text, 0)) }
     // EditHistory is not observable: this counter makes the toolbar re-read canUndo / canRedo.
@@ -172,9 +169,9 @@ internal fun NoteEditor(
         var typing = EditHistory.isKeystroke(old.text, new.text)
         var field: TextFieldValue? = new
         // Enter: continue (or end) a list.
-        if (new.text.length == old.text.length + 1 && new.selection.collapsed && new.selection.start > 0 &&
-            new.text[new.selection.start - 1] == '\n' &&
-            new.text.removeRange(new.selection.start - 1, new.selection.start) == old.text
+        val composing = old.composition
+        if (new.selection.collapsed &&
+            MarkdownEditing.isEnter(old.text, new.text, new.selection.start, composing?.min ?: -1, composing?.max ?: -1)
         ) {
             MarkdownEditing.onNewline(next)?.let { next = it; typing = false; field = null }
         }
@@ -237,7 +234,7 @@ internal fun NoteEditor(
                 onNext = { if (matches.isNotEmpty()) matchIndex = (matchIndex + 1) % matches.size },
                 onClose = {
                     // The caret lands on the match that was shown.
-                    matches.getOrNull(matchIndex)?.let { value = value.copy(selection = TextRange(it, it + query.length)) }
+                    matches.getOrNull(matchIndex)?.let { value = TextFieldValue(value.text, TextRange(it, it + query.length)) }
                     finding = false
                 },
                 modifier = Modifier.maxWidth(window.contentMaxWidthDp),
@@ -348,8 +345,7 @@ internal fun NoteEditor(
             val title = repository.titleOf(id)
             fun export(format: NoteFormat) {
                 dialog = EditorDialog.NONE
-                repository.flush()
-                NoteTransfer.exportNote(context, host, scope, title, value.text, format)
+                NoteTransfer.exportNote(context, host, title, value.text, format)
             }
             MonoButton(stringResource(R.string.notes_export_md), { export(NoteFormat.MARKDOWN) }, Modifier.fillMaxWidth(), inverted = true)
             MonoButton(stringResource(R.string.notes_export_txt), { export(NoteFormat.TEXT) }, Modifier.fillMaxWidth())
@@ -388,7 +384,6 @@ private fun FormatToolbar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
-    val fg = scheme.onBackground
     // MATERIAL: a tonal rounded strip floating a little above the keyboard; MONO: plain, between two hairlines.
     val stripModifier = if (tokens.isMaterial) {
         Modifier.padding(horizontal = 8.dp, vertical = 4.dp).background(tokens.secondaryFill(scheme), MonoShape.container)

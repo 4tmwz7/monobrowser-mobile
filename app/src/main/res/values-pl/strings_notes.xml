@@ -43,6 +43,8 @@
     <string name="notes_export_all_empty">Brak notatek do wyeksportowania</string>
     <string name="notes_import">Importuj notatki…</string>
     <string name="notes_import_done">Zaimportowano notatek: %1$d, pominięto: %2$d</string>
+    <string name="notes_import_too_big">Archiwum lub wybrane pliki są za duże. Nic nie zaimportowano.</string>
+    <string name="notes_import_lossy">Pliki w innym kodowaniu niż UTF-8: %1$d (część znaków zamieniono)</string>
     <string name="notes_import_failed">Nie udało się nic zaimportować</string>
     <!-- List -->
     <string name="notes_sort">Sortuj notatki</string>

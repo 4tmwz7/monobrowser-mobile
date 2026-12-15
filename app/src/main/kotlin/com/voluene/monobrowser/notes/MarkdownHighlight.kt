@@ -29,6 +29,7 @@ data class HlSpan(val start: Int, val end: Int, val kind: Kind, val level: Int =
 object MarkdownHighlight {
     private val FENCE = Regex("^\\s*```")
     private val HEADING = Regex("^(#{1,6})([ \t]+)")
+    private val CLOSING_HASHES = Regex("[ \t]+#+[ \t]*$")
     private val QUOTE = Regex("^([ \t]*>[ \t]?)")
     private val LIST = Regex("^([ \t]*(?:[-*+]|\\d+[.)])[ \t]+)(\\[[ xX]\\][ \t]+)?")
     private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
@@ -71,7 +72,7 @@ object MarkdownHighlight {
             out.add(HlSpan(base, base + heading.value.length, HlSpan.Kind.MARKER))
             contentStart = heading.value.length
             // A closing `##` is a marker too.
-            val trailing = Regex("[ \t]+#+[ \t]*$").find(line, contentStart)
+            val trailing = CLOSING_HASHES.find(line, contentStart)
             if (trailing != null) out.add(HlSpan(base + trailing.range.first, base + line.length, HlSpan.Kind.MARKER))
         } else if (RULE.matches(line)) {
             out.add(HlSpan(base, base + line.length, HlSpan.Kind.MARKER))
@@ -102,8 +103,11 @@ object MarkdownHighlight {
     /** Inline spans of [line] from [from] on: code first (its content is literal), then links, URLs, bold, italic, tags. */
     private fun inline(line: String, from: Int, base: Int, out: MutableList<HlSpan>) {
         if (from >= line.length) return
-        // Work on a copy where code spans are blanked out, so `**` inside code is not bold.
+        // Work on a copy where code spans are blanked out, so `**` inside code is not bold. The line's prefix is blanked
+        // too and the copy searched from its start: a regex that looks at the character before (italic) would otherwise
+        // miss a match right at [from].
         val masked = StringBuilder(line)
+        for (i in 0 until from) masked.setCharAt(i, ' ')
         for (m in CODE_SPAN.findAll(line, from)) {
             val ticks = m.groupValues[1].length
             out.add(HlSpan(base + m.range.first, base + m.range.last + 1, HlSpan.Kind.CODE))
@@ -112,7 +116,7 @@ object MarkdownHighlight {
             for (i in m.range) masked.setCharAt(i, ' ')
         }
         var text = masked.toString()
-        for (m in LINK.findAll(text, from)) {
+        for (m in LINK.findAll(text)) {
             val labelStart = m.range.first + 1
             val labelEnd = labelStart + m.groupValues[1].length
             out.add(HlSpan(base + m.range.first, base + labelStart, HlSpan.Kind.MARKER))
@@ -122,19 +126,19 @@ object MarkdownHighlight {
         // The rest of the line (not inside a link's brackets/URL) may hold bare URLs, bold, italic and tags. Link
         // parts are blanked so the URL inside `(…)` is not styled a second time.
         val chars = StringBuilder(text)
-        for (m in LINK.findAll(text, from)) for (i in m.range) chars.setCharAt(i, ' ')
+        for (m in LINK.findAll(text)) for (i in m.range) chars.setCharAt(i, ' ')
         text = chars.toString()
-        for (m in BARE_URL.findAll(text, from)) {
+        for (m in BARE_URL.findAll(text)) {
             val trail = URL_TRAIL.find(m.value)?.value?.length ?: 0
             out.add(HlSpan(base + m.range.first, base + m.range.last + 1 - trail, HlSpan.Kind.LINK))
         }
-        for (m in BOLD.findAll(text, from)) {
+        for (m in BOLD.findAll(text)) {
             val len = 2
             out.add(HlSpan(base + m.range.first + len, base + m.range.last + 1 - len, HlSpan.Kind.BOLD))
             out.add(HlSpan(base + m.range.first, base + m.range.first + len, HlSpan.Kind.MARKER))
             out.add(HlSpan(base + m.range.last + 1 - len, base + m.range.last + 1, HlSpan.Kind.MARKER))
         }
-        for (m in ITALIC.findAll(text, from)) {
+        for (m in ITALIC.findAll(text)) {
             val prefixLen = m.groupValues[1].length
             val content = m.groupValues[2]
             val open = m.range.first + prefixLen
@@ -142,7 +146,7 @@ object MarkdownHighlight {
             out.add(HlSpan(base + open, base + open + 1, HlSpan.Kind.MARKER))
             out.add(HlSpan(base + open + 1 + content.length, base + open + 2 + content.length, HlSpan.Kind.MARKER))
         }
-        for (m in TAG.findAll(text, from)) {
+        for (m in TAG.findAll(text)) {
             val g = m.groups[1]!!
             out.add(HlSpan(base + m.range.first, base + g.range.last + 1, HlSpan.Kind.TAG))
         }
