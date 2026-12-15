@@ -544,6 +544,7 @@ fun BrowserScreen(manager: TabManager) {
             ) { manager.toggleSplit() } else null,
             MenuId.SWAP_PANES to if (splitActive) MenuTile(R.string.split_swap, MenuIcons.Swap) { manager.swapSplit() } else null,
             MenuId.DEVICES to MenuTile(R.string.menu_devices, MenuIcons.Desktop) { devicesMenu = true },
+            MenuId.REMOVE_ELEMENT to MenuTile(R.string.menu_remove_element, MenuIcons.RemoveElement, enabled = isWeb && !tab.isPrivate) { manager.startElementPicker(tab.id) },
             MenuId.EXIT to MenuTile(R.string.menu_exit, MenuIcons.Exit) { manager.host?.exitApp() },
             // Print / PDF: "/drukuj" or "/print" in the address bar.
         )
@@ -1798,6 +1799,8 @@ fun BrowserScreen(manager: TabManager) {
         }
         Presence(siteInfo) { info ->
             val host = HostUtils.hostOfUrl(tab.url)
+            val rulesVersion by manager.removedElementsVersion.collectAsState()
+            val removedElements by produceState(emptyList<com.voluene.monobrowser.elementpicker.RemovedElement>(), host, rulesVersion) { value = manager.removedElements(host) }
             SiteInfoSheet(
                 info = info,
                 blockedCount = blockedCounts.value[tab.id] ?: 0,
@@ -1822,6 +1825,8 @@ fun BrowserScreen(manager: TabManager) {
                     manager.setFingerprintForSite(tab.id, !info.fingerprintActive)
                     siteInfo = manager.siteInfo(tab.id)
                 },
+                removedElements = removedElements,
+                onRestoreElement = { element -> manager.restoreElement(tab.id, element) },
                 costPanel = if (settings.pageCostEnabled) ({ manager.costPanel(tab.id) }) else null,
                 onDismiss = { siteInfo = null },
                 anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
@@ -1900,6 +1905,7 @@ fun BrowserScreen(manager: TabManager) {
                 onDismiss = { creatingWorkspace = false },
             )
         }
+        ElementPickerLayer(manager, activeId)
         HighlightsLayer(
             manager, tabs, privateLocked, ::shareText,
             openNote = { id -> notesOpenId = id; overlay = Overlay.Notes },

@@ -339,6 +339,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val highlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.data
     val privateHighlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.privateData
 
+    // --- Remove element (see ElementPickerController) ---
+
+    private val elementPicker = ElementPickerController(core, adBlocker)
+    val elementPickerUi: StateFlow<ElementPickerUi?> = elementPicker.ui
+
+    /** Changes whenever a removed-element rule is added or taken back (site information reloads its list). */
+    val removedElementsVersion: StateFlow<Int> = elementPicker.rulesVersion
+
+    fun startElementPicker(tabId: Long) = elementPicker.start(tabId)
+    fun cancelElementPicker() = elementPicker.cancel()
+    fun elementPickerWider() = elementPicker.wider()
+    fun elementPickerNarrower() = elementPicker.narrower()
+    fun elementPickerPreview() = elementPicker.togglePreview()
+    fun elementPickerRemove() = elementPicker.remove()
+
+    /** The elements the user removed on the site of [pageHost] (their rules in "My rules"). */
+    suspend fun removedElements(pageHost: String?): List<com.voluene.monobrowser.elementpicker.RemovedElement> = elementPicker.removedFor(pageHost)
+
+    fun restoreElement(tabId: Long, element: com.voluene.monobrowser.elementpicker.RemovedElement) = elementPicker.restore(tabId, element)
+
     fun highlightSelection(tabId: Long, withNote: Boolean = false) = highlightControl.highlightSelection(tabId, withNote)
     fun openHighlightList(tabId: Long) = highlightControl.openList(tabId)
     fun openHighlightMenu(tabId: Long, id: String) = highlightControl.openMenu(tabId, id)
@@ -936,6 +956,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Drops what a tab's page left behind (zoom tracking, warning pages, HTTPS-Only state). */
     private fun forgetPageState(id: Long) {
         highlightControl.forgetTab(id)
+        elementPicker.forgetTab(id)
         zoomControl.forgetTab(id)
         media.forgetMute(id)
         loadGuard.forgetTab(id)
@@ -1356,6 +1377,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
         highlightControl.wire(tab, webView)
+        elementPicker.wire(tab, webView)
         if (tab.muted) media.applyMute(tab.id, webView, true)
         userscriptControl.applyUserscripts(tab.isPrivate, webView)
         fingerprint.sync(webView, tab.isPrivate, tab.url)
@@ -1678,6 +1700,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.onPageFinished(tabId, url)
         reading.probeReader(tabId, url)
         highlightControl.onPageFinished(tabId, url)
+        elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
         schedulePersist()
@@ -1687,6 +1710,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         pool.markStateDirty(tabId)
         loadGuard.onHistoryUpdated(tabId, url)
         highlightControl.onHistoryUpdated(tabId, url)
+        elementPicker.onNavigated(tabId, url)
     }
 
     override fun onNavState(tabId: Long, url: String?, canGoBack: Boolean, canGoForward: Boolean) {

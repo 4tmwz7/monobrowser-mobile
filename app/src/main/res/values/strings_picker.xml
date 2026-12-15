@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picker_hint">Tap an element on the page</string>
+    <string name="picker_hint_more">It will be hidden on %1$s from now on</string>
+    <string name="picker_wider">Wider</string>
+    <string name="picker_narrower">Narrower</string>
+    <string name="picker_preview">Preview</string>
+    <string name="picker_preview_off">Show again</string>
+    <string name="picker_remove">Remove</string>
+    <string name="picker_cancel">Cancel</string>
+    <string name="picker_failed">Can\'t build a rule for this element</string>
+    <string name="picker_unavailable">Elements can\'t be removed on this page</string>
+    <string name="picker_private">Removing elements isn\'t available in private tabs: the rule would be saved on this device</string>
+    <string name="picker_removed">Element removed</string>
+    <string name="picker_removed_off">Element removed here · ad blocking is off for this site, so it returns after a reload</string>
+    <string name="picker_undo">Undo</string>
+    <string name="picker_restored">Element restored (reload the page if it is still hidden)</string>
+    <string name="site_removed_title">Removed elements (%1$d)</string>
+    <string name="site_removed_restore">Restore</string>
+</resources>
