@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
-     Colors and backgrounds below are the Material look: WidgetStyle overrides them for the chosen UI style (see WidgetStyle.kt). -->
+     Every colour and background is a ?attr/wg* of the root theme (Material here, Mono through widget_*_mono*.xml), so
+     the launcher resolves light / dark itself. Do not set colours from code (see WidgetStyle.kt). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
+    android:theme="@style/WidgetMaterial"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_material"
+    android:background="?attr/wgBackground"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="10dp">
     <LinearLayout
         android:id="@+id/nt_header"
         android:layout_width="match_parent"
-        android:layout_height="32dp"
+        android:layout_height="28dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:foreground="?android:attr/selectableItemBackground">
@@ -21,7 +23,8 @@
             android:layout_height="18dp"
             android:padding="0dp"
             android:importantForAccessibility="no"
-            android:src="@drawable/ic_wd_note" />
+            android:src="@drawable/ic_wd_note"
+            android:tint="?attr/wgFg" />
         <TextView
             android:id="@+id/nt_title_bar"
             android:layout_width="0dp"
@@ -29,7 +32,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_note_title"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="12sp" android:textStyle="bold"
             android:layout_marginStart="8dp"
             android:layout_weight="1" />
@@ -37,7 +40,7 @@
             android:id="@+id/nt_new"
             android:layout_width="28dp"
             android:layout_height="28dp"
-            android:background="@drawable/widget_btn_material"
+            android:background="?attr/wgButton"
             android:gravity="center"
             android:orientation="horizontal"
             android:contentDescription="@string/widget_note_new"
@@ -48,7 +51,8 @@
                 android:layout_height="16dp"
                 android:padding="0dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_wd_plus" />
+                android:src="@drawable/ic_wd_plus"
+                android:tint="?attr/wgOnAccent" />
         </LinearLayout>
     </LinearLayout>
     <LinearLayout
@@ -66,7 +70,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:text="@string/widget_sample_note_title"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="13sp" android:textStyle="bold" />
         <TextView
             android:id="@+id/nt_text"
@@ -75,7 +79,7 @@
             android:ellipsize="end"
             android:maxLines="5"
             android:text="@string/widget_sample_note_body"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="11.5sp"
             android:layout_marginTop="3dp" />
         <TextView
@@ -85,7 +89,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="#todo"
-            android:textColor="@color/wm_muted"
+            android:textColor="?attr/wgMuted"
             android:textSize="11sp" android:textStyle="bold"
             android:layout_marginTop="3dp" />
         <TextView
@@ -95,7 +99,7 @@
             android:ellipsize="end"
             android:maxLines="4"
             android:text="@string/widget_note_empty"
-            android:textColor="@color/wm_muted"
+            android:textColor="?attr/wgMuted"
             android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>
@@ -106,6 +110,6 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text=""
-        android:textColor="@color/wm_muted"
+        android:textColor="?attr/wgMuted"
         android:textSize="10sp" />
 </LinearLayout>

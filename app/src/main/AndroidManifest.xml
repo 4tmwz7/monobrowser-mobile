@@ -218,6 +218,8 @@
             android:exported="true"
             android:label="@string/widget_downloads_label">
             <intent-filter>
+                <!-- Sent by the system to the app that asked for the download, see DownloadsWidgetProvider. -->
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/downloads_widget_info" />
@@ -233,6 +235,13 @@
         </receiver>
         <!-- Buttons of the read aloud widget (its own PendingIntents only). -->
         <receiver android:name=".widget.WidgetActionReceiver" android:exported="false" />
+        <activity
+            android:name=".widget.OpenDownloadActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Quick Settings tile: new private tab. -->
         <service

@@ -53,6 +53,8 @@ class DownloadProgressService : Service() {
         scope.launch {
             var lastIdsVersion = -1L
             var knownActiveIds = emptyList<Long>()
+            var widgetKey = ""
+            var widgetAt = 0L
             while (isActive) {
                 val active = withContext(Dispatchers.IO) {
                     runCatching {
@@ -69,7 +71,13 @@ class DownloadProgressService : Service() {
                 }
                 if (active.isEmpty()) break
                 knownActiveIds = active.map { it.id }
-                com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
+                val key = com.voluene.monobrowser.widget.DownloadRows.changeKey(active)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (key != widgetKey && now - widgetAt >= WIDGET_MS) {
+                    widgetKey = key
+                    widgetAt = now
+                    com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
+                }
                 show(DownloadProgress.summary(active))
                 val interval = if (active.all { it.status == DownloadStatus.PAUSED }) PAUSED_POLL_MS else POLL_MS
                 withTimeoutOrNull(interval) { wake.receive() }
@@ -158,6 +166,8 @@ class DownloadProgressService : Service() {
         private const val CHANNEL = "downloads_live"
         private const val NOTIFICATION_ID = 43
         private const val POLL_MS = 1_000L
+        /** The home screen widget is redrawn at most this often while downloading. */
+        private const val WIDGET_MS = 2_000L
         private const val PAUSED_POLL_MS = 10_000L
         private const val ACTION_CANCEL = "com.voluene.monobrowser.download.CANCEL"
         private const val EXTRA_IDS = "ids"

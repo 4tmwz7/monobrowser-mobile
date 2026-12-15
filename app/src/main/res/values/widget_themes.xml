@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The two looks of the home screen widgets. Layouts use only these attributes; light / dark comes from the colours'
+     values and values-night, resolved by the launcher (no app process needed). -->
+<resources>
+    <attr name="wgFg" format="reference|color" />
+    <attr name="wgMuted" format="reference|color" />
+    <attr name="wgOnAccent" format="reference|color" />
+    <attr name="wgBackground" format="reference" />
+    <attr name="wgChip" format="reference" />
+    <attr name="wgButton" format="reference" />
+    <attr name="wgBar" format="reference" />
+
+    <style name="WidgetMaterial" parent="">
+        <item name="wgFg">@color/wm_fg</item>
+        <item name="wgMuted">@color/wm_muted</item>
+        <item name="wgOnAccent">@color/wm_on_accent</item>
+        <item name="wgBackground">@drawable/widget_bg_material</item>
+        <item name="wgChip">@drawable/widget_chip_material</item>
+        <item name="wgButton">@drawable/widget_btn_material</item>
+        <item name="wgBar">@drawable/widget_bar_material</item>
+    </style>
+
+    <style name="WidgetMono" parent="">
+        <item name="wgFg">@color/wo_fg</item>
+        <item name="wgMuted">@color/wo_muted</item>
+        <item name="wgOnAccent">@color/wo_on_accent</item>
+        <item name="wgBackground">@drawable/widget_bg_mono</item>
+        <item name="wgChip">@drawable/widget_chip_mono</item>
+        <item name="wgButton">@drawable/widget_btn_mono</item>
+        <item name="wgBar">@drawable/widget_bar_mono</item>
+    </style>
+
+    <!-- settings.roundedCorners -->
+    <style name="WidgetMonoRound" parent="@style/WidgetMono">
+        <item name="wgBackground">@drawable/widget_bg_mono_round</item>
+        <item name="wgChip">@drawable/widget_chip_mono_round</item>
+        <item name="wgButton">@drawable/widget_btn_mono_round</item>
+    </style>
+</resources>

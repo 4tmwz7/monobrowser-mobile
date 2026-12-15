@@ -248,6 +248,7 @@ fun BrowserScreen(manager: TabManager) {
     LaunchedEffect(overlay) { if (overlay == Overlay.Tabs) tabPicked = false }
     LaunchedEffect(manager) { manager.pictureInPicture.collect { if (it) overlay = Overlay.None } }
     var notesOpenId by remember { mutableStateOf<String?>(null) }
+    var notesRequest by remember { mutableStateOf(0) } // bumped so an open notes screen follows [notesOpenId]
     var creatingWorkspace by remember { mutableStateOf(false) }
     var readerArticle by remember { mutableStateOf<ReaderArticle?>(null) }
     /** The reader shows a saved copy (offline) rather than the current page. */
@@ -468,10 +469,13 @@ fun BrowserScreen(manager: TabManager) {
         )
     }
 
-    fun openNotes(newNote: Boolean) {
-        notesOpenId = if (newNote) manager.notes.create() else null
+    fun openNote(id: String?) {
+        notesOpenId = id
+        notesRequest++
         overlay = Overlay.Notes
     }
+
+    fun openNotes(newNote: Boolean) = openNote(if (newNote) manager.notes.draftId() else null)
 
     // monobrowser://<page> typed in the address bar opens the matching screen.
     val currentTabPrivate by androidx.compose.runtime.rememberUpdatedState(tab.isPrivate)
@@ -496,10 +500,9 @@ fun BrowserScreen(manager: TabManager) {
             when (request) {
                 com.voluene.monobrowser.browser.IncomingRequest.NewNote -> openNotes(newNote = true)
                 is com.voluene.monobrowser.browser.IncomingRequest.OpenNote -> {
-                    if (manager.notes.notes.value.any { it.id == request.id } || manager.notes.read(request.id).isNotEmpty()) {
-                        notesOpenId = request.id
-                        overlay = Overlay.Notes
-                    } else openNotes(newNote = false)
+                    val exists = manager.notes.notes.value.any { it.id == request.id } ||
+                        withContext(Dispatchers.IO) { manager.notes.read(request.id).isNotEmpty() }
+                    openNote(request.id.takeIf { exists })
                 }
                 is com.voluene.monobrowser.browser.IncomingRequest.OpenArticle -> {
                     val article = withContext(Dispatchers.IO) { manager.readingList.load(request.id) }
@@ -1563,6 +1566,7 @@ fun BrowserScreen(manager: TabManager) {
             Overlay.Notes -> NotesScreen(
                 repository = manager.notes,
                 initialId = notesOpenId,
+                request = notesRequest,
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
             )
@@ -1928,7 +1932,7 @@ fun BrowserScreen(manager: TabManager) {
         }
         HighlightsLayer(
             manager, tabs, privateLocked, ::shareText,
-            openNote = { id -> notesOpenId = id; overlay = Overlay.Notes },
+            openNote = ::openNote,
         )
         visibleDialog?.let { PageDialogView(it) }
         Presence(devicesMenu) {

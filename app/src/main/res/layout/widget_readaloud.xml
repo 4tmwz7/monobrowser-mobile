@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
-     Colors and backgrounds below are the Material look: WidgetStyle overrides them for the chosen UI style (see WidgetStyle.kt). -->
+     Every colour and background is a ?attr/wg* of the root theme (Material here, Mono through widget_*_mono*.xml), so
+     the launcher resolves light / dark itself. Do not set colours from code (see WidgetStyle.kt). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
+    android:theme="@style/WidgetMaterial"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_material"
+    android:background="?attr/wgBackground"
     android:orientation="horizontal"
     android:padding="8dp"
     android:gravity="center_vertical">
@@ -13,7 +15,7 @@
         android:id="@+id/ra_chip"
         android:layout_width="36dp"
         android:layout_height="36dp"
-        android:background="@drawable/widget_chip_material"
+        android:background="?attr/wgChip"
         android:gravity="center"
         android:orientation="horizontal">
         <ImageView
@@ -22,7 +24,8 @@
             android:layout_height="20dp"
             android:padding="0dp"
             android:importantForAccessibility="no"
-            android:src="@drawable/ic_wd_headphones" />
+            android:src="@drawable/ic_wd_headphones"
+            android:tint="?attr/wgFg" />
     </LinearLayout>
     <LinearLayout
         android:id="@+id/ra_info"
@@ -40,7 +43,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_sample_article_1"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="13sp" android:textStyle="bold" />
         <TextView
             android:id="@+id/ra_meta"
@@ -49,7 +52,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_sample_site_1"
-            android:textColor="@color/wm_muted"
+            android:textColor="?attr/wgMuted"
             android:textSize="10.5sp" />
     </LinearLayout>
     <ImageView
@@ -60,6 +63,7 @@
         android:padding="8dp"
         android:contentDescription="@string/widget_readaloud_prev"
         android:src="@drawable/ic_wd_prev"
+        android:tint="?attr/wgFg"
         android:foreground="?android:attr/selectableItemBackground" />
     <ImageView
         android:layout_marginStart="2dp"
@@ -69,8 +73,9 @@
         android:padding="8dp"
         android:contentDescription="@string/widget_readaloud_pause"
         android:src="@drawable/ic_wd_pause"
+        android:tint="?attr/wgOnAccent"
         android:foreground="?android:attr/selectableItemBackground"
-        android:background="@drawable/widget_btn_material" />
+        android:background="?attr/wgButton" />
     <ImageView
         android:layout_marginStart="2dp"
         android:id="@+id/ra_next"
@@ -79,6 +84,7 @@
         android:padding="8dp"
         android:contentDescription="@string/widget_readaloud_next"
         android:src="@drawable/ic_wd_next"
+        android:tint="?attr/wgFg"
         android:foreground="?android:attr/selectableItemBackground" />
     <ImageView
         android:layout_marginStart="2dp"
@@ -88,5 +94,6 @@
         android:padding="8dp"
         android:contentDescription="@string/widget_readaloud_stop"
         android:src="@drawable/ic_wd_stop"
+        android:tint="?attr/wgFg"
         android:foreground="?android:attr/selectableItemBackground" />
 </LinearLayout>

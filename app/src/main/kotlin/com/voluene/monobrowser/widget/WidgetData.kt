@@ -14,10 +14,11 @@ import com.voluene.monobrowser.reader.SavedArticleInfo
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.SettingsCodec
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What the widgets show, read straight from the app's own files (blocking: call off the main thread). No network, nothing
- * from private tabs: private tabs never write to the reading list, notes, history or downloads of this app.
+ * from private tabs: they never write to the reading list, notes or history, and their downloads are filtered out here.
  */
 internal object WidgetData {
     private const val TOP_SITES_WINDOW_MS = 90L * 24 * 60 * 60 * 1000
@@ -25,14 +26,24 @@ internal object WidgetData {
     fun settings(context: Context): AppSettings =
         runCatching { File(context.filesDir, "settings.json").takeIf { it.isFile }?.readText()?.let(SettingsCodec::decode) }.getOrNull() ?: AppSettings()
 
-    /** Newest saved articles ([take] decoded) and how many there are in all. */
+    private class CachedArticle(val modified: Long, val length: Long, val info: SavedArticleInfo?)
+    private val articles = ConcurrentHashMap<String, CachedArticle>()
+
+    /** Newest saved articles ([take] of them) and how many there are in all; unreadable files do not count. */
     fun readingList(context: Context, take: Int): Pair<List<SavedArticleInfo>, Int> {
         val files = File(context.filesDir, "reading").listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
-        val items = files.sortedByDescending { it.lastModified() }.asSequence().mapNotNull { f ->
-            val (article, savedAt) = runCatching { ReadingListCodec.decode(f.readText()) }.getOrNull() ?: return@mapNotNull null
-            SavedArticleInfo(f.name.removeSuffix(".json"), article.url, article.title, article.site, article.readingMinutes, savedAt)
-        }.take(take).toList().sortedByDescending { it.savedAt }
-        return items to files.size
+        val items = files.mapNotNull { f ->
+            val modified = f.lastModified()
+            val length = f.length()
+            val cached = articles[f.path]?.takeIf { it.modified == modified && it.length == length }
+            (cached ?: CachedArticle(modified, length, article(f)).also { articles[f.path] = it }).info
+        }.sortedByDescending { it.savedAt }
+        return items.take(take) to items.size
+    }
+
+    private fun article(file: File): SavedArticleInfo? {
+        val (article, savedAt) = runCatching { ReadingListCodec.decode(file.readText()) }.getOrNull() ?: return null
+        return SavedArticleInfo(file.name.removeSuffix(".json"), article.url, article.title, article.site, article.readingMinutes, savedAt)
     }
 
     /** The most recently edited note with any text: [NoteCard.Model], or null. */
@@ -58,7 +69,13 @@ internal object WidgetData {
     private fun history(context: Context): HistoryDb =
         historyDb ?: synchronized(this) { historyDb ?: HistoryDb(context).also { historyDb = it } }
 
-    fun downloads(context: Context): List<DownloadItem> = runCatching { DownloadRepository(context).items() }.getOrDefault(emptyList())
+    /** The app's downloads without those started in private tabs. */
+    fun downloads(context: Context): List<DownloadItem> = runCatching {
+        val repository = DownloadRepository(context)
+        val items = repository.items()
+        val private = repository.privateIds() // read after the ids: a private id is marked before it is listed
+        items.filterNot { it.id in private }
+    }.getOrDefault(emptyList())
 
     fun readAloud(context: Context): ReadAloudState? = (context.applicationContext as? MonoApp)?.readAloudIfStarted?.state?.value
 }

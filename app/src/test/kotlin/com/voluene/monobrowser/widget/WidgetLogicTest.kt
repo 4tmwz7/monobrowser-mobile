@@ -251,3 +251,67 @@ class ReadAloudCardTest {
         assertEquals("rust-lang.org", ReadAloudCard.of(state(title = ""))!!.title)
     }
 }
+
+/** Row counts at the launcher cell heights in use: 110 dp (nominal 2 cells) and the taller real portrait cells. */
+class WidgetCellHeightTest {
+    private fun download(id: Long, status: DownloadStatus, done: Long = 0, total: Long = 100) =
+        DownloadItem(id, "f$id.zip", status, done, total, null)
+
+    private fun rows(vararg statuses: DownloadStatus) =
+        DownloadRows.build(statuses.mapIndexed { i, s -> download(i.toLong(), s) }, DownloadRows.MAX_ROWS).rows
+
+    @Test fun readingListShowsThreeRowsFromTheUsualHeightOfTwoCells() {
+        assertEquals(listOf(2, 3, 3, 4, 5), listOf(110, 142, 160, 180, 220).map { ReadingRows.fit(it) })
+        assertEquals(3, ReadingRows.fit(0))
+    }
+
+    @Test fun downloadsCountTheProgressBarOnlyWhereThereIsOne() {
+        val done = rows(DownloadStatus.DONE, DownloadStatus.DONE, DownloadStatus.DONE, DownloadStatus.DONE)
+        assertEquals(listOf(2, 3, 3, 4, 4), listOf(110, 142, 160, 180, 220).map { DownloadRows.fit(it, done) })
+        val running = rows(DownloadStatus.RUNNING, DownloadStatus.RUNNING, DownloadStatus.RUNNING)
+        assertEquals(listOf(1, 2, 3, 3), listOf(110, 142, 160, 220).map { DownloadRows.fit(it, running) })
+        assertEquals(0, DownloadRows.fit(160, emptyList()))
+    }
+
+    @Test fun tilesShowTwoRowsFromTheUsualHeightOfTwoCells() {
+        assertEquals(listOf(1, 2, 2, 2, 3), listOf(110, 136, 160, 180, 220).map { TileCells.rowsFor(it) })
+    }
+
+    @Test fun noteShowsTitleBodyAndTags() {
+        assertEquals(NoteCard.Fit(titleLines = 1, bodyLines = 2, tags = false), NoteCard.fit(110, hasTags = true))
+        assertEquals(NoteCard.Fit(titleLines = 1, bodyLines = 3, tags = true), NoteCard.fit(150, hasTags = true))
+        assertEquals(NoteCard.Fit(titleLines = 1, bodyLines = 4, tags = false), NoteCard.fit(150, hasTags = false))
+        assertEquals(NoteCard.Fit(titleLines = 2, bodyLines = 7, tags = true), NoteCard.fit(220, hasTags = true))
+        assertEquals(NoteCard.Fit(titleLines = 1, bodyLines = 3, tags = true), NoteCard.fit(0, hasTags = true))
+    }
+
+    @Test fun portraitIsTheNarrowTallSizeAndLandscapeTheWideLowOne() {
+        val (portrait, landscape) = WidgetSizing.sizes(minWidth = 340, maxWidth = 600, minHeight = 110, maxHeight = 220)
+        assertEquals(WidgetSizing.Size(340, 220), portrait)
+        assertEquals(WidgetSizing.Size(600, 110), landscape)
+        val (only, same) = WidgetSizing.sizes(minWidth = 340, maxWidth = 0, minHeight = 110, maxHeight = 0)
+        assertEquals(only, same)
+    }
+
+    @Test fun narrowReadAloudDropsOptionalPartsSoTheRestFits() {
+        for (width in 180..420 step 10) {
+            val fit = ReadAloudCard.layout(width)
+            // Widths of widget_readaloud.xml: padding, chip, the title's margin and the buttons shown.
+            val buttons = 2 + listOf(fit.previous, fit.next).count { it }
+            val used = 16 + (if (fit.chip) 36 else 0) + 10 + buttons * 36
+            assertTrue("title at $width", width - used >= 60)
+        }
+        assertEquals(ReadAloudCard.Layout(chip = true, previous = true, next = true), ReadAloudCard.layout(360))
+        assertEquals(ReadAloudCard.Layout(chip = false, previous = false, next = false), ReadAloudCard.layout(180))
+    }
+
+    @Test fun theDownloadsKeyChangesOnlyWithWhatTheWidgetShows() {
+        fun key(done: Long, total: Long = 1000, status: DownloadStatus = DownloadStatus.RUNNING) =
+            DownloadRows.changeKey(listOf(download(1, status, done, total)))
+        assertEquals(key(100), key(105)) // same percent
+        assertTrue(key(100) != key(110))
+        assertTrue(key(100) != key(100, status = DownloadStatus.PAUSED))
+        assertEquals(key(1_000, total = -1), key(2_000, total = -1)) // unknown size: in steps
+        assertTrue(key(1_000, total = -1) != key(1_000_000, total = -1))
+    }
+}

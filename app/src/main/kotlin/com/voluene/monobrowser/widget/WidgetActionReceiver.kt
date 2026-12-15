@@ -7,11 +7,25 @@ import com.voluene.monobrowser.MonoApp
 
 /**
  * Read aloud buttons of the widget. Not exported: only the widget's own PendingIntents reach it. It acts only while the
- * player exists in this process (reading was started; the widget shows no buttons otherwise).
+ * player in this process has an article the widget may show; otherwise it redraws the widget as idle.
  */
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val player = (context.applicationContext as? MonoApp)?.readAloudIfStarted ?: return
+        val player = (context.applicationContext as? MonoApp)?.readAloudIfStarted
+        // Buttons that outlived their player (the process was killed), or a private article the widget does not show yet:
+        // nothing to control, the widget goes back to idle.
+        if (player == null || ReadAloudCard.of(player.state.value) == null) {
+            val pending = goAsync()
+            val app = context.applicationContext
+            WidgetUpdates.async {
+                try {
+                    WidgetUpdates.renderNow(app, WidgetKind.READ_ALOUD)
+                } finally {
+                    pending.finish()
+                }
+            }
+            return
+        }
         when (intent.action) {
             TOGGLE -> if (player.state.value.speaking) player.pause() else player.resume()
             PREVIOUS -> player.skip(forward = false)

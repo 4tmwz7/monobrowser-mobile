@@ -41,6 +41,38 @@ object WidgetSizing {
         if (heightDp <= 0 || rowDp <= 0) return fallback.coerceIn(min, max)
         return ((heightDp - headerDp) / rowDp).coerceIn(min, max)
     }
+
+    /** Header plus vertical padding of the list widgets (reading list, downloads), as in their layouts. */
+    const val LIST_CHROME_DP = 40
+
+    /**
+     * How many of the rows of the given heights fit under [chromeDp], at least one (when there is any).
+     * [heightDp] <= 0 (unknown) gives [fallback].
+     */
+    fun fitting(heightDp: Int, chromeDp: Int, rowsDp: List<Int>, fallback: Int = 3): Int {
+        if (rowsDp.isEmpty()) return 0
+        if (heightDp <= 0) return fallback.coerceIn(1, rowsDp.size)
+        var left = heightDp - chromeDp
+        var n = 0
+        for (row in rowsDp) {
+            left -= row
+            if (left < 0) break
+            n++
+        }
+        return n.coerceAtLeast(1)
+    }
+
+    /** The launcher's size of an instance in one orientation, dp (0 = unknown). */
+    data class Size(val width: Int, val height: Int)
+
+    /**
+     * The sizes of the portrait and landscape home screen from the widget options: portrait is the narrow and TALL one
+     * (min width, max height), landscape the wide and low one (max width, min height).
+     */
+    fun sizes(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int): Pair<Size, Size> {
+        fun or(value: Int, other: Int) = if (value > 0) value else other.coerceAtLeast(0)
+        return Size(or(minWidth, maxWidth), or(maxHeight, minHeight)) to Size(or(maxWidth, minWidth), or(minHeight, maxHeight))
+    }
 }
 
 /** "Read later" widget: newest saved articles. */
@@ -51,6 +83,11 @@ object ReadingRows {
     data class Model(val total: Int, val rows: List<Row>)
 
     /** [items] newest first (as [com.voluene.monobrowser.reader.ReadingList.items]); at most [rows] shown. */
+    /** Height of a row in widget_reading.xml. */
+    const val ROW_DP = 34
+
+    fun fit(heightDp: Int): Int = WidgetSizing.fitting(heightDp, WidgetSizing.LIST_CHROME_DP, List(MAX_ROWS) { ROW_DP })
+
     fun build(items: List<SavedArticleInfo>, rows: Int): Model = Model(
         total = items.size,
         rows = items.take(rows.coerceIn(0, MAX_ROWS)).map {
@@ -73,8 +110,8 @@ object TileCells {
         data object Add : Cell
     }
 
-    /** Rows of tiles that fit [heightDp] (a row of tiles is about 68 dp, plus 16 dp of padding). */
-    fun rowsFor(heightDp: Int): Int = WidgetSizing.rows(heightDp, headerDp = 16, rowDp = 68, min = 1, max = MAX_ROWS, fallback = 2)
+    /** Rows of tiles that fit [heightDp] (icon plus label is about 60 dp, plus 16 dp of padding). */
+    fun rowsFor(heightDp: Int): Int = WidgetSizing.rows(heightDp, headerDp = 16, rowDp = 60, min = 1, max = MAX_ROWS, fallback = 2)
 
     /** [sites] in start page order (pinned first); [capacity] cells including the "Add" cell; no duplicate hosts. */
     fun build(sites: List<TopSite>, capacity: Int): List<Cell> {
@@ -97,6 +134,17 @@ object NoteCard {
     const val BODY_CHARS = 160
 
     data class Model(val id: String, val title: String, val body: String, val tags: List<String>, val modified: Long)
+
+    /** Lines of the title and of the body, and whether the tag line is shown. */
+    data class Fit(val titleLines: Int, val bodyLines: Int, val tags: Boolean)
+
+    /** What fits a note widget [heightDp] tall: padding, header and footer take 62 dp, a title line 18, a body line 15. */
+    fun fit(heightDp: Int, hasTags: Boolean): Fit {
+        val titleLines = if (heightDp >= 180) 2 else 1
+        val lines = if (heightDp <= 0) 4 else ((heightDp - 62 - titleLines * 18) / 15).coerceIn(1, 9)
+        val tags = hasTags && lines >= 3
+        return Fit(titleLines, if (tags) lines - 1 else lines, tags)
+    }
 
     /** Null when there is no note with any text. [id]/[modified] come from the note list, [text] is the file. */
     fun build(id: String, text: String, modified: Long): Model? {
@@ -121,6 +169,20 @@ object DownloadRows {
     enum class Kind { ACTIVE, PAUSED, PENDING, DONE, FAILED }
     data class Row(val id: Long, val title: String, val kind: Kind, val percent: Int, val done: Long, val total: Long, val monogram: String)
     data class Model(val activeCount: Int, val total: Int, val rows: List<Row>)
+
+    /** Row heights in widget_downloads.xml: without and with a progress bar. */
+    const val ROW_DP = 34
+    const val PROGRESS_ROW_DP = 38
+
+    /** How many of [rows] fit a widget [heightDp] tall. */
+    fun fit(heightDp: Int, rows: List<Row>): Int =
+        WidgetSizing.fitting(heightDp, WidgetSizing.LIST_CHROME_DP, rows.map { if (hasProgress(it)) PROGRESS_ROW_DP else ROW_DP })
+
+    /** What the widget would show of the running [items]: it is only redrawn when this changes. */
+    fun changeKey(items: List<DownloadItem>): String = items.joinToString(";") {
+        val progress = if (it.percent >= 0) it.percent.toLong() else it.downloadedBytes shr 18 // unknown size: every 256 KB
+        "${it.id}:${it.status}:$progress"
+    }
 
     /** [items] as the list gives them (newest first). */
     fun build(items: List<DownloadItem>, rows: Int): Model {
@@ -157,6 +219,15 @@ object ReadAloudCard {
         if (state.articleUrl == null || state.finished || state.private || !state.available) return null
         val title = state.title.ifBlank { WidgetText.hostOf(state.articleUrl) }
         return Model(WidgetText.shorten(title, 80), WidgetText.shorten(state.site, 40), state.speaking)
+    }
+
+    /** Which optional parts fit the width; play and stop are always there. */
+    data class Layout(val chip: Boolean, val previous: Boolean, val next: Boolean)
+
+    /** Narrow widgets drop the headphones chip, then "previous", then "next", so the title keeps some room. */
+    fun layout(widthDp: Int): Layout {
+        val width = if (widthDp <= 0) 250 else widthDp
+        return Layout(chip = width >= 300, previous = width >= 250, next = width >= 200)
     }
 
     /** What the play button does: pause while speaking, otherwise continue. */

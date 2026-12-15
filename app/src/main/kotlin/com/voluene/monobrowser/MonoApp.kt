@@ -216,7 +216,11 @@ class MonoApp : Application() {
                 exiting = false
                 return@launch
             }
-            if (readAloudLazy.isInitialized()) runCatching { readAloud.stop() }
+            if (readAloudLazy.isInitialized()) {
+                runCatching { readAloud.stop() }
+                // Now: the watcher's delayed refresh would not run before the kill below.
+                com.voluene.monobrowser.widget.WidgetUpdates.renderNow(this@MonoApp, com.voluene.monobrowser.widget.WidgetKind.READ_ALOUD)
+            }
             runCatching { stopService(Intent(this@MonoApp, ReadAloudService::class.java)) }
             runCatching { stopService(Intent(this@MonoApp, WebMediaService::class.java)) }
             runCatching { stopService(Intent(this@MonoApp, ExitWatchService::class.java)) }

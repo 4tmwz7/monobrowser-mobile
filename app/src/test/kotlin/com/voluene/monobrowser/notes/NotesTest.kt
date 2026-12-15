@@ -111,6 +111,20 @@ class NotesRepositoryTest {
         assertEquals("second", File(temp.root, "notes/$id.md").readText())
     }
 
+    @Test fun aDraftLeavesNothingUntilItIsSaved() = runTest {
+        val repository = repo(this)
+        val id = repository.draftId()
+        assertEquals("", repository.read(id))
+        repository.discardIfBlank(id)
+        assertTrue(repository.notes.value.isEmpty())
+        assertTrue(File(temp.root, "notes").list().orEmpty().isEmpty())
+        val written = repository.draftId()
+        repository.save(written, "hello")
+        repository.flush()
+        assertEquals("hello", File(temp.root, "notes/$written.md").readText())
+        assertEquals(listOf(written), repository.notes.value.map { it.id })
+    }
+
     @Test fun listUpdatesImmediatelyAndMostRecentComesFirst() = runTest {
         var now = 1L
         val repository = repo(this) { now++ }

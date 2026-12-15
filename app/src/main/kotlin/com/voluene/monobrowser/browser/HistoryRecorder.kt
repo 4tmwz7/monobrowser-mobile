@@ -5,6 +5,8 @@ import com.voluene.monobrowser.data.HistoryDb
 import com.voluene.monobrowser.data.HistoryEntry
 import com.voluene.monobrowser.data.TopSites
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.widget.WidgetKind
+import com.voluene.monobrowser.widget.WidgetUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +85,8 @@ internal class HistoryRecorder(
         runCatching { history.clear() }
         runCatching { favicons.clear() }
         _revision.value++
+        // At once: the start page tiles on the home screen must not keep what was just cleared.
+        WidgetUpdates.renderNow(core.app, WidgetKind.TILES)
     }
 
     fun close() = history.close()

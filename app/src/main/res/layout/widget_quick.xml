@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
-     Colors and backgrounds below are the Material look: WidgetStyle overrides them for the chosen UI style (see WidgetStyle.kt). -->
+     Every colour and background is a ?attr/wg* of the root theme (Material here, Mono through widget_*_mono*.xml), so
+     the launcher resolves light / dark itself. Do not set colours from code (see WidgetStyle.kt). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
+    android:theme="@style/WidgetMaterial"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_material"
+    android:background="?attr/wgBackground"
     android:orientation="horizontal"
     android:padding="4dp">
     <LinearLayout
@@ -20,7 +22,7 @@
             android:id="@+id/qa_1_chip"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:background="@drawable/widget_chip_material"
+            android:background="?attr/wgChip"
             android:gravity="center"
             android:orientation="horizontal">
             <ImageView
@@ -29,7 +31,8 @@
                 android:layout_height="20dp"
                 android:padding="0dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_wd_tab" />
+                android:src="@drawable/ic_wd_tab"
+                android:tint="?attr/wgFg" />
         </LinearLayout>
         <TextView
             android:id="@+id/qa_1_label"
@@ -38,7 +41,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_action_tab"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="11sp" />
     </LinearLayout>
     <LinearLayout
@@ -53,7 +56,7 @@
             android:id="@+id/qa_2_chip"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:background="@drawable/widget_chip_material"
+            android:background="?attr/wgChip"
             android:gravity="center"
             android:orientation="horizontal">
             <ImageView
@@ -62,7 +65,8 @@
                 android:layout_height="20dp"
                 android:padding="0dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_wd_lock" />
+                android:src="@drawable/ic_wd_lock"
+                android:tint="?attr/wgFg" />
         </LinearLayout>
         <TextView
             android:id="@+id/qa_2_label"
@@ -71,7 +75,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_action_private"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="11sp" />
     </LinearLayout>
     <LinearLayout
@@ -86,7 +90,7 @@
             android:id="@+id/qa_3_chip"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:background="@drawable/widget_chip_material"
+            android:background="?attr/wgChip"
             android:gravity="center"
             android:orientation="horizontal">
             <ImageView
@@ -95,7 +99,8 @@
                 android:layout_height="20dp"
                 android:padding="0dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_wd_undo" />
+                android:src="@drawable/ic_wd_undo"
+                android:tint="?attr/wgFg" />
         </LinearLayout>
         <TextView
             android:id="@+id/qa_3_label"
@@ -104,7 +109,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_action_restore"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="11sp" />
     </LinearLayout>
     <LinearLayout
@@ -119,7 +124,7 @@
             android:id="@+id/qa_4_chip"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:background="@drawable/widget_chip_material"
+            android:background="?attr/wgChip"
             android:gravity="center"
             android:orientation="horizontal">
             <ImageView
@@ -128,7 +133,8 @@
                 android:layout_height="20dp"
                 android:padding="0dp"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_wd_note" />
+                android:src="@drawable/ic_wd_note"
+                android:tint="?attr/wgFg" />
         </LinearLayout>
         <TextView
             android:id="@+id/qa_4_label"
@@ -137,7 +143,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/widget_action_note"
-            android:textColor="@color/wm_fg"
+            android:textColor="?attr/wgFg"
             android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

@@ -1,7 +1,10 @@
 package com.voluene.monobrowser.widget
 
+import android.app.DownloadManager
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 
 /**
@@ -13,7 +16,7 @@ abstract class BaseWidgetProvider(private val kind: WidgetKind) : android.appwid
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle) = draw(context, intArrayOf(id))
 
-    private fun draw(context: Context, ids: IntArray) {
+    protected fun draw(context: Context, ids: IntArray) {
         val pending = goAsync()
         val app = context.applicationContext
         WidgetUpdates.async {
@@ -38,8 +41,18 @@ class TilesWidgetProvider : BaseWidgetProvider(WidgetKind.TILES)
 /** See [BaseWidgetProvider]. */
 class NoteWidgetProvider : BaseWidgetProvider(WidgetKind.NOTE)
 
-/** See [BaseWidgetProvider]. */
-class DownloadsWidgetProvider : BaseWidgetProvider(WidgetKind.DOWNLOADS)
+/**
+ * See [BaseWidgetProvider]. Also told by the system when one of the app's downloads finishes: without the notification
+ * permission there is no progress service, and the process may be gone.
+ */
+class DownloadsWidgetProvider : BaseWidgetProvider(WidgetKind.DOWNLOADS) {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return super.onReceive(context, intent)
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = manager.getAppWidgetIds(ComponentName(context, DownloadsWidgetProvider::class.java))
+        if (ids.isNotEmpty()) draw(context, ids)
+    }
+}
 
 /** See [BaseWidgetProvider]. */
 class ReadAloudWidgetProvider : BaseWidgetProvider(WidgetKind.READ_ALOUD)
