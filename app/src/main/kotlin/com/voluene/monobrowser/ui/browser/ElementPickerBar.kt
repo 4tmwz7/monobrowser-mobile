@@ -94,8 +94,9 @@ private fun ElementPickerBar(
                 .then(if (tokens.elevation > 0.dp) Modifier.shadow(tokens.elevation, shape) else Modifier)
                 .background(tokens.surface(scheme), shape)
                 .then(if (tokens.dividers) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-                // The bar is a surface of its own: nothing done on it (taps, swipes, drags) reaches what is below or around it.
-                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+                // The bar is a surface of its own: being the hit target, it keeps taps, swipes and drags from what is below it.
+                // Nothing is consumed here: consuming moves in the Main pass (after the buttons) would cancel their clicks.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

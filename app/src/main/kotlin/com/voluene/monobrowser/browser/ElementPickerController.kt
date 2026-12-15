@@ -292,8 +292,10 @@ internal class ElementPickerController(
             val ok = withContext(Dispatchers.IO) { removeRule(element.line) }
             if (!ok) return@launch core.toast(R.string.adblock_rules_failed)
             _version.value++
+            // Only a page whose picker script was installed at document start may get a call carrying the API key: on
+            // any other page (e.g. a tab promoted from Glance) the page itself could define the entry point and read the key.
             val webView = core.webViews[tabId]
-            if (webView != null) {
+            if ((webView as? MonoWebView)?.pickerReady == true) {
                 runCatching { webView.evaluateJavascript(page("unhide", PickerMessages.jsString(element.selector)), null) }
             }
             if (!silent) core.toast(R.string.picker_restored)
