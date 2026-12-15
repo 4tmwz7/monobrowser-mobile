@@ -452,7 +452,7 @@ internal fun tabMatches(tab: Tab, query: String): Boolean = tabMatchesWords(tab,
  * back. A haptic tick marks the point where letting go closes. The uncovered strip shows [label].
  */
 @Composable
-private fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, confirmFirst: Boolean = false, content: @Composable () -> Unit) {
+internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, confirmFirst: Boolean = false, content: @Composable () -> Unit) {
     val confirm by rememberUpdatedState(confirmFirst)
     val scheme = MaterialTheme.colorScheme
     val offset = remember { Animatable(0f) }

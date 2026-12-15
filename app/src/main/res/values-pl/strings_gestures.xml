@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings: bar style -->
+    <string name="settings_bar_style">Styl paska</string>
+    <string name="bar_style_auto">Automatyczny (pływający przy gestach)</string>
+    <string name="bar_style_floating">Pływający</string>
+    <string name="bar_style_docked">Zadokowany</string>
+
+    <!-- Settings: gestures -->
+    <string name="settings_gestures">Gesty paska adresu</string>
+    <string name="settings_gestures_hint">Co robi przesunięcie paska adresu</string>
+    <string name="gestures_title">Gesty paska adresu</string>
+    <string name="gestures_hint">Przesuń pasek adresu, aby otworzyć panel kart, wrócić do ostatnio używanej karty albo założyć nową. Wybierz gotowy zestaw lub przypisz każdy gest samodzielnie.</string>
+    <string name="gestures_preset">Zestaw gestów</string>
+    <string name="gestures_preset_new">Nowy</string>
+    <string name="gestures_preset_classic">Klasyczny</string>
+    <string name="gestures_preset_custom">Własny</string>
+    <string name="gestures_swipe_right">Przesunięcie w prawo</string>
+    <string name="gestures_swipe_left">Przesunięcie w lewo</string>
+    <string name="gestures_swipe_up">Przesunięcie w stronę strony</string>
+    <string name="gestures_pick_action">Wybierz akcję</string>
+
+    <string name="gesture_action_none">Nic</string>
+    <string name="gesture_action_tab_sidebar">Panel kart</string>
+    <string name="gesture_action_new_tab">Nowa karta</string>
+    <string name="gesture_action_previous_used_tab">Ostatnio używana karta</string>
+    <string name="gesture_action_neighbour_tabs">Sąsiednia karta</string>
+    <string name="gesture_action_tab_grid">Siatka kart</string>
+    <string name="gesture_action_back">Wstecz</string>
+    <string name="gesture_action_forward">Dalej</string>
+    <string name="gesture_action_reload">Odśwież</string>
+    <string name="gesture_action_close_tab">Zamknij kartę</string>
+
+    <!-- Tab sidebar -->
+    <string name="tab_sidebar_close">Zamknij listę kart</string>
+</resources>

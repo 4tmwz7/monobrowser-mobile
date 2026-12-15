@@ -64,6 +64,7 @@ internal class SettingsNames(
     val links: Map<LinkLongPress, String>,
     val modes: Map<ThemeMode, String>,
     val uiStyles: Map<UiStyle, String>,
+    val barStyles: Map<com.voluene.monobrowser.settings.BarStyle, String>,
 )
 
 @Composable
@@ -87,6 +88,11 @@ internal fun rememberSettingsNames(): SettingsNames {
             links = mapOf(LinkLongPress.GLANCE to text(R.string.settings_link_glance), LinkLongPress.MENU to text(R.string.settings_link_menu)),
             modes = mapOf(ThemeMode.SYSTEM to text(R.string.settings_mode_system), ThemeMode.LIGHT to text(R.string.settings_mode_light), ThemeMode.DARK to text(R.string.settings_mode_dark)),
             uiStyles = mapOf(UiStyle.MATERIAL to text(R.string.ui_style_material), UiStyle.MONO to text(R.string.ui_style_mono)),
+            barStyles = mapOf(
+                com.voluene.monobrowser.settings.BarStyle.AUTO to text(R.string.bar_style_auto),
+                com.voluene.monobrowser.settings.BarStyle.FLOATING to text(R.string.bar_style_floating),
+                com.voluene.monobrowser.settings.BarStyle.DOCKED to text(R.string.bar_style_docked),
+            ),
         )
     }
 }
@@ -201,6 +207,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
+        SettingsItem.BAR_STYLE -> SettingRow(stringResource(R.string.settings_bar_style), names.barStyles[settings.barStyle], onClick = { env.showDialog("barStyle") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })
         SettingsItem.BAR_LAYOUT -> SettingRow(stringResource(R.string.settings_bar_layout), null, onClick = { env.open(Page.BarLayout) })
         SettingsItem.MENU_LAYOUT -> SettingRow(stringResource(R.string.settings_menu_layout), null, onClick = { env.open(Page.MenuLayout) })
@@ -209,6 +216,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
 
         // ---- Tabs and gestures ----
         SettingsItem.LINK_LONG_PRESS -> SettingRow(stringResource(R.string.settings_link_longpress), names.links[settings.linkLongPress], onClick = { env.showDialog("linkLongPress") })
+        SettingsItem.GESTURES -> SettingRow(stringResource(R.string.settings_gestures), stringResource(R.string.settings_gestures_hint), onClick = { env.open(Page.Gestures) })
         SettingsItem.GESTURE_TIPS -> SettingRow(stringResource(R.string.tips_title), stringResource(R.string.tips_hint), onClick = { env.open(Page.Tips) })
         SettingsItem.PAGE_COST -> SettingRow(stringResource(R.string.cost_title), stringResource(R.string.settings_cost_hint), onClick = { env.open(Page.Cost) })
         SettingsItem.PAGE_COST_MEASURE -> SwitchRow(stringResource(R.string.settings_cost_measure), stringResource(R.string.settings_cost_measure_hint), settings.pageCostEnabled) { v -> env.update { it.copy(pageCostEnabled = v) } }

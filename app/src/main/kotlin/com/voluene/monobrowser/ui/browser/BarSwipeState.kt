@@ -119,10 +119,10 @@ internal class BarSwipeState(private val scope: CoroutineScope) {
         dragTab = currentTabId
     }
 
-    fun drag(rawDelta: Float, gap: Float, hasPrevious: Boolean) {
+    fun drag(rawDelta: Float, gap: Float, hasPrevious: Boolean, hasNext: Boolean = true) {
         if (dragTab == null) return
         total = rawDelta
-        offset = BarSwipe.displayOffset(total, width, gap, hasPrevious)
+        offset = BarSwipe.displayOffset(total, width, gap, hasPrevious, hasNext)
     }
 
     /** True while the running drag is still valid (the active tab did not change under it). */

@@ -77,7 +77,7 @@ Type **`monobrowser://<page>`** to open built-in screens directly:
 
 | Where | Gesture | Action |
 | --- | --- | --- |
-| Address bar | Swipe sideways / up | Switch tabs (or open new tab) / open tab grid |
+| Address bar | Swipe right / left / towards the page | Tab sidebar / tab used before / new tab (the start page rises with the finger). Settings → Address bar gestures: the Classic set (neighbouring tab, tab grid) or any action per swipe |
 | Address bar | Long-press | Copy, paste & go, pin, edit, translate, share |
 | Back / Forward / Tab counter | Long-press | Tab history / new tab |
 | Link / Image | Long-press | Glance preview (or link menu) / image actions |

@@ -85,7 +85,10 @@ object GestureBindings {
         )
     }
 
-    /** Settings with one swipe reassigned; the preset becomes whatever the three swipes now match. */
+    /**
+     * Settings with one swipe reassigned. Always CUSTOM, also when the three swipes happen to match a ready-made set
+     * again: the user is picking actions one by one (see [sanitize]).
+     */
     fun assign(settings: AppSettings, g: BarGesture, a: GestureAction): AppSettings {
         val action = sanitize(g, a)
         val next = when (g) {

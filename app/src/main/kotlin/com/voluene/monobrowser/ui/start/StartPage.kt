@@ -43,6 +43,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -133,6 +134,8 @@ fun StartPage(
     /** One pane of a split view: the window is wide but this page is only about half of it (4 tiles per row). */
     pane: Boolean = false,
     modifier: Modifier = Modifier,
+    /** Room the content leaves at its ends for something lying over the page (the floating address bar). */
+    barPadding: PaddingValues = PaddingValues(),
 ) {
     val scheme = MaterialTheme.colorScheme
     val bg = if (isPrivate) scheme.onBackground else scheme.background
@@ -185,7 +188,7 @@ fun StartPage(
         } else {
             Column(
                 Modifier.then(statusBar).cutoutPadding().widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 32.dp),
+                    .padding(barPadding).padding(horizontal = 20.dp, vertical = 32.dp),
             ) {
                 Clock(fg)
                 Spacer(Modifier.height(24.dp))

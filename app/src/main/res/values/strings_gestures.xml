@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings: bar style -->
+    <string name="settings_bar_style">Bar style</string>
+    <string name="bar_style_auto">Automatic (floating with gestures)</string>
+    <string name="bar_style_floating">Floating</string>
+    <string name="bar_style_docked">Docked</string>
+
+    <!-- Settings: gestures -->
+    <string name="settings_gestures">Address bar gestures</string>
+    <string name="settings_gestures_hint">What swiping the address bar does</string>
+    <string name="gestures_title">Address bar gestures</string>
+    <string name="gestures_hint">Swipe the address bar to open the tab sidebar, jump to the tab used before, or start a new tab. Choose a set or assign each swipe yourself.</string>
+    <string name="gestures_preset">Gesture set</string>
+    <string name="gestures_preset_new">New</string>
+    <string name="gestures_preset_classic">Classic</string>
+    <string name="gestures_preset_custom">Custom</string>
+    <string name="gestures_swipe_right">Swipe right</string>
+    <string name="gestures_swipe_left">Swipe left</string>
+    <string name="gestures_swipe_up">Swipe towards the page</string>
+    <string name="gestures_pick_action">Choose action</string>
+
+    <string name="gesture_action_none">Nothing</string>
+    <string name="gesture_action_tab_sidebar">Tab sidebar</string>
+    <string name="gesture_action_new_tab">New tab</string>
+    <string name="gesture_action_previous_used_tab">Tab used before</string>
+    <string name="gesture_action_neighbour_tabs">Neighbouring tab</string>
+    <string name="gesture_action_tab_grid">Tab grid</string>
+    <string name="gesture_action_back">Back</string>
+    <string name="gesture_action_forward">Forward</string>
+    <string name="gesture_action_reload">Reload</string>
+    <string name="gesture_action_close_tab">Close tab</string>
+
+    <!-- Tab sidebar -->
+    <string name="tab_sidebar_close">Close the tab list</string>
+</resources>

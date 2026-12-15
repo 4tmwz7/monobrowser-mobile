@@ -15,10 +15,10 @@ enum class SettingsItem {
     NEWTAB_PAGE, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND, NEWTAB_FOCUS,
 
     // Appearance
-    UI_STYLE, THEME, MODE, ROUNDED_CORNERS, TOOLBAR_POSITION, TAB_BAR, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR,
+    UI_STYLE, THEME, MODE, ROUNDED_CORNERS, TOOLBAR_POSITION, BAR_STYLE, TAB_BAR, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR,
 
     // Tabs and gestures
-    LINK_LONG_PRESS, GESTURE_TIPS, PAGE_COST, PAGE_COST_MEASURE, THROTTLE_BACKGROUND,
+    LINK_LONG_PRESS, GESTURES, GESTURE_TIPS, PAGE_COST, PAGE_COST_MEASURE, THROTTLE_BACKGROUND,
 
     // Pages
     PAGE_THEME, DARKEN_PAGES, SITE_THEMES, TEXT_SIZE, SITE_ZOOM, PIP, PIP_PAGE, HDR_VIDEO, USERSCRIPTS,
@@ -55,11 +55,11 @@ object SettingsStructure {
             SettingsItem.START_BACKGROUND, SettingsItem.NEWTAB_FOCUS,
         ),
         SettingsCategory.APPEARANCE to listOf(
-            SettingsItem.UI_STYLE, SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS, SettingsItem.TOOLBAR_POSITION, SettingsItem.TAB_BAR, SettingsItem.BAR_LAYOUT,
+            SettingsItem.UI_STYLE, SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS, SettingsItem.TOOLBAR_POSITION, SettingsItem.BAR_STYLE, SettingsItem.TAB_BAR, SettingsItem.BAR_LAYOUT,
             SettingsItem.MENU_LAYOUT, SettingsItem.FULL_ADDRESS, SettingsItem.ALWAYS_SHOW_BAR,
         ),
         SettingsCategory.TABS_GESTURES to listOf(
-            SettingsItem.LINK_LONG_PRESS, SettingsItem.GESTURE_TIPS, SettingsItem.PAGE_COST, SettingsItem.PAGE_COST_MEASURE, SettingsItem.THROTTLE_BACKGROUND,
+            SettingsItem.LINK_LONG_PRESS, SettingsItem.GESTURES, SettingsItem.GESTURE_TIPS, SettingsItem.PAGE_COST, SettingsItem.PAGE_COST_MEASURE, SettingsItem.THROTTLE_BACKGROUND,
         ),
         SettingsCategory.PAGES to listOf(
             SettingsItem.PAGE_THEME, SettingsItem.DARKEN_PAGES, SettingsItem.SITE_THEMES, SettingsItem.TEXT_SIZE,

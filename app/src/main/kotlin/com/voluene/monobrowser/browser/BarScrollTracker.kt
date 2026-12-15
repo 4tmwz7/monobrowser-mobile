@@ -19,10 +19,17 @@ class BarScrollTracker(
     private var accumulated = 0
     private var lastToggle = Long.MIN_VALUE / 2
 
-    /** Returns the new "hidden" state when it changes, otherwise null. [density]: physical pixels per dp of the window now. */
-    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long, density: Float = 1f): Boolean? {
+    /**
+     * Returns the new "hidden" state when it changes, otherwise null. [density]: physical pixels per dp of the window now.
+     * [atEnd]: the page cannot scroll further down (only passed when the bar is to come back there, like at the top).
+     */
+    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long, density: Float = 1f, atEnd: Boolean = false): Boolean? {
         val threshold = (thresholdDp * density).coerceAtLeast(1f)
         if (scrollY <= 0) {
+            accumulated = 0
+            return if (hidden) toggled(now, false) else null
+        }
+        if (atEnd) {
             accumulated = 0
             return if (hidden) toggled(now, false) else null
         }
@@ -44,5 +51,28 @@ class BarScrollTracker(
         accumulated = 0
         lastToggle = now
         return hidden
+    }
+}
+
+/**
+ * The floating bar lies over the page and would hide its last lines for good (with a top bar: its first lines). While
+ * the page is at that edge the screen gives it the room of the pill back (the page is resized once, not per frame) and
+ * the bar stays shown; the room is taken away again only well clear of the edge. Pure, unit-tested.
+ */
+object PageEndReserve {
+    /** This close (dp) to the edge the page counts as at it (rounding of scroll positions). */
+    const val AT_EDGE_DP = 2f
+
+    /**
+     * This far (dp) from the edge the room is given up. More than the room itself (pill + lift + navigation area, about
+     * 116 dp at most): resizing the page changes the distance by that much and must not flip the decision back.
+     */
+    const val RELEASE_DP = 160f
+
+    /** [distanceDp]: how far the page can still scroll towards the edge the bar is at (0 = there, or it cannot scroll). */
+    fun next(reserved: Boolean, distanceDp: Float): Boolean = when {
+        distanceDp <= AT_EDGE_DP -> true
+        distanceDp > RELEASE_DP -> false
+        else -> reserved
     }
 }
