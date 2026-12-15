@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -109,9 +110,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.settings.AppSettings
-import com.voluene.monobrowser.settings.DragBox
-import com.voluene.monobrowser.settings.DragPoint
-import com.voluene.monobrowser.settings.MenuDragSwap
+import com.voluene.monobrowser.settings.MenuDragInsert
 import com.voluene.monobrowser.settings.MenuEditing
 import com.voluene.monobrowser.settings.MenuId
 import com.voluene.monobrowser.settings.MenuPacking
@@ -140,6 +139,8 @@ import kotlinx.coroutines.launch
 /** Row heights of the grid: a tile row is at least this tall (grows with the system font), a compact row of SMALL tiles this tall. */
 private const val TILE_ROW_DP = 80
 private const val COMPACT_ROW_DP = 48
+/** Touch target of the editor's hide badge: 32 dp ends before the 24 dp icon of a phone-sized (>= 90 dp) tile. */
+private const val EYE_TARGET_DP = 32
 
 /**
  * Main menu: a bottom sheet with an info row and a grid of tiles ([columns] per row; sizes and the "More" cut-off come
@@ -339,8 +340,10 @@ private fun PackedGrid(
             var h = (if (row.compact && compactRows) COMPACT_ROW_DP else TILE_ROW_DP).dp.roundToPx()
             row.cells.forEach { c -> h = maxOf(h, measurables[next++].minIntrinsicHeight(x(c.column + c.span) - x(c.column))) }
             heights[r] = h
-            tops[r + 1] = tops[r] + h
         }
+        // The editor's rows are all as tall as the tallest one, so a drag can tell where any slot is (see MenuDragInsert).
+        if (!compactRows) heights.fill(heights.maxOrNull() ?: 0)
+        rows.indices.forEach { r -> tops[r + 1] = tops[r] + heights[r] }
         val line = 1.dp.roundToPx().coerceAtLeast(1)
         val placeables = ArrayList<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>(measurables.size)
         next = 0
@@ -447,10 +450,12 @@ private class MenuDrag {
     /** Where the dragged tile was laid out (window pixels) when the drag began / is now. */
     var startRoot = Offset.Zero
     var live by mutableStateOf(Offset.Zero)
-    /** Laid-out rectangles (window pixels) of all tiles, for the hit test. */
+    /** Laid-out rectangles (window pixels) of all tiles: the dragged one's size and the height of a row. */
     val rects = HashMap<MenuId, Rect>()
-    /** Where the dragged tile's centre was at the last swap: the next one waits for the finger to move (see [MenuDragSwap]). */
-    var lastSwapAt: DragPoint? = null
+    /** The grid of shown tiles: left edge, width, and top edge with the scroll at zero (window pixels). */
+    var gridLeft = 0f
+    var gridWidth = 0f
+    var gridContentTop = 0f
     /** A long press has started a drag since the last touch went down: the tap that ends it must not also act. */
     var pressHeld = false
 
@@ -495,12 +500,16 @@ private fun MenuEditor(
         )
     } else null
 
-    // While a tile is held: scroll when it nears the top / bottom edge and swap it with the tile under the finger.
+    // While a tile is held: scroll when it nears the top / bottom edge and move it to the slot nearest to it.
+    val latestById by rememberUpdatedState(byId)
+    val latestShownIds by rememberUpdatedState(shownIds)
+    val latestColumns by rememberUpdatedState(columns)
     LaunchedEffect(drag.id) {
         val dragged = drag.id ?: return@LaunchedEffect
         val edge = with(density) { 56.dp.toPx() }
         val maxSpeed = with(density) { 840.dp.toPx() } // px per second, whatever the refresh rate
-        val minTravel = with(density) { 16.dp.toPx() }
+        // Difference of the two distances: 16 dp = 8 dp past the half-way point between two slots.
+        val hysteresis = with(density) { 16.dp.toPx() }
         var last = withFrameNanos { it }
         while (isActive) {
             val now = withFrameNanos { it }
@@ -514,11 +523,19 @@ private fun MenuEditor(
                 if (above > 0f) scrollState.scrollBy(-maxSpeed * dt * (above / edge).coerceAtMost(1f))
                 else if (below > 0f) scrollState.scrollBy(maxSpeed * dt * (below / edge).coerceAtMost(1f))
             }
-            val current = dragOrder ?: continue
-            val boxes = drag.rects.mapValues { (_, r) -> DragBox(r.left, r.top, r.right, r.bottom) }
-            val target = MenuDragSwap.target(current, dragged, center.x, center.y, boxes, drag.lastSwapAt, minTravel) ?: continue
-            drag.lastSwapAt = DragPoint(center.x, center.y)
-            dragOrder = MenuDragSwap.moved(current, dragged, target)
+            val stored = dragOrder ?: continue
+            val current = stored.filter { it in latestById } + latestShownIds.filter { it !in stored }
+            val rowHeight = current.maxOfOrNull { drag.rects[it]?.height ?: 0f } ?: continue
+            if (drag.gridWidth <= 0f || rowHeight <= 0f) continue
+            val next = MenuDragInsert.reordered(
+                current, dragged, { latestById[it]?.size ?: MenuTileSize.NORMAL }, latestColumns, drag.gridWidth, rowHeight,
+                x = center.x - drag.gridLeft,
+                // The finger rests while the list scrolls: the same window point is further down the grid.
+                y = MenuDragInsert.toGrid(center.y, drag.gridContentTop, scrollState.value.toFloat()),
+                hysteresis = hysteresis,
+            )
+            if (next == current) continue
+            dragOrder = next
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
@@ -544,7 +561,13 @@ private fun MenuEditor(
             lineHeight = cappedLineHeight(13f), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
         val rows = remember(order, byId, columns) { MenuPacking.pack(order.map { byId[it]?.size ?: MenuTileSize.NORMAL }, columns) }
-        PackedGrid(rows, columns, lines = null, compactRows = false, keyOf = { order[it] }) { p ->
+        val gridBounds = Modifier.onGloballyPositioned { c ->
+            val pos = c.positionInRoot()
+            drag.gridLeft = pos.x
+            drag.gridWidth = c.size.width.toFloat()
+            drag.gridContentTop = pos.y + scrollState.value
+        }
+        PackedGrid(rows, columns, lines = null, modifier = gridBounds, compactRows = false, keyOf = { order[it] }) { p ->
             val id = order[p.index]
             val tile = byId[id] ?: return@PackedGrid
             EditTile(
@@ -628,11 +651,10 @@ private fun EditTile(
         val t = drag.translation()
         scope.launch(start = CoroutineStart.UNDISPATCHED) { release.snapTo(t); release.animateTo(Offset.Zero, spring(0.8f, 500f)) }
         drag.id = null
-        drag.lastSwapAt = null
         endDrag()
     }
     // An entry that disappears in the middle of its drag (a context tile such as Picture in picture) must not leave the drag running.
-    DisposableEffect(id) { onDispose { if (drag.id == id) { drag.id = null; drag.lastSwapAt = null } } }
+    DisposableEffect(id) { onDispose { if (drag.id == id) drag.id = null } }
     Box(
         Modifier
             .onGloballyPositioned { c ->
@@ -651,7 +673,6 @@ private fun EditTile(
                         drag.startRoot = drag.rects[id]?.topLeft ?: Offset.Zero
                         drag.live = drag.startRoot
                         drag.accum = Offset.Zero
-                        drag.lastSwapAt = null
                         drag.id = id
                         startDrag()
                     },
@@ -672,39 +693,51 @@ private fun EditTile(
                 } else {
                     rotationZ = (wobble?.value ?: 0f) * (if (position % 2 == 0) 1f else -1f)
                 }
-            }
-            .padding(if (tokens.isMaterial) 3.dp else 2.dp)
-            .clip(shape).background(if (tokens.isMaterial) fill else scheme.background, shape)
-            .then(
-                if (tokens.isMaterial) Modifier else Modifier.drawBehind {
-                    drawRect(dashColor, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))))
-                },
-            )
-            // The release of a hold-and-drag that did not move is no tap (the click runs before the drag ends).
-            .clickable(role = Role.Button, onClickLabel = resizeLabel, onClick = { if (!drag.pressHeld) resize() })
-            .pointerHoverIcon(PointerIcon.Hand)
-            .semantics {
-                contentDescription = label
-                stateDescription = sizeName
-                customActions = buildList {
-                    add(CustomAccessibilityAction(resizeLabel) { onResize(); true })
-                    if (!id.mandatory) add(CustomAccessibilityAction(hideLabel) { onHide(); true })
-                    if (position > 0) add(CustomAccessibilityAction(earlierLabel) { onMoveBy(-1); true })
-                    if (position < count - 1) add(CustomAccessibilityAction(laterLabel) { onMoveBy(1); true })
-                }
             },
+        propagateMinConstraints = true,
     ) {
-        TileFace(tile, tile.size, scheme.onBackground.copy(alpha = if (tile.enabled) 1f else 0.5f), describe = false)
+        // The tile itself, inset in its cell; the eye sits over the cell's corner, outside the tile's own edges.
+        Box(
+            Modifier
+                .padding(if (tokens.isMaterial) 3.dp else 2.dp)
+                .clip(shape).background(if (tokens.isMaterial) fill else scheme.background, shape)
+                .then(
+                    if (tokens.isMaterial) Modifier else Modifier.drawBehind {
+                        drawRect(dashColor, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))))
+                    },
+                )
+                // The release of a hold-and-drag that did not move is no tap (the click runs before the drag ends).
+                .clickable(role = Role.Button, onClickLabel = resizeLabel, onClick = { if (!drag.pressHeld) resize() })
+                .pointerHoverIcon(PointerIcon.Hand)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = sizeName
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(resizeLabel) { onResize(); true })
+                        if (!id.mandatory) add(CustomAccessibilityAction(hideLabel) { onHide(); true })
+                        if (position > 0) add(CustomAccessibilityAction(earlierLabel) { onMoveBy(-1); true })
+                        if (position < count - 1) add(CustomAccessibilityAction(laterLabel) { onMoveBy(1); true })
+                    }
+                },
+        ) {
+            TileFace(tile, tile.size, scheme.onBackground.copy(alpha = if (tile.enabled) 1f else 0.5f), describe = false)
+        }
         if (!id.mandatory) {
-            // The eye: a 48 dp target (rows of the editor are never compact) around a small badge.
-            Box(
-                Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = hideLabel, onClick = { if (!drag.pressHeld) hide() })
-                    .semantics { contentDescription = hideTileLabel },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(22.dp).clip(CircleShape).background(scheme.background.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
-                    Icon(MenuEditIcons.Eye, contentDescription = null, tint = scheme.onBackground, modifier = Modifier.size(14.dp))
+            // The eye: a small badge in the very corner. Its target stays clear of the tile's centre and icon, so a tap
+            // there always resizes; it is below 48 dp, hence also "Hide" among the tile's accessibility actions.
+            Box(Modifier.wrapContentSize(Alignment.TopEnd)) {
+                Box(
+                    Modifier.size(EYE_TARGET_DP.dp)
+                        .clickable(role = Role.Button, onClickLabel = hideLabel, onClick = { if (!drag.pressHeld) hide() })
+                        .semantics { contentDescription = hideTileLabel },
+                    contentAlignment = Alignment.TopEnd,
+                ) {
+                    Box(
+                        Modifier.size(20.dp).clip(CircleShape).background(scheme.background).border(1.dp, scheme.onBackground.copy(alpha = 0.4f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(MenuEditIcons.Eye, contentDescription = null, tint = scheme.onBackground, modifier = Modifier.size(13.dp))
+                    }
                 }
             }
         }
