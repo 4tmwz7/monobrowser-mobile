@@ -176,6 +176,64 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/search_widget_info" />
         </receiver>
 
+        <!-- More home screen widgets (widget/): quick actions, read later, favourites, note, downloads, read aloud. -->
+        <receiver
+            android:name=".widget.QuickWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ReadingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_reading_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/reading_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.TilesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_tiles_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/tiles_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.NoteWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_note_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/note_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.DownloadsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_downloads_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/downloads_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ReadAloudWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_readaloud_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/readaloud_widget_info" />
+        </receiver>
+        <!-- Buttons of the read aloud widget (its own PendingIntents only). -->
+        <receiver android:name=".widget.WidgetActionReceiver" android:exported="false" />
+
         <!-- Quick Settings tile: new private tab. -->
         <service
             android:name=".PrivateTabTileService"

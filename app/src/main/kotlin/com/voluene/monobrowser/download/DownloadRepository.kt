@@ -206,6 +206,7 @@ class DownloadRepository(context: Context) {
     private fun writeIds(ids: List<Long>) = synchronized(cacheLock) {
         val trimmed = ids.distinct().take(200)
         val ok = runCatching { writeTextAtomically(idsFile, Json.encodeToString(ListSerializer(Long.serializer()), trimmed)) }.isSuccess
+        com.voluene.monobrowser.widget.WidgetUpdates.refresh(context, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
         if (ok) {
             idsCaches[cacheKey] = IdsCache(idsFile.lastModified(), idsFile.length(), trimmed, nextVersion++)
         } else {

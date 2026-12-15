@@ -69,10 +69,12 @@ class DownloadProgressService : Service() {
                 }
                 if (active.isEmpty()) break
                 knownActiveIds = active.map { it.id }
+                com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
                 show(DownloadProgress.summary(active))
                 val interval = if (active.all { it.status == DownloadStatus.PAUSED }) PAUSED_POLL_MS else POLL_MS
                 withTimeoutOrNull(interval) { wake.receive() }
             }
+            com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) // finished
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }

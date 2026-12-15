@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
+     Colors and backgrounds below are the Material look: WidgetStyle overrides them for the chosen UI style (see WidgetStyle.kt). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_material"
+    android:orientation="vertical"
+    android:padding="8dp">
+    <LinearLayout
+        android:id="@+id/dl_header"
+        android:layout_width="match_parent"
+        android:layout_height="26dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:foreground="?android:attr/selectableItemBackground">
+        <ImageView
+            android:id="@+id/dl_header_icon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:padding="0dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_wd_download" />
+        <TextView
+            android:id="@+id/dl_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_downloads_title"
+            android:textColor="@color/wm_fg"
+            android:textSize="12sp" android:textStyle="bold"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1" />
+        <TextView
+            android:id="@+id/dl_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="3"
+            android:textColor="@color/wm_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/dl_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:text="@string/widget_downloads_empty"
+        android:textColor="@color/wm_muted"
+        android:textSize="12sp"
+        android:visibility="gone"
+        android:paddingTop="8dp" />
+    <LinearLayout
+        android:id="@+id/dl_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/dl_row_1_mono"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="↓"
+                android:textColor="@color/wm_fg"
+                android:textSize="13sp" android:textStyle="bold"
+                android:gravity="center"
+                android:background="@drawable/widget_chip_material" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1">
+                <TextView
+                    android:id="@+id/dl_row_1_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_1"
+                    android:textColor="@color/wm_fg"
+                    android:textSize="13sp" android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/dl_row_1_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_1_meta"
+                    android:textColor="@color/wm_muted"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <ProgressBar
+            android:id="@+id/dl_row_1_bar_m"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="71"
+            android:progressDrawable="@drawable/widget_bar_material"
+            android:visibility="visible" />
+        <ProgressBar
+            android:id="@+id/dl_row_1_bar_o"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="71"
+            android:progressDrawable="@drawable/widget_bar_mono"
+            android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/dl_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/dl_row_2_mono"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="P"
+                android:textColor="@color/wm_fg"
+                android:textSize="13sp" android:textStyle="bold"
+                android:gravity="center"
+                android:background="@drawable/widget_chip_material" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1">
+                <TextView
+                    android:id="@+id/dl_row_2_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_2"
+                    android:textColor="@color/wm_fg"
+                    android:textSize="13sp" android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/dl_row_2_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_2_meta"
+                    android:textColor="@color/wm_muted"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <ProgressBar
+            android:id="@+id/dl_row_2_bar_m"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_material"
+            android:visibility="gone" />
+        <ProgressBar
+            android:id="@+id/dl_row_2_bar_o"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_mono"
+            android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/dl_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/dl_row_3_mono"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Z"
+                android:textColor="@color/wm_fg"
+                android:textSize="13sp" android:textStyle="bold"
+                android:gravity="center"
+                android:background="@drawable/widget_chip_material" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1">
+                <TextView
+                    android:id="@+id/dl_row_3_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_3"
+                    android:textColor="@color/wm_fg"
+                    android:textSize="13sp" android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/dl_row_3_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/widget_sample_dl_3_meta"
+                    android:textColor="@color/wm_muted"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <ProgressBar
+            android:id="@+id/dl_row_3_bar_m"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_material"
+            android:visibility="gone" />
+        <ProgressBar
+            android:id="@+id/dl_row_3_bar_o"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_mono"
+            android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/dl_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone"
+        android:foreground="?android:attr/selectableItemBackground">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/dl_row_4_mono"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="·"
+                android:textColor="@color/wm_fg"
+                android:textSize="13sp" android:textStyle="bold"
+                android:gravity="center"
+                android:background="@drawable/widget_chip_material" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1">
+                <TextView
+                    android:id="@+id/dl_row_4_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textColor="@color/wm_fg"
+                    android:textSize="13sp" android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/dl_row_4_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text=""
+                    android:textColor="@color/wm_muted"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <ProgressBar
+            android:id="@+id/dl_row_4_bar_m"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_material"
+            android:visibility="gone" />
+        <ProgressBar
+            android:id="@+id/dl_row_4_bar_o"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/widget_bar_mono"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

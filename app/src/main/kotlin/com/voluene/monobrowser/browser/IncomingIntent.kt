@@ -8,7 +8,22 @@ sealed interface IncomingRequest {
     data class Open(val input: String) : IncomingRequest
     /** [focusAddress]: straight to typing (the home screen search widget). */
     data class NewTab(val isPrivate: Boolean, val focusAddress: Boolean = false) : IncomingRequest
+    /** Home screen widgets: reopen the most recently closed tab (a new tab when there is none). */
+    data object ReopenClosed : IncomingRequest
+    /** Home screen widgets: a new, empty note in the editor. */
+    data object NewNote : IncomingRequest
+    data class OpenNote(val id: String) : IncomingRequest
+    /** A saved (offline) article in the reader. */
+    data class OpenArticle(val id: String) : IncomingRequest
+    /** One of the app's own lists (see [WidgetScreens]). */
+    data class OpenScreen(val page: InternalPage) : IncomingRequest
     data object None : IncomingRequest
+}
+
+/** Screens a widget may open ([IncomingRequest.OpenScreen]). */
+object WidgetScreens {
+    val ALLOWED = setOf(InternalPage.NOTES, InternalPage.READING_LIST, InternalPage.DOWNLOADS)
+    fun bySlug(slug: String?): InternalPage? = ALLOWED.firstOrNull { it.slug == slug }
 }
 
 object IncomingIntent {
@@ -17,6 +32,17 @@ object IncomingIntent {
     /** Home screen widget: a new tab with the keyboard up. */
     const val ACTION_SEARCH = "com.voluene.monobrowser.action.SEARCH"
     const val ACTION_SEARCH_PRIVATE = "com.voluene.monobrowser.action.SEARCH_PRIVATE"
+
+    /** Home screen widgets (explicit intents to MainActivity; [EXTRA_ID] carries the note / article id or the screen slug). */
+    const val ACTION_REOPEN_CLOSED = "com.voluene.monobrowser.action.REOPEN_CLOSED"
+    const val ACTION_NEW_NOTE = "com.voluene.monobrowser.action.NEW_NOTE"
+    const val ACTION_OPEN_NOTE = "com.voluene.monobrowser.action.OPEN_NOTE"
+    const val ACTION_OPEN_ARTICLE = "com.voluene.monobrowser.action.OPEN_ARTICLE"
+    const val ACTION_OPEN_SCREEN = "com.voluene.monobrowser.action.OPEN_SCREEN"
+    const val EXTRA_ID = "id"
+
+    private val NOTE_ID = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    private val ARTICLE_ID = Regex("^[0-9a-f]{24}$")
 
     private const val VIEW = "android.intent.action.VIEW"
     private const val SEND = "android.intent.action.SEND"
@@ -27,14 +53,20 @@ object IncomingIntent {
     /**
      * @param data the Intent's data URI (VIEW).
      * @param text EXTRA_TEXT (SEND), EXTRA_PROCESS_TEXT (PROCESS_TEXT) or SearchManager.QUERY (WEB_SEARCH).
+     * @param id [EXTRA_ID] of the widget actions.
      */
-    fun parse(action: String?, data: String?, text: CharSequence?): IncomingRequest = when (action) {
+    fun parse(action: String?, data: String?, text: CharSequence?, id: String? = null): IncomingRequest = when (action) {
         VIEW -> data?.takeIf { UrlUtils.isHttpUrl(it) }?.let { IncomingRequest.Open(it) } ?: IncomingRequest.None
         SEND, PROCESS_TEXT, WEB_SEARCH -> fromText(text)
         ACTION_NEW_TAB -> IncomingRequest.NewTab(isPrivate = false)
         ACTION_NEW_PRIVATE_TAB -> IncomingRequest.NewTab(isPrivate = true)
         ACTION_SEARCH -> IncomingRequest.NewTab(isPrivate = false, focusAddress = true)
         ACTION_SEARCH_PRIVATE -> IncomingRequest.NewTab(isPrivate = true, focusAddress = true)
+        ACTION_REOPEN_CLOSED -> IncomingRequest.ReopenClosed
+        ACTION_NEW_NOTE -> IncomingRequest.NewNote
+        ACTION_OPEN_NOTE -> id?.takeIf { NOTE_ID.matches(it) }?.let { IncomingRequest.OpenNote(it) } ?: IncomingRequest.OpenScreen(InternalPage.NOTES)
+        ACTION_OPEN_ARTICLE -> id?.takeIf { ARTICLE_ID.matches(it) }?.let { IncomingRequest.OpenArticle(it) } ?: IncomingRequest.OpenScreen(InternalPage.READING_LIST)
+        ACTION_OPEN_SCREEN -> WidgetScreens.bySlug(id)?.let { IncomingRequest.OpenScreen(it) } ?: IncomingRequest.None
         else -> IncomingRequest.None
     }
 

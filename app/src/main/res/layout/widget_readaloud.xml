@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
+     Colors and backgrounds below are the Material look: WidgetStyle overrides them for the chosen UI style (see WidgetStyle.kt). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_material"
+    android:orientation="horizontal"
+    android:padding="8dp"
+    android:gravity="center_vertical">
+    <LinearLayout
+        android:id="@+id/ra_chip"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/widget_chip_material"
+        android:gravity="center"
+        android:orientation="horizontal">
+        <ImageView
+            android:id="@+id/ra_icon"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:padding="0dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_wd_headphones" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/ra_info"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/ra_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_sample_article_1"
+            android:textColor="@color/wm_fg"
+            android:textSize="13sp" android:textStyle="bold" />
+        <TextView
+            android:id="@+id/ra_meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_sample_site_1"
+            android:textColor="@color/wm_muted"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+    <ImageView
+        android:layout_marginStart="2dp"
+        android:id="@+id/ra_prev"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:padding="8dp"
+        android:contentDescription="@string/widget_readaloud_prev"
+        android:src="@drawable/ic_wd_prev"
+        android:foreground="?android:attr/selectableItemBackground" />
+    <ImageView
+        android:layout_marginStart="2dp"
+        android:id="@+id/ra_play"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:padding="8dp"
+        android:contentDescription="@string/widget_readaloud_pause"
+        android:src="@drawable/ic_wd_pause"
+        android:foreground="?android:attr/selectableItemBackground"
+        android:background="@drawable/widget_btn_material" />
+    <ImageView
+        android:layout_marginStart="2dp"
+        android:id="@+id/ra_next"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:padding="8dp"
+        android:contentDescription="@string/widget_readaloud_next"
+        android:src="@drawable/ic_wd_next"
+        android:foreground="?android:attr/selectableItemBackground" />
+    <ImageView
+        android:layout_marginStart="2dp"
+        android:id="@+id/ra_stop"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:padding="8dp"
+        android:contentDescription="@string/widget_readaloud_stop"
+        android:src="@drawable/ic_wd_stop"
+        android:foreground="?android:attr/selectableItemBackground" />
+</LinearLayout>

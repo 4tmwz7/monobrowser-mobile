@@ -30,7 +30,9 @@ class MonoApp : Application() {
     /** [updater] if already initialized (avoids constructing UpdateManager before first frame). */
     val updaterIfStarted: UpdateManager? get() = if (updaterLazy.isInitialized()) updater else null
 
-    private val readAloudLazy = lazy { com.voluene.monobrowser.reader.ReadAloud(this) }
+    private val readAloudLazy = lazy {
+        com.voluene.monobrowser.reader.ReadAloud(this).also { com.voluene.monobrowser.widget.WidgetUpdates.watchReadAloud(this, it.state) }
+    }
 
     /** Read aloud: process-wide, so reading continues after reader view closes (see ReadAloudService). */
     val readAloud: com.voluene.monobrowser.reader.ReadAloud by readAloudLazy

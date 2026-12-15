@@ -436,6 +436,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val _internalPageRequests = kotlinx.coroutines.channels.Channel<InternalPage>(kotlinx.coroutines.channels.Channel.BUFFERED)
     val internalPageRequests: kotlinx.coroutines.flow.Flow<InternalPage> = _internalPageRequests.receiveAsFlow()
 
+    /** Home screen widgets ask the browser screen to show a note, an article or a list (buffered until it collects). */
+    private val _openRequests = kotlinx.coroutines.channels.Channel<IncomingRequest>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val openRequests: kotlinx.coroutines.flow.Flow<IncomingRequest> = _openRequests.receiveAsFlow()
+    fun requestOpen(request: IncomingRequest) { _openRequests.trySend(request) }
+
     private val sessionPersistence = SessionPersistence(core, monoApp, sessionStore) { snapshot() }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -573,6 +578,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private var pendingPrivateWarning = false
 
     init {
+        com.voluene.monobrowser.widget.WidgetUpdates.attach(app, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         webMedia.control = this
         monoApp.exitCleaner = exitCleaner
         handoff.host = handoffControl

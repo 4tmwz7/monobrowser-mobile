@@ -490,6 +490,32 @@ fun BrowserScreen(manager: TabManager) {
         }
     }
 
+    // Home screen widgets (new note, a note, a saved article, a list): see IncomingIntent.
+    LaunchedEffect(manager) {
+        manager.openRequests.collect { request ->
+            when (request) {
+                com.voluene.monobrowser.browser.IncomingRequest.NewNote -> openNotes(newNote = true)
+                is com.voluene.monobrowser.browser.IncomingRequest.OpenNote -> {
+                    if (manager.notes.notes.value.any { it.id == request.id } || manager.notes.read(request.id).isNotEmpty()) {
+                        notesOpenId = request.id
+                        overlay = Overlay.Notes
+                    } else openNotes(newNote = false)
+                }
+                is com.voluene.monobrowser.browser.IncomingRequest.OpenArticle -> {
+                    val article = withContext(Dispatchers.IO) { manager.readingList.load(request.id) }
+                    if (article != null) { readerArticle = article; readerOffline = true; overlay = Overlay.Reader } else overlay = Overlay.ReadingList
+                }
+                is com.voluene.monobrowser.browser.IncomingRequest.OpenScreen -> when (request.page) {
+                    InternalPage.NOTES -> openNotes(newNote = false)
+                    InternalPage.READING_LIST -> overlay = Overlay.ReadingList
+                    InternalPage.DOWNLOADS -> overlay = Overlay.Downloads
+                    else -> Unit
+                }
+                else -> Unit
+            }
+        }
+    }
+
     /** The Devices rows for [t] (menu and palette): what HandoffMenu offers for its state, the device named when only one is reachable. */
     fun devicesEntries(t: com.voluene.monobrowser.browser.Tab): List<DevicesEntry> {
         val h = handoffState.value

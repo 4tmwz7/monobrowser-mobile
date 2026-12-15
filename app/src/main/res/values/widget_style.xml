@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wm_bg">#F6F2FA</color>
+    <color name="wm_fg">#1D1B20</color>
+    <color name="wm_muted">#625B71</color>
+    <color name="wm_chip">#E6DEF5</color>
+    <color name="wm_accent">#6750A4</color>
+    <color name="wm_on_accent">#FFFFFF</color>
+    <color name="wo_bg">#FFFFFF</color>
+    <color name="wo_fg">#000000</color>
+    <color name="wo_muted">#666666</color>
+    <color name="wo_accent">#000000</color>
+    <color name="wo_on_accent">#FFFFFF</color>
+    <!-- Material widgets: 24 dp on older launchers; Android 12+ uses the launcher radius (values-v31). -->
+    <dimen name="widget_m_corner">24dp</dimen>
+</resources>
