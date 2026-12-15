@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -34,7 +35,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +53,6 @@ import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoTextField
-import com.voluene.monobrowser.ui.common.NavigationMode
 import com.voluene.monobrowser.ui.common.isTop
 import com.voluene.monobrowser.ui.common.rememberNavigationMode
 import com.voluene.monobrowser.ui.common.rememberWindowClass
@@ -105,35 +108,48 @@ internal fun LookPage(settings: AppSettings, onChange: Change) {
     }
 }
 
+/**
+ * Search engine list plus a custom address row. The selection always mirrors [AppSettings.searchEngine], except for the
+ * custom row while it is open ([customOpen]) without a usable address: then it is flagged with an error and the page's
+ * "Next" is disabled (see [OnboardingLogic.searchBlocked]), so the row never claims an engine that is not applied.
+ */
 @Composable
-internal fun SearchPage(settings: AppSettings, onChange: Change) {
-    // The custom address row stays open while it is typed in, even though the engine only switches once it is valid.
-    var customOpen by rememberSaveable { mutableStateOf(settings.searchEngine == SearchEngine.CUSTOM) }
-    var text by rememberSaveable { mutableStateOf(OnboardingLogic.customFieldInitial(settings)) }
+internal fun SearchPage(
+    settings: AppSettings, onChange: Change,
+    customOpen: Boolean, onCustomOpen: (Boolean) -> Unit, text: String, onText: (String) -> Unit,
+) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun apply(value: String) = OnboardingLogic.withCustomSearch(settings, value)?.let { applied ->
+        onChange { it.copy(customSearchUrl = applied.customSearchUrl, searchEngine = SearchEngine.CUSTOM) }
+    }
+    val invalid = customOpen && OnboardingLogic.withCustomSearch(settings, text) == null
     Heading(R.string.onboarding_search_heading)
     Body(R.string.onboarding_search_text)
     OnboardingLogic.ENGINES.forEach { engine ->
         Choice(engine.displayName, stringResource(engineHint(engine)), !customOpen && settings.searchEngine == engine) {
-            customOpen = false
+            onCustomOpen(false)
+            focus.clearFocus()
             onChange { it.copy(searchEngine = engine) }
         }
     }
     Choice(stringResource(R.string.ob_engine_custom), stringResource(R.string.ob_engine_custom_hint), customOpen) {
-        customOpen = true
-        OnboardingLogic.withCustomSearch(settings, text)?.let { applied -> onChange { it.copy(customSearchUrl = applied.customSearchUrl, searchEngine = SearchEngine.CUSTOM) } }
+        onCustomOpen(true)
+        apply(text)
     }
     if (customOpen) {
         MonoTextField(
             text,
-            { value ->
-                text = value
-                OnboardingLogic.withCustomSearch(settings, value)?.let { applied -> onChange { it.copy(customSearchUrl = applied.customSearchUrl, searchEngine = SearchEngine.CUSTOM) } }
-            },
+            { value -> onText(value); apply(value) },
             stringResource(R.string.ob_engine_custom_field),
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+            onDone = { focus.clearFocus() },
         )
-        if (text.isNotBlank() && OnboardingLogic.withCustomSearch(settings, text) == null) {
-            Text(stringResource(R.string.ob_engine_custom_invalid), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        if (invalid) {
+            Text(
+                stringResource(if (text.isBlank()) R.string.ob_engine_custom_empty else R.string.ob_engine_custom_invalid),
+                color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
@@ -172,10 +188,11 @@ internal fun BarPage(settings: AppSettings, onChange: Change) {
     Choice(stringResource(R.string.ob_bar_style_auto), stringResource(R.string.ob_bar_style_auto_hint), settings.barStyle == BarStyle.AUTO) { onChange { it.copy(barStyle = BarStyle.AUTO) } }
     Choice(stringResource(R.string.ob_bar_style_floating), stringResource(R.string.ob_bar_style_floating_hint), settings.barStyle == BarStyle.FLOATING) { onChange { it.copy(barStyle = BarStyle.FLOATING) } }
     Choice(stringResource(R.string.ob_bar_style_docked), stringResource(R.string.ob_bar_style_docked_hint), settings.barStyle == BarStyle.DOCKED) { onChange { it.copy(barStyle = BarStyle.DOCKED) } }
-    Body(barNoteText(OnboardingLogic.barNote(settings.barStyle, nav)), dim = true, size = 13)
+    Body(barNoteText(OnboardingLogic.barNote(settings.barStyle, nav, atTop)), dim = true, size = 13)
 }
 
 private fun barNoteText(n: BarNavNote): Int = when (n) {
+    BarNavNote.AT_TOP -> R.string.ob_bar_note_top
     BarNavNote.RAISED_ABOVE_GESTURE_LINE -> R.string.ob_bar_note_raised
     BarNavNote.TOUCHES_GESTURE_LINE -> R.string.ob_bar_note_touches
     BarNavNote.ABOVE_BUTTONS -> R.string.ob_bar_note_buttons
@@ -210,10 +227,11 @@ internal fun GesturesPage(settings: AppSettings, onChange: Change) {
     }
     GestureTips(settings = settings, general = false, highlight = move)
     Body(
-        when {
-            nav == NavigationMode.BUTTONS -> R.string.ob_gestures_note_buttons
-            floating -> R.string.ob_gestures_note_raised
-            else -> R.string.ob_gestures_note_docked
+        when (OnboardingLogic.gesturesNote(settings.barStyle, nav, atTop)) {
+            GesturesNavNote.AT_TOP -> R.string.ob_gestures_note_top
+            GesturesNavNote.BUTTONS -> R.string.ob_gestures_note_buttons
+            GesturesNavNote.RAISED -> R.string.ob_gestures_note_raised
+            GesturesNavNote.DOCKED -> R.string.ob_gestures_note_docked
         },
         dim = true, size = 13,
     )
@@ -275,7 +293,7 @@ internal fun Choice(title: String, hint: String?, selected: Boolean, onClick: ()
             if (selected) lerp(scheme.background, scheme.onBackground, 0.16f) else tokens.surface(scheme), tween(tokens.motion.fadeInMs), label = "choiceFill",
         )
         Row(
-            Modifier.fillMaxWidth().clip(shape).background(fill).selectable(selected, onClick = onClick, role = Role.RadioButton).padding(14.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).selectable(selected, onClick = onClick, role = Role.RadioButton).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -288,7 +306,7 @@ internal fun Choice(title: String, hint: String?, selected: Boolean, onClick: ()
         val bg = if (selected) scheme.onBackground else scheme.background
         val fg = if (selected) scheme.background else scheme.onBackground
         Column(
-            Modifier.fillMaxWidth().clip(shape).background(bg).border(2.dp, scheme.outline, shape)
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(bg).border(2.dp, scheme.outline, shape)
                 .selectable(selected, onClick = onClick, role = Role.RadioButton).padding(14.dp),
         ) {
             Text(title, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -306,12 +324,12 @@ private fun Chip(label: String, selected: Boolean, modifier: Modifier, onClick: 
     val bg = if (selected) scheme.onBackground else if (tokens.isMaterial) tokens.surface(scheme) else scheme.background
     val fg = if (selected) scheme.background else scheme.onBackground
     Box(
-        modifier.clip(shape).background(bg)
+        modifier.heightIn(min = 48.dp).clip(shape).background(bg)
             .then(if (tokens.dividers) Modifier.border(2.dp, scheme.outline, shape) else Modifier)
-            .selectable(selected, onClick = onClick, role = Role.RadioButton).padding(vertical = 12.dp),
+            .selectable(selected, onClick = onClick, role = Role.RadioButton).padding(horizontal = 4.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

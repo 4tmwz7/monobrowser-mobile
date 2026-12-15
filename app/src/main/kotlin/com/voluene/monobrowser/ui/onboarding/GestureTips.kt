@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,7 +73,7 @@ private fun actionText(a: GestureAction): Int = when (a) {
 /**
  * The app's gestures and shortcuts (onboarding and Settings -> About). The swipes of the address bar are described
  * according to [settings] (the bar's gesture assignments; null = the default NEW set), and mirrored when the bar is on
- * top. [bars] = false leaves the other gestures out, [highlight] dims every bar swipe but that one (the gesture demo).
+ * top. [general] = false leaves the other gestures out; [bars] = false leaves the bar swipes out, [highlight] dims every bar swipe but that one (the gesture demo).
  */
 @Composable
 fun GestureTips(modifier: Modifier = Modifier, settings: AppSettings? = null, bars: Boolean = true, general: Boolean = true, highlight: Int? = null) {
@@ -93,7 +94,7 @@ fun GestureTips(modifier: Modifier = Modifier, settings: AppSettings? = null, ba
 private fun TipRow(glyph: String, icon: ImageVector?, title: String, text: String, modifier: Modifier = Modifier) {
     val fg = MaterialTheme.colorScheme.onBackground
     val tokens = LocalUiTokens.current
-    val box = Modifier.size(32.dp).then(
+    val box = Modifier.size(32.dp).clearAndSetSemantics {}.then(
         if (tokens.dividers) Modifier.border(1.dp, fg, MonoShape.small) else Modifier.background(fg.copy(alpha = 0.1f), MonoShape.small),
     )
     Row(modifier, verticalAlignment = Alignment.Top) {

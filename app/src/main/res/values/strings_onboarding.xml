@@ -15,7 +15,8 @@
     <string name="ob_engine_custom">Custom address</string>
     <string name="ob_engine_custom_hint">Any search site: type its address with {query} where your words go.</string>
     <string name="ob_engine_custom_field">https://example.com/search?q={query}</string>
-    <string name="ob_engine_custom_invalid">The address needs to start with https:// and contain {query}.</string>
+    <string name="ob_engine_custom_empty">Type the address of your search site to continue, or pick one of the engines above.</string>
+    <string name="ob_engine_custom_invalid">The address needs to start with http:// or https://, contain {query} and have no spaces.</string>
 
     <!-- Address bar -->
     <string name="ob_bar_text">Where the address bar sits and how it looks. The picture follows your choices.</string>
@@ -32,6 +33,7 @@
     <string name="ob_bar_style_docked_hint">A full-width bar fixed to the edge of the screen.</string>
     <string name="ob_bar_note_raised">Your phone uses gesture navigation, so the floating bar sits a little above the system gesture line and never gets in the way of the home swipe.</string>
     <string name="ob_bar_note_touches">Heads up: with gesture navigation a docked bar touches the system gesture line, so a swipe from the bottom edge can trigger the home gesture. A floating bar avoids that.</string>
+    <string name="ob_bar_note_top">The bar is at the top of the screen, away from the system gesture line and the navigation buttons.</string>
     <string name="ob_bar_note_buttons">Your phone uses navigation buttons, so the bar sits just above them.</string>
 
     <!-- Gestures -->
@@ -43,6 +45,7 @@
     <string name="ob_preset_classic_hint">Neighbouring tabs and the tab grid.</string>
     <string name="ob_gestures_note_raised">The bar floats a little above the system gesture line, so these swipes never clash with the home gesture.</string>
     <string name="ob_gestures_note_docked">Your bar is docked on the system gesture line: swipe sideways or up on the bar itself, not from the very edge of the screen.</string>
+    <string name="ob_gestures_note_top">The bar is at the top of the screen, so the vertical swipe goes down instead of up. The sideways swipes work the same.</string>
     <string name="ob_gestures_note_buttons">With navigation buttons the swipes work the same; the bar sits above the buttons.</string>
     <string name="ob_gestures_more">Everything else (long-presses, pull to reload and more) is listed in Settings.</string>
 

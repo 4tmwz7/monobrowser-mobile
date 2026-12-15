@@ -25,6 +25,9 @@ object OnboardingSteps {
 
 /** What the "bar" page tells the user about the system navigation. */
 enum class BarNavNote {
+    /** The bar is on top of the screen: the system gesture line and the navigation buttons are far from it. */
+    AT_TOP,
+
     /** Gesture navigation + floating bar: the bar is raised above the system gesture line. */
     RAISED_ABOVE_GESTURE_LINE,
 
@@ -34,6 +37,9 @@ enum class BarNavNote {
     /** Navigation buttons: the bar sits above them. */
     ABOVE_BUTTONS,
 }
+
+/** What the gestures page tells the user about the bar and the system navigation. */
+enum class GesturesNavNote { AT_TOP, RAISED, DOCKED, BUTTONS }
 
 object OnboardingLogic {
     /** A new installation starts in the MATERIAL style; the user can switch to MONO on the "look" page. */
@@ -46,10 +52,20 @@ object OnboardingLogic {
         BarStyle.AUTO -> nav == NavigationMode.GESTURES
     }
 
-    fun barNote(style: BarStyle, nav: NavigationMode): BarNavNote = when {
+    /** What the bar page says about the system navigation; [atTop] = the bar's resolved position (AUTO included). */
+    fun barNote(style: BarStyle, nav: NavigationMode, atTop: Boolean): BarNavNote = when {
+        atTop -> BarNavNote.AT_TOP
         nav == NavigationMode.BUTTONS -> BarNavNote.ABOVE_BUTTONS
         isFloating(style, nav) -> BarNavNote.RAISED_ABOVE_GESTURE_LINE
         else -> BarNavNote.TOUCHES_GESTURE_LINE
+    }
+
+    /** What the gestures page says under the demo; the bar on top wins over the navigation mode. */
+    fun gesturesNote(style: BarStyle, nav: NavigationMode, atTop: Boolean): GesturesNavNote = when {
+        atTop -> GesturesNavNote.AT_TOP
+        nav == NavigationMode.BUTTONS -> GesturesNavNote.BUTTONS
+        isFloating(style, nav) -> GesturesNavNote.RAISED
+        else -> GesturesNavNote.DOCKED
     }
 
     /** The engines the search page lists (the custom address has its own row). */
@@ -58,9 +74,13 @@ object OnboardingLogic {
     /** [s] using the custom search address [text], or null while it is not a valid one (http(s), contains `{query}`). */
     fun withCustomSearch(s: AppSettings, text: String): AppSettings? {
         val url = text.trim()
-        return if (SettingsCodec.isValidSearchUrl(url)) s.copy(customSearchUrl = url, searchEngine = SearchEngine.CUSTOM) else null
+        // The example address is only a hint: the settings sanitiser would silently turn it back into Google.
+        return if (SettingsCodec.isValidSearchUrl(url) && url != AppSettings.DEFAULT_CUSTOM_SEARCH_URL) s.copy(customSearchUrl = url, searchEngine = SearchEngine.CUSTOM) else null
     }
 
     /** Text the custom address field starts with: the stored address when the custom engine is in use, else empty. */
     fun customFieldInitial(s: AppSettings): String = if (s.searchEngine == SearchEngine.CUSTOM) s.customSearchUrl else ""
+
+    /** The custom-address row is open but holds no usable address: the page must not be left (the row would lie about the engine). */
+    fun searchBlocked(customOpen: Boolean, text: String, s: AppSettings): Boolean = customOpen && withCustomSearch(s, text) == null
 }

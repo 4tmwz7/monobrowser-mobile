@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.settings.AppSettings
+import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.maxWidth
@@ -107,21 +110,26 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
     val tokens = LocalUiTokens.current
     val requestDefault = rememberDefaultBrowserRequest()
     var step by rememberSaveable { mutableIntStateOf(0) }
-    // A new installation starts in MATERIAL: set it once, when the "look" page is first reached.
+    // A new installation starts in MATERIAL: set once when the flow starts (not on reaching the "look" page, which flashed
+    // the old style for a frame). A flow restored in a later step keeps whatever was chosen.
     var lookSeeded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(step) {
-        if (OnboardingSteps.stepAt(step) == OnboardingStep.LOOK && !lookSeeded) {
+    LaunchedEffect(Unit) {
+        if (!lookSeeded) {
             lookSeeded = true
-            onChange { OnboardingLogic.seedLook(it) }
+            if (step == 0) onChange { OnboardingLogic.seedLook(it) }
         }
     }
+    // The custom search address typed on the "search" page; the page cannot be left while that row holds no valid address.
+    var customOpen by rememberSaveable { mutableStateOf(settings.searchEngine == SearchEngine.CUSTOM) }
+    var customText by rememberSaveable { mutableStateOf(OnboardingLogic.customFieldInitial(settings)) }
+    val nextBlocked = OnboardingSteps.stepAt(step) == OnboardingStep.SEARCH && OnboardingLogic.searchBlocked(customOpen, customText, settings)
     BackHandler(enabled = step > 0) { step = OnboardingSteps.prev(step) }
     BackHandler(enabled = step == 0, onBack = onFinish)
 
     // Wide windows: one centred column of readable width (the progress line stays full width).
     val maxWidth = rememberWindowClass().contentMaxWidthDp
     Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().cutoutPadding(),
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().imePadding().cutoutPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.maxWidth(maxWidth).padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -151,13 +159,13 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
         ) { index ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Column(
-                    Modifier.maxWidth(maxWidth).verticalScroll(rememberScrollState()).padding(24.dp),
+                    Modifier.maxWidth(maxWidth).verticalScroll(rememberScrollState()).selectableGroup().padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     when (OnboardingSteps.stepAt(index)) {
                         OnboardingStep.LANGUAGE -> LanguagePage(settings, onChange)
                         OnboardingStep.LOOK -> LookPage(settings, onChange)
-                        OnboardingStep.SEARCH -> SearchPage(settings, onChange)
+                        OnboardingStep.SEARCH -> SearchPage(settings, onChange, customOpen, { customOpen = it }, customText, { customText = it })
                         OnboardingStep.BAR -> BarPage(settings, onChange)
                         OnboardingStep.GESTURES -> GesturesPage(settings, onChange)
                         OnboardingStep.DEFAULT_BROWSER -> DefaultBrowserPage(requestDefault)
@@ -170,7 +178,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
             MonoButton(
                 stringResource(if (OnboardingSteps.isLast(step)) R.string.onboarding_start else R.string.onboarding_next),
                 { if (OnboardingSteps.isLast(step)) onFinish() else step = OnboardingSteps.next(step) },
-                Modifier.weight(1f), inverted = true,
+                Modifier.weight(1f), enabled = !nextBlocked, inverted = true,
             )
         }
     }
@@ -186,11 +194,11 @@ private fun ProgressLine(step: Int) {
     if (tokens.isMaterial) {
         val track = RoundedCornerShape(50)
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp).height(4.dp).clip(track).background(scheme.onBackground.copy(alpha = 0.12f))) {
-            Box(Modifier.fillMaxWidth(fraction).height(4.dp).clip(track).background(scheme.onBackground))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(4.dp).clip(track).background(scheme.onBackground))
         }
     } else {
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(scheme.outlineVariant)) {
-            Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(scheme.onBackground))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(scheme.onBackground))
         }
     }
 }

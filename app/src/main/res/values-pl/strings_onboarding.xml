@@ -15,7 +15,8 @@
     <string name="ob_engine_custom">Własny adres</string>
     <string name="ob_engine_custom_hint">Dowolna wyszukiwarka: wpisz jej adres z {query} w miejscu szukanej frazy.</string>
     <string name="ob_engine_custom_field">https://example.com/search?q={query}</string>
-    <string name="ob_engine_custom_invalid">Adres musi zaczynać się od https:// i zawierać {query}.</string>
+    <string name="ob_engine_custom_empty">Wpisz adres swojej wyszukiwarki, aby przejść dalej, albo wybierz jedną z wyszukiwarek powyżej.</string>
+    <string name="ob_engine_custom_invalid">Adres musi zaczynać się od http:// lub https://, zawierać {query} i nie mieć spacji.</string>
 
     <!-- Address bar -->
     <string name="ob_bar_text">Gdzie jest pasek adresu i jak wygląda. Obrazek pokazuje Twoje wybory.</string>
@@ -32,6 +33,7 @@
     <string name="ob_bar_style_docked_hint">Pasek na całą szerokość, przypięty do krawędzi ekranu.</string>
     <string name="ob_bar_note_raised">Telefon używa nawigacji gestami, więc pływający pasek jest nieco nad systemową kreską gestów i nie przeszkadza w geście powrotu na ekran główny.</string>
     <string name="ob_bar_note_touches">Uwaga: przy nawigacji gestami przypięty pasek dotyka systemowej kreski gestów, więc przesunięcie od dolnej krawędzi może wywołać gest ekranu głównego. Pływający pasek tego unika.</string>
+    <string name="ob_bar_note_top">Pasek jest u góry ekranu, z dala od systemowej kreski gestów i przycisków nawigacji.</string>
     <string name="ob_bar_note_buttons">Telefon używa przycisków nawigacji, więc pasek jest tuż nad nimi.</string>
 
     <!-- Gestures -->
@@ -43,6 +45,7 @@
     <string name="ob_preset_classic_hint">Sąsiednie karty i siatka kart.</string>
     <string name="ob_gestures_note_raised">Pasek unosi się nieco nad systemową kreską gestów, więc te przesunięcia nigdy nie kolidują z gestem ekranu głównego.</string>
     <string name="ob_gestures_note_docked">Pasek jest przypięty na systemowej kresce gestów: przesuwaj sam pasek w bok lub w górę, a nie od samej krawędzi ekranu.</string>
+    <string name="ob_gestures_note_top">Pasek jest u góry ekranu, więc przesunięcie pionowe idzie w dół, a nie w górę. Przesunięcia na boki działają tak samo.</string>
     <string name="ob_gestures_note_buttons">Przy przyciskach nawigacji przesunięcia działają tak samo; pasek jest nad przyciskami.</string>
     <string name="ob_gestures_more">Resztę (długie przytrzymania, odświeżanie przeciągnięciem i inne) znajdziesz w Ustawieniach.</string>
 

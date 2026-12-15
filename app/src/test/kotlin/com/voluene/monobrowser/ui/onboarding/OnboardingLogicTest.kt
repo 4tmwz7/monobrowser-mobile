@@ -32,10 +32,35 @@ class OnboardingLogicTest {
     }
 
     @Test fun theBarNoteFollowsTheNavigation() {
-        assertEquals(BarNavNote.RAISED_ABOVE_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.AUTO, NavigationMode.GESTURES))
-        assertEquals(BarNavNote.RAISED_ABOVE_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.FLOATING, NavigationMode.GESTURES))
-        assertEquals(BarNavNote.TOUCHES_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.DOCKED, NavigationMode.GESTURES))
-        for (style in BarStyle.entries) assertEquals(BarNavNote.ABOVE_BUTTONS, OnboardingLogic.barNote(style, NavigationMode.BUTTONS))
+        assertEquals(BarNavNote.RAISED_ABOVE_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.AUTO, NavigationMode.GESTURES, atTop = false))
+        assertEquals(BarNavNote.RAISED_ABOVE_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.FLOATING, NavigationMode.GESTURES, atTop = false))
+        assertEquals(BarNavNote.TOUCHES_GESTURE_LINE, OnboardingLogic.barNote(BarStyle.DOCKED, NavigationMode.GESTURES, atTop = false))
+        for (style in BarStyle.entries) assertEquals(BarNavNote.ABOVE_BUTTONS, OnboardingLogic.barNote(style, NavigationMode.BUTTONS, atTop = false))
+    }
+
+    @Test fun aBarOnTopSaysNothingAboutTheBottomEdge() {
+        for (style in BarStyle.entries) for (nav in NavigationMode.entries) {
+            assertEquals(BarNavNote.AT_TOP, OnboardingLogic.barNote(style, nav, atTop = true))
+            assertEquals(GesturesNavNote.AT_TOP, OnboardingLogic.gesturesNote(style, nav, atTop = true))
+        }
+    }
+
+    @Test fun theGesturesNoteFollowsTheNavigation() {
+        assertEquals(GesturesNavNote.BUTTONS, OnboardingLogic.gesturesNote(BarStyle.DOCKED, NavigationMode.BUTTONS, atTop = false))
+        assertEquals(GesturesNavNote.RAISED, OnboardingLogic.gesturesNote(BarStyle.AUTO, NavigationMode.GESTURES, atTop = false))
+        assertEquals(GesturesNavNote.DOCKED, OnboardingLogic.gesturesNote(BarStyle.DOCKED, NavigationMode.GESTURES, atTop = false))
+    }
+
+    @Test fun theSearchPageIsBlockedOnlyWhileTheCustomRowHasNoUsableAddress() {
+        val s = AppSettings()
+        assertFalse(OnboardingLogic.searchBlocked(false, "", s))
+        assertTrue(OnboardingLogic.searchBlocked(true, "", s))
+        assertTrue(OnboardingLogic.searchBlocked(true, "https://example.org/search", s))
+        assertFalse(OnboardingLogic.searchBlocked(true, "https://example.org/?q={query}", s))
+    }
+
+    @Test fun theExampleHintIsNotAnAddress() {
+        assertNull(OnboardingLogic.withCustomSearch(AppSettings(), AppSettings.DEFAULT_CUSTOM_SEARCH_URL))
     }
 
     @Test fun everyEngineButCustomIsListed() {
