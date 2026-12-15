@@ -104,6 +104,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
@@ -359,7 +360,7 @@ private fun PackedGrid(
                 for (c in splits[r]) placeables += Triple(measurables[next++].measure(androidx.compose.ui.unit.Constraints.fixed(line, heights[r])), x(c), tops[r])
             }
         }
-        layout(width, tops[rows.size]) { placeables.forEach { (p, px, py) -> p.place(px, py) } }
+        layout(width, constraints.constrainHeight(tops[rows.size])) { placeables.forEach { (p, px, py) -> p.place(px, py) } }
     }
 }
 
@@ -490,6 +491,14 @@ private fun MenuEditor(
     val drag = remember { MenuDrag() }
     val scrollState = rememberScrollState()
     var viewport by remember { mutableStateOf(Rect.Zero) }
+    // While a tile is dragged the scroll area and the grid keep the size they had when the drag started: a reorder that
+    // changes the number of rows would otherwise resize the (content-sized) sheet and move the grid under a resting
+    // finger, which flips the order back and forth (and could clamp the scroll position).
+    var viewportPx by remember { mutableStateOf(0) }
+    var gridPx by remember { mutableStateOf(0) }
+    var frozen by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    if (drag.id != null && frozen == null && viewportPx > 0) frozen = viewportPx to gridPx
+    if (drag.id == null && frozen != null) frozen = null
 
     LaunchedEffect(shownIds, dragOrder, drag.id) { if (drag.id == null && dragOrder?.let { it == shownIds || it.toSet() != shownIds.toSet() } == true) dragOrder = null }
 
@@ -553,7 +562,12 @@ private fun MenuEditor(
         MonoButton(stringResource(R.string.menu_edit_done), onDone, inverted = true, horizontalPadding = 18.dp)
     }
     Column(
-        Modifier.heightIn(max = 560.dp).onGloballyPositioned { viewport = Rect(it.positionInRoot(), Size(it.size.width.toFloat(), it.size.height.toFloat())) }
+        Modifier.heightIn(max = 560.dp)
+            .then(frozen?.let { (h, _) -> Modifier.height(with(density) { h.toDp() }) } ?: Modifier)
+            .onGloballyPositioned {
+                viewport = Rect(it.positionInRoot(), Size(it.size.width.toFloat(), it.size.height.toFloat()))
+                viewportPx = it.size.height
+            }
             .verticalScroll(scrollState),
     ) {
         Text(
@@ -561,7 +575,10 @@ private fun MenuEditor(
             lineHeight = cappedLineHeight(13f), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
         val rows = remember(order, byId, columns) { MenuPacking.pack(order.map { byId[it]?.size ?: MenuTileSize.NORMAL }, columns) }
-        val gridBounds = Modifier.onGloballyPositioned { c ->
+        val gridBounds = Modifier
+            .then(frozen?.let { (_, g) -> Modifier.heightIn(min = with(density) { g.toDp() }) } ?: Modifier)
+            .onGloballyPositioned { c ->
+            if (frozen == null) gridPx = c.size.height
             val pos = c.positionInRoot()
             drag.gridLeft = pos.x
             drag.gridWidth = c.size.width.toFloat()
