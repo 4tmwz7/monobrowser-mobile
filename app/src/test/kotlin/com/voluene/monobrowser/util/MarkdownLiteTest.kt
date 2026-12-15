@@ -106,4 +106,25 @@ class MarkdownLiteTest {
         assertTrue(blocks[1] is MdBlock.Quote)
         assertTrue((blocks[2] as MdBlock.Paragraph).spans.joinToString("") { it.text }.contains("inline"))
     }
+
+    @Test fun taskItemsKeepTheirSourceLine() {
+        val blocks = MarkdownLite.parse("Intro\n\n- [ ] one\n- plain\n- [x] two *b*")
+        val list = blocks[1] as MdBlock.Bullets
+        assertEquals(listOf(MdTask(false, 2), null, MdTask(true, 4)), list.tasks)
+        assertEquals(listOf(text("one")), list.items[0])
+        assertEquals(listOf(text("plain")), list.items[1])
+        assertEquals(listOf(text("two "), text("b", italic = true)), list.items[2])
+    }
+
+    @Test fun plainListsHaveNoTasks() {
+        val list = MarkdownLite.parse("- a\n- [link](https://e.org/)")[0] as MdBlock.Bullets
+        assertEquals(emptyList<MdTask?>(), list.tasks)
+    }
+
+    @Test fun taskLinesCountLikeToggleTask() {
+        val md = "a\r\n\r\n- [ ] t"
+        val list = MarkdownLite.parse(md)[1] as MdBlock.Bullets
+        assertEquals(2, list.tasks.single()!!.line)
+        assertEquals("a\r\n\r\n- [x] t", com.voluene.monobrowser.notes.MarkdownEditing.toggleTask(md, 2))
+    }
 }

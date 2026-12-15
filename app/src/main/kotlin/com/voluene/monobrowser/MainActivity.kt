@@ -64,6 +64,14 @@ class MainActivity : ComponentActivity(), ActivityHost {
         callback?.invoke(uri)
     }
 
+    private var documentsResult: ((List<Uri>) -> Unit)? = null
+
+    private val openDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val callback = documentsResult
+        documentsResult = null
+        callback?.invoke(uris)
+    }
+
     private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val callback = documentResult
         documentResult = null
@@ -546,6 +554,8 @@ class MainActivity : ComponentActivity(), ActivityHost {
         permissionResult = null
         documentResult?.invoke(null)
         documentResult = null
+        documentsResult?.invoke(emptyList())
+        documentsResult = null
         // An unlock prompt still up can no longer answer here: fail it (stays locked), so a new one can be asked.
         authResult?.invoke(false)
         authResult = null
@@ -594,6 +604,17 @@ class MainActivity : ComponentActivity(), ActivityHost {
         } catch (_: android.content.ActivityNotFoundException) {
             documentResult = null
             onResult(null)
+        }
+    }
+
+    override fun openDocuments(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) {
+        documentsResult?.invoke(emptyList())
+        documentsResult = onResult
+        try {
+            openDocuments.launch(mimeTypes)
+        } catch (_: android.content.ActivityNotFoundException) {
+            documentsResult = null
+            onResult(emptyList())
         }
     }
 

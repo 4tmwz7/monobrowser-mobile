@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notes editor: formatting toolbar -->
+    <string name="notes_fmt_bold">Bold</string>
+    <string name="notes_fmt_italic">Italic</string>
+    <string name="notes_fmt_heading">Heading (tap to change size)</string>
+    <string name="notes_fmt_bullets">Bulleted list</string>
+    <string name="notes_fmt_numbered">Numbered list</string>
+    <string name="notes_fmt_task">Checklist</string>
+    <string name="notes_fmt_quote">Quote</string>
+    <string name="notes_fmt_code">Code</string>
+    <string name="notes_fmt_link">Link</string>
+    <string name="notes_fmt_tag">Tag</string>
+    <string name="notes_undo">Undo</string>
+    <string name="notes_redo">Redo</string>
+    <string name="notes_link_title">Insert link</string>
+    <string name="notes_link_text">Text to show</string>
+    <string name="notes_link_url">Address (https://…)</string>
+    <string name="notes_link_insert">Insert</string>
+    <string name="notes_link_from_clipboard">Address taken from the clipboard</string>
+    <string name="notes_more">More</string>
+    <string name="notes_insert_page">Insert link to this page</string>
+    <!-- Find in note -->
+    <string name="notes_find">Find in note</string>
+    <string name="notes_find_hint">Find…</string>
+    <string name="notes_find_count">%1$d of %2$d</string>
+    <string name="notes_find_none">No matches</string>
+    <!-- Footer -->
+    <string name="notes_word_count">Words: %1$d</string>
+    <string name="notes_saved_at">Saved %1$s</string>
+    <!-- Export / import -->
+    <string name="notes_export">Export…</string>
+    <string name="notes_export_title">Export note</string>
+    <string name="notes_export_md">Markdown (.md)</string>
+    <string name="notes_export_txt">Plain text (.txt)</string>
+    <string name="notes_export_html">Web page (.html)</string>
+    <string name="notes_export_pdf">PDF (print dialog)</string>
+    <string name="notes_export_done">File saved</string>
+    <string name="notes_export_failed">The file could not be saved</string>
+    <string name="notes_pdf_unavailable">Printing is not available</string>
+    <string name="notes_export_all">Export all notes (.zip)</string>
+    <string name="notes_export_all_done">%1$d notes exported</string>
+    <string name="notes_export_all_empty">There are no notes to export</string>
+    <string name="notes_import">Import notes…</string>
+    <string name="notes_import_done">Imported %1$d notes, skipped %2$d</string>
+    <string name="notes_import_failed">Nothing could be imported</string>
+    <!-- List -->
+    <string name="notes_sort">Sort notes</string>
+    <string name="notes_sort_modified">Last edited</string>
+    <string name="notes_sort_created">Date created</string>
+    <string name="notes_sort_name">Name</string>
+    <string name="notes_pin">Pin note</string>
+    <string name="notes_unpin">Unpin note</string>
+    <string name="notes_deleted">Note deleted</string>
+    <string name="notes_delete_short">Delete</string>
+</resources>

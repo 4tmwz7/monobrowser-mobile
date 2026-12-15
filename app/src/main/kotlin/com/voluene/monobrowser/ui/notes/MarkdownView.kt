@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,11 +38,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.util.MdBlock
 import com.voluene.monobrowser.util.MdSpan
+import com.voluene.monobrowser.util.MdTask
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
+import com.voluene.monobrowser.ui.theme.MonoShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import com.voluene.monobrowser.util.MarkdownLite
 
-/** Draws [MarkdownLite] output: monochrome, rectangular; links call [onLink] (always http/https). */
+/**
+ * Draws [MarkdownLite] output: monochrome, rectangular; links call [onLink] (always http/https). Checkboxes of
+ * `- [ ]` items are tappable when [onToggleTask] is given (it gets the 0-based source line of the item).
+ */
 @Composable
-fun MarkdownView(markdown: String, onLink: (String) -> Unit, modifier: Modifier = Modifier) {
+fun MarkdownView(markdown: String, onLink: (String) -> Unit, modifier: Modifier = Modifier, onToggleTask: ((Int) -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     val blocks = remember(markdown) { MarkdownLite.parse(markdown) }
     val fg = scheme.onBackground
@@ -53,7 +64,11 @@ fun MarkdownView(markdown: String, onLink: (String) -> Unit, modifier: Modifier 
                     fontSize = when (block.level) { 1 -> 24.sp; 2 -> 20.sp; 3 -> 17.sp; else -> 15.sp },
                 )
                 is MdBlock.Paragraph -> Text(annotated(block.spans, onLink, scheme.surfaceVariant), color = fg, fontSize = 15.sp)
-                is MdBlock.Bullets -> block.items.forEach { Item("▪", it, onLink, scheme.surfaceVariant) }
+                is MdBlock.Bullets -> block.items.forEachIndexed { index, item ->
+                    val task = block.tasks.getOrNull(index)
+                    if (task != null) TaskItem(task, item, onLink, scheme.surfaceVariant, onToggleTask)
+                    else Item("▪", item, onLink, scheme.surfaceVariant)
+                }
                 is MdBlock.Numbered -> block.items.forEachIndexed { index, item -> Item("${index + 1}.", item, onLink, scheme.surfaceVariant) }
                 is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(scheme.outline))
@@ -78,6 +93,32 @@ private fun Item(marker: String, spans: List<MdSpan>, onLink: (String) -> Unit, 
     Row {
         Text(marker, color = fg, fontSize = 15.sp, modifier = Modifier.width(24.dp))
         Text(annotated(spans, onLink, codeBackground), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TaskItem(task: MdTask, spans: List<MdSpan>, onLink: (String) -> Unit, codeBackground: Color, onToggle: ((Int) -> Unit)?) {
+    val scheme = MaterialTheme.colorScheme
+    val fg = scheme.onBackground
+    val boxShape = if (LocalUiTokens.current.isMaterial) MonoShape.small else RectangleShape
+    Row(
+        Modifier.fillMaxWidth().then(
+            if (onToggle != null) Modifier.toggleable(value = task.checked, role = Role.Checkbox) { onToggle(task.line) } else Modifier,
+        ),
+        verticalAlignment = Alignment.Top,
+    ) {
+        // The 48 dp wide row is the tap target; the visible box is 20 dp.
+        Box(Modifier.width(28.dp).padding(top = 2.dp)) {
+            Box(Modifier.size(20.dp).border(2.dp, scheme.outline, boxShape).padding(3.dp)) {
+                if (task.checked) Box(Modifier.fillMaxSize().background(fg, boxShape))
+            }
+        }
+        val text = annotated(spans, onLink, codeBackground)
+        Text(
+            text, color = if (task.checked) fg.copy(alpha = 0.55f) else fg, fontSize = 15.sp,
+            textDecoration = if (task.checked) TextDecoration.LineThrough else null,
+            modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+        )
     }
 }
 

@@ -17,6 +17,13 @@ interface ActivityHost {
     /** System "open document" picker (Storage Access Framework); [onResult] gets null when cancelled. */
     fun openDocument(mimeTypes: Array<String>, onResult: (Uri?) -> Unit)
 
+    /**
+     * System "open document" picker allowing several files at once; [onResult] gets the picked Uris (empty when cancelled).
+     * Hosts without a multi-select picker fall back to a single file.
+     */
+    fun openDocuments(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) =
+        openDocument(mimeTypes) { uri -> onResult(listOfNotNull(uri)) }
+
     /** System photo picker (no storage permission needed); [onResult] gets the picked image's Uri or null when cancelled. */
     fun pickImage(onResult: (Uri?) -> Unit)
 

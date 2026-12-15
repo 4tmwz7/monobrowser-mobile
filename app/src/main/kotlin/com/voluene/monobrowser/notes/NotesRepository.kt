@@ -70,6 +70,12 @@ class NotesStore(private val dir: File) {
         if (isValidId(id)) File(dir, id + EXTENSION).delete()
     }
 
+    /** The list preferences file (pinned notes, sort order): next to the notes, never mistaken for one (not `.md`). */
+    fun readPrefs(): NotesPrefs = NotesPrefs.decode(runCatching { File(dir, PREFS_FILE).readText() }.getOrNull())
+
+    fun writePrefs(prefs: NotesPrefs): Boolean =
+        runCatching { dir.mkdirs(); writeTextAtomically(File(dir, PREFS_FILE), prefs.encode()) }.isSuccess
+
     fun newId(random: () -> Long = { kotlin.random.Random.nextLong(0, Long.MAX_VALUE) }): String {
         repeat(20) {
             val id = "n-" + System.currentTimeMillis().toString(36) + "-" + (random() % 46656).toString(36)
@@ -80,6 +86,7 @@ class NotesStore(private val dir: File) {
 
     companion object {
         const val EXTENSION = ".md"
+        const val PREFS_FILE = "notes-prefs.json"
         private val ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
     }
 }
@@ -100,6 +107,11 @@ class NotesRepository(
     private val _notes = MutableStateFlow(if (loadInBackground) emptyList() else store.list())
     val notes: StateFlow<List<NoteMeta>> = _notes.asStateFlow()
 
+    private val _prefs = MutableStateFlow(NotesPrefs())
+
+    /** Pinned notes and the sort order of the list. */
+    val prefs: StateFlow<NotesPrefs> = _prefs.asStateFlow()
+
     private val pending = HashMap<String, String>()
     private val lock = Any()
     private var writeJob: Job? = null
@@ -112,7 +124,9 @@ class NotesRepository(
 
     init {
         // After every field above: the read may run on another thread before the constructor returns.
+        if (!loadInBackground) _prefs.value = store.readPrefs()
         if (loadInBackground) scope.launch(dispatcher) {
+            _prefs.update { current -> if (current == NotesPrefs()) store.readPrefs() else current }
             val loaded = store.list()
             _notes.update { current ->
                 val known = current.mapTo(HashSet()) { it.id }
@@ -191,6 +205,43 @@ class NotesRepository(
         }
         store.delete(id)
         _notes.update { list -> list.filterNot { it.id == id } }
+        if (_prefs.value.isPinned(id)) setPrefs(_prefs.value.withPinned(id, false))
+    }
+
+    /** Brings a deleted note back with its text (the "Undo" of a delete); [modified] keeps its place in the list. */
+    fun restore(id: String, text: String, modified: Long = clock(), pinned: Boolean = false) {
+        if (!store.isValidId(id)) return
+        synchronized(lock) { deletedEarly.remove(id); pending.remove(id) }
+        store.write(id, text)
+        val clamped = NoteText.clamp(text)
+        _notes.update { list -> (list.filterNot { it.id == id } + NoteMeta.of(id, clamped, modified)).sortedByDescending { it.modified } }
+        if (pinned) setPrefs(_prefs.value.withPinned(id, true))
+    }
+
+    fun setPinned(id: String, pinned: Boolean) = setPrefs(_prefs.value.withPinned(id, pinned))
+
+    fun setSort(sort: NoteSort) = setPrefs(_prefs.value.withSort(sort))
+
+    private fun setPrefs(next: NotesPrefs) {
+        if (next == _prefs.value) return
+        _prefs.value = next
+        scope.launch(dispatcher) { store.writePrefs(next) }
+    }
+
+    /** Creates a note for each of [texts] (import); returns the new ids. Blocking: file writes, call off the main thread. */
+    fun importTexts(texts: List<String>): List<String> = texts.map { create(it) }
+
+    /** Every non-blank note as (title, text), most recently edited first, pending edits included (blocking; export). */
+    fun exportable(): List<Pair<String, String>> {
+        flush()
+        val texts = store.readAllNonBlank()
+        return _notes.value.mapNotNull { meta -> texts[meta.id]?.let { meta.title to it } }
+    }
+
+    /** The text of every non-blank note (blocking; used to skip duplicates on import). */
+    fun allTexts(): Collection<String> {
+        flush()
+        return store.readAllNonBlank().values
     }
 
     /** Deletes a note that was left blank (nobody wants an empty entry in the list). */
