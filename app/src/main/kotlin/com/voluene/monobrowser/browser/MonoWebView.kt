@@ -13,6 +13,9 @@ class MonoWebView(context: Context) : WebView(context) {
     /** The current gesture ran into the top of the page (reset by the pull-to-refresh layout on each touch down). */
     var pulledPastTop = false
 
+    /** Px the page (not a box scrolling inside it) can still scroll down; 0 at its end or when it does not scroll. */
+    fun distanceToEnd(): Int = (computeVerticalScrollRange() - computeVerticalScrollExtent() - scrollY).coerceAtLeast(0)
+
     /**
      * True while this tab plays media (or is the floating video): the app going to the background must not hide
      * the page from Chromium, which would stop the playback itself (whatever the page thinks of its visibility).

@@ -105,9 +105,10 @@ internal fun PageNeighbour(
     previews: PagePreviews,
     gapPx: Float,
     modifier: Modifier = Modifier,
+    newTabAtEnd: Boolean = true,
 ) {
     val side = swipe.shownSide(activeId)
-    val incoming = BarSwipe.incoming(side, previousTab != null, nextTab != null)
+    val incoming = BarSwipe.incoming(side, previousTab != null, nextTab != null, newTabAtEnd)
     if (incoming == BarSwipe.Incoming.NONE) return
     PagePreview(
         tab = if (incoming == BarSwipe.Incoming.CARD) (if (side < 0) nextTab else previousTab) else null,

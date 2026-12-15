@@ -33,6 +33,7 @@ data class ClosedTab(val url: String, val title: String = "")
  * Version 3 added pinned tabs (`PersistedTab.pinned`, missing = false); the list order is the user's order, with the
  * pinned tabs first (an older or hand-edited file is put in that order by [SessionCodec.sanitize]).
  * Version 4 added the split view of tabs per workspace ([splitByWorkspace]; missing = none, so older files load as before).
+ * Version 5 added the order the tabs were used in ([usedOrder]; missing = none).
  */
 @Serializable
 data class SessionData(
@@ -47,10 +48,12 @@ data class SessionData(
     val activeTabIdByWorkspace: Map<String, Long> = emptyMap(),
     /** Two tabs side by side, per workspace (workspace id -> pair). Normal tabs only: a private split is never written. */
     val splitByWorkspace: Map<String, PersistedSplit> = emptyMap(),
+    /** Tab ids, the most recently used first ("switch to the tab used before", see TabMru). Normal tabs only. */
+    val usedOrder: List<Long> = emptyList(),
 )
 
 object SessionCodec {
-    const val VERSION = 4
+    const val VERSION = 5
     const val MAX_TABS = 200
     const val MAX_RECENTLY_CLOSED = 25
     private const val MAX_URL_LENGTH = 4096
@@ -122,6 +125,8 @@ object SessionCodec {
             currentWorkspaceId = current,
             activeTabIdByWorkspace = activeByWorkspace,
             splitByWorkspace = splits,
+            usedOrder = com.voluene.monobrowser.browser.TabMru.retain(data.usedOrder, tabs.map { it.id }.toSet())
+                .distinct().take(com.voluene.monobrowser.browser.TabMru.MAX),
         )
     }
 }

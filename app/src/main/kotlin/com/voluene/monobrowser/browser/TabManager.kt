@@ -220,6 +220,16 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     }
     private val barScroll = BarScrollTracker()
 
+    /** The bar floats over the page (it takes no room), at the top edge when [floatingBarAtTop]. Set by the screen. */
+    @Volatile var floatingBar = false
+    @Volatile var floatingBarAtTop = false
+
+    private val _pageReserve = MutableStateFlow(false)
+    /** The page is at the edge the floating bar lies on: it gets the pill's room back (see [PageEndReserve]). */
+    val pageReserve: StateFlow<Boolean> = _pageReserve.asStateFlow()
+    /** The decision per tab, so switching tabs does not resize the page twice. */
+    private val reservedTabs = HashMap<Long, Boolean>()
+
     val tabs: StateFlow<List<Tab>> = core.tabs.asStateFlow()
     val activeTabId: StateFlow<Long> = core.activeTabId.asStateFlow()
     val workspaces: StateFlow<List<Workspace>> = core.workspaces.asStateFlow()
@@ -634,6 +644,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 )
             }
             _recentlyClosed.value = saved.recentlyClosed
+            _usedOrder.value = saved.usedOrder
             activeByWorkspace.putAll(saved.activeTabIdByWorkspace)
             // Splits come back only with the tabs they were made of (a safe start / an empty workspace opens a fresh tab instead).
             if (!announceSafeStart && saved.activeTabId != 0L) {
@@ -835,6 +846,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val remaining = _tabs.value.filterNot { it.id == id }
         _tabs.value = remaining
         _usedOrder.update { TabMru.remove(it, id) }
+        reservedTabs.remove(id)
         if (activeByWorkspace[closing.workspaceId] == id) activeByWorkspace.remove(closing.workspaceId)
         if (closing.isPrivate && remaining.none { it.isPrivate } && _glance.value?.isPrivate != true) {
             // Private data goes with the last private tab; its previews are memory-only, keyed by tab id, and any
@@ -983,6 +995,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             _activeTabId.value = id
             _currentWorkspaceId.value = tab.workspaceId
             _usedOrder.update { TabMru.touch(it, id) }
+            // A tab not looked at yet: a page starts at its top, so a bar at the top gets the room at once.
+            _pageReserve.value = reservedTabs[id] ?: floatingBarAtTop
             splitControl.publish(tab.workspaceId)
             activeByWorkspace[tab.workspaceId] = id
         }
@@ -1630,6 +1644,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             activeTabIdByWorkspace = activeByWorkspace.filter { (_, tabId) -> persisted.any { it.id == tabId } },
             // Normal tabs only; SessionCodec.sanitize drops an entry whose tabs are gone, private or in another workspace.
             splitByWorkspace = splitControl.persisted(),
+            usedOrder = TabMru.retain(_usedOrder.value, persisted.map { it.id }.toSet()),
         )
     }
 
@@ -1779,17 +1794,39 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Requests blocked on the page each tab shows. */
     val blockedCounts: StateFlow<Map<Long, Int>> = _blocked.asStateFlow()
 
-    /** The bar comes back when the page is scrolled to its end (the floating bar, which does not take room from the page). */
-    @Volatile var barRevealsAtEnd = false
+    private fun updatePageReserve(webView: WebView?, density: Float): Boolean {
+        // A page not laid out yet has no size to judge by.
+        val page = (webView as? MonoWebView)?.takeIf { it.height > 0 } ?: return _pageReserve.value
+        val distance = if (floatingBarAtTop) page.scrollY.coerceAtLeast(0) else page.distanceToEnd()
+        val next = PageEndReserve.next(_pageReserve.value, distance / density)
+        _pageReserve.value = next
+        reservedTabs[_activeTabId.value] = next
+        return next
+    }
+
+    /** Looks at the active page again (it loaded, another tab came up): a page too short to scroll never reports a scroll. */
+    fun refreshPageReserve() {
+        if (!floatingBar) return
+        val webView = webViews[_activeTabId.value] ?: return
+        if (updatePageReserve(webView, pageDensity(webView))) showBar()
+    }
+
+    /** The window's density (the page's context is the application's and does not follow the app to another display). */
+    private fun pageDensity(webView: WebView?): Float =
+        webView?.let { (it.rootView?.context ?: it.context).resources.displayMetrics.density } ?: 1f
 
     override fun onScrolled(tabId: Long, dy: Int, scrollY: Int) {
         if (dy != 0) pool.markStateDirty(tabId)
-        if (tabId != _activeTabId.value || settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
-        if (split.value != null && splitAllowed.value) return // the panes' bars are always shown
-        // The window's density (the page's context is the application's and does not follow the app to another display).
-        val density = webViews[tabId]?.let { (it.rootView?.context ?: it.context).resources.displayMetrics.density } ?: 1f
-        val atEnd = barRevealsAtEnd && dy > 0 && webViews[tabId]?.canScrollVertically(1) == false
-        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis(), density, atEnd)?.let {
+        if (tabId != _activeTabId.value) return
+        val floating = floatingBar
+        if (!floating && settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
+        val webView = webViews[tabId]
+        val density = pageDensity(webView)
+        val reserved = floating && updatePageReserve(webView, density)
+        if (settingsFile.value.alwaysShowBar) return
+        // The docked panes' bars are always shown; the floating pill over both hides like over one page.
+        if (!floating && split.value != null && splitAllowed.value) return
+        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis(), density, atEnd = reserved)?.let {
             _barHidden.value = it
             if (it) sampleBackdrop(tabId) else _pageBackdrop.value = null
         }

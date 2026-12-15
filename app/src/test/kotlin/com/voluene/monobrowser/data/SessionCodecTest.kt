@@ -196,8 +196,8 @@ class SessionCodecTest {
     @Test fun splitsRoundTripPerWorkspace() {
         val decoded = SessionCodec.decode(SessionCodec.encode(withSplit))!!
         assertEquals(withSplit.splitByWorkspace, decoded.splitByWorkspace)
-        assertEquals(4, decoded.version)
-        assertEquals(4, SessionCodec.VERSION)
+        assertEquals(SessionCodec.VERSION, decoded.version)
+        assertEquals(5, SessionCodec.VERSION)
     }
 
     @Test fun olderFilesHaveNoSplitAndStillLoad() {
@@ -236,5 +236,19 @@ class SessionCodecTest {
     @Test fun splitWithoutARatioIsHalfAndHalf() {
         val text = """{"tabs":[{"id":1,"url":"https://a.example/"},{"id":2,"url":"https://b.example/"}],"splitByWorkspace":{"main":{"leftTabId":1,"rightTabId":2}}}"""
         assertEquals(PersistedSplit(1, 2, 0.5f), SessionCodec.decode(text)!!.splitByWorkspace[WorkspaceOps.MAIN_ID])
+    }
+
+    @Test fun usedOrderSurvivesARestartAndKeepsOnlyRealTabs() {
+        val data = SessionData(
+            tabs = listOf(PersistedTab(1, "https://a.example/"), PersistedTab(2, "https://b.example/"), PersistedTab(3, "")),
+            activeTabId = 2,
+            usedOrder = listOf(2, 3, 3, 99, 1),
+        )
+        assertEquals(listOf(2L, 3L, 1L), SessionCodec.decode(SessionCodec.encode(data))!!.usedOrder)
+    }
+
+    @Test fun fileWithoutUsedOrderLoadsWithNone() {
+        val text = """{"version":4,"tabs":[{"id":1,"url":"https://a.example/"}],"activeTabId":1}"""
+        assertTrue(SessionCodec.decode(text)!!.usedOrder.isEmpty())
     }
 }

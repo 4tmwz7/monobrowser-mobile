@@ -72,6 +72,13 @@ object BarGestureLogic {
         else -> SideTarget.NONE
     }
 
+    /**
+     * A new tab opens past the last one only with the classic neighbour swipe to the left; a swipe to "the tab used
+     * before" has no new tab behind it (and nothing slides in when there is none).
+     */
+    fun newTabAtEnd(bindings: Map<BarGesture, GestureAction>): Boolean =
+        sideTarget(bindings.getValue(BarGesture.SWIPE_LEFT), BarGesture.SWIPE_LEFT) == SideTarget.NEIGHBOUR
+
     /** An [Mode.INSTANT] swipe runs on release past this travel (px, a third of the bar width kept between [min] and [max]). */
     fun instantDistance(width: Float, min: Float, max: Float): Float = BarSwipe.commitDistance(width, min, max)
 
@@ -98,6 +105,13 @@ object SidebarMath {
 
     /** 0..1 for a finger travel of [travel] px with a sidebar [width] px wide. */
     fun progress(travel: Float, width: Float): Float = if (width <= 0f) 0f else (travel / width).coerceIn(0f, 1f)
+
+    /** How many different blur strengths the sidebar steps through: each step rebuilds a full-screen render effect. */
+    const val BLUR_LEVELS = 3
+
+    /** Blur radius (px) at [progress]: one of [BLUR_LEVELS] steps up to [maxPx], 0 when the sidebar is gone. */
+    fun blurRadius(progress: Float, maxPx: Float): Float =
+        kotlin.math.ceil(progress.coerceIn(0f, 1f) * BLUR_LEVELS - 0.001f).coerceAtLeast(0f) * maxPx / BLUR_LEVELS
 
     /** Released at [progress] with [velocity] px/s (positive = towards open): opens past [DECIDE_FRACTION] or on a flick. */
     fun shouldOpen(progress: Float, velocity: Float, flingVelocity: Float): Boolean =

@@ -187,4 +187,10 @@ class BarSwipeTest {
         assertEquals(BarSwipe.Incoming.NONE, BarSwipe.incoming(-1, true, false, newTabAtEnd = false))
         assertEquals(BarSwipe.Incoming.CARD, BarSwipe.incoming(-1, true, true, newTabAtEnd = false))
     }
+
+    @Test fun aLeftSwipeWithNothingBehindItOnlyGivesALittle() {
+        val pulled = BarSwipe.displayOffset(-900f, width, 12f, hasPrevious = true, hasNext = false)
+        assertTrue(pulled < 0f && pulled > -width * 0.25f)
+        assertEquals(-80f, BarSwipe.displayOffset(-80f, width, 12f, hasPrevious = true, hasNext = true), 0f)
+    }
 }

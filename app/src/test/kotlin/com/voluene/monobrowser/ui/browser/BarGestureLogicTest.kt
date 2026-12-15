@@ -4,6 +4,8 @@ import com.voluene.monobrowser.settings.BarGesture
 import com.voluene.monobrowser.settings.BarItem
 import com.voluene.monobrowser.settings.BarStyle
 import com.voluene.monobrowser.settings.GestureAction
+import com.voluene.monobrowser.settings.GestureBindings
+import com.voluene.monobrowser.settings.GesturePreset
 import com.voluene.monobrowser.ui.browser.BarGestureLogic.Mode
 import com.voluene.monobrowser.ui.browser.BarGestureLogic.SideTarget
 import com.voluene.monobrowser.ui.common.NavigationMode
@@ -166,5 +168,21 @@ class BarGestureLogicTest {
         val (inside, aside) = FloatingBar.split(listOf(BarItem.TABS, BarItem.MENU))
         assertEquals(listOf(BarItem.TABS, BarItem.MENU), inside)
         assertTrue(aside.isEmpty())
+    }
+
+    @Test fun aNewTabOpensAtTheEndOnlyForTheNeighbourSwipe() {
+        assertTrue(BarGestureLogic.newTabAtEnd(GestureBindings.preset(GesturePreset.CLASSIC)))
+        assertFalse(BarGestureLogic.newTabAtEnd(GestureBindings.preset(GesturePreset.NEW)))
+    }
+
+    @Test fun sidebarBlurStepsThroughAFewStrengths() {
+        assertEquals(0f, SidebarMath.blurRadius(0f, 60f), 0f)
+        assertEquals(20f, SidebarMath.blurRadius(0.05f, 60f), 0.001f)
+        assertEquals(20f, SidebarMath.blurRadius(0.33f, 60f), 0.001f)
+        assertEquals(40f, SidebarMath.blurRadius(0.5f, 60f), 0.001f)
+        assertEquals(60f, SidebarMath.blurRadius(1f, 60f), 0.001f)
+        assertEquals(60f, SidebarMath.blurRadius(1.2f, 60f), 0.001f)
+        val distinct = (0..100).map { SidebarMath.blurRadius(it / 100f, 60f) }.distinct()
+        assertEquals(SidebarMath.BLUR_LEVELS + 1, distinct.size)
     }
 }

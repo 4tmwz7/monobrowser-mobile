@@ -226,6 +226,11 @@ internal fun AddressBar(
     excludeSystemGestures: Boolean = false,
     /** Receives the bar's shapes and insets, so a picture of the bar elsewhere (the new-tab sheet) is identical. */
     chromeOut: androidx.compose.runtime.MutableState<BarChrome?>? = null,
+    /**
+     * Goes on the area that takes the bar's touches (a drop target): the whole docked bar, or only the pill and the
+     * buttons beside it when floating - the page beside a floating pill stays the page's.
+     */
+    areaModifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -257,6 +262,7 @@ internal fun AddressBar(
     val newTabAtEndNow = rememberUpdatedState(newTabAtEnd)
     // A swipe that runs only when the finger is lifted: the bar is nudged a little along the finger and springs back.
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val nudgeBack = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     var nudge by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     // Shapes and corner insets are measured by the real bar and shared with the neighbour's copy, which sits where
     // the real bar will: nothing jumps when the swiped-to bar takes over. While the bar moves (a drag, the settle
@@ -275,11 +281,8 @@ internal fun AddressBar(
         onBookmarks, onToggleBookmark, onShare, onReader, blockedCount,
     )
     val insets = barInsets(toolbarTop)
-    // The whole bar follows the finger; the neighbour's bar waits beside it (one gap away) and slides in.
-    Box(
-        Modifier.fillMaxWidth().then(if (floating) Modifier else Modifier.clipToBounds())
-            .then(if (excludeSystemGestures) Modifier.systemGestureExclusion() else Modifier)
-            .onSizeChanged { swipe.width = it.width.toFloat() }
+    // The bar's touch area: the whole docked bar, only the pill (and its side buttons) of a floating one.
+    val gestures = areaModifier
             .pointerInput(toolbarTop, gapPx, flingVelocity, minFlingDistance, commitMin, commitMax, openMax, pullDistance, swipe, slide, sidebarWidth, newTabMax) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -294,6 +297,8 @@ internal fun AddressBar(
                     tracker.addPosition(down.uptimeMillis, down.position)
                     tracker.addPointerInputChange(slop)
                     val upSign = if (toolbarTop) 1f else -1f
+                    nudgeBack[0]?.cancel() // a spring back of the last gesture must not pull against this one
+                    nudge = androidx.compose.ui.geometry.Offset.Zero
                     val gesture = BarGestureLogic.resolve(dx0, dy0, toolbarTop)
                     if (gesture == null) {
                         // Away from the page: no gesture, but the touch is ours (the page below must not see it).
@@ -318,6 +323,7 @@ internal fun AddressBar(
                         }
                         // The start page of a new tab rises with the finger.
                         BarGestureLogic.Mode.NEW_TAB -> {
+                            barTouched.value() // the page as it is now, before the sheet covers it
                             interactiveDrag(
                                 slop, tracker, vertical = true, sign = upSign, target = newTabPull.value,
                                 progressOf = { NewTabPull.progress(it, pullDistance) },
@@ -328,6 +334,7 @@ internal fun AddressBar(
                         }
                         // The tab sidebar follows the finger in from the left edge.
                         BarGestureLogic.Mode.SIDEBAR -> {
+                            barTouched.value()
                             interactiveDrag(
                                 slop, tracker, vertical = false, sign = 1f, target = sidebar.value,
                                 progressOf = { SidebarMath.progress(it, sidebarWidth) },
@@ -344,7 +351,6 @@ internal fun AddressBar(
                                 else BarGestureLogic.instantDistance(swipe.width, commitMin, commitMax)
                             var travel = 0f
                             var armed = false
-                            var released = false
                             try {
                                 val finished = drag(slop.id) { change ->
                                     change.consume()
@@ -358,7 +364,6 @@ internal fun AddressBar(
                                 }
                                 val velocity = if (finished) tracker.calculateVelocity().let { (if (vertical) it.y else it.x) * sign } else 0f
                                 val runs = finished && BarGestureLogic.instantRuns(travel, velocity, distance, flingVelocity, minFlingDistance)
-                                released = true
                                 if (runs) {
                                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                     gestureCall.value(gesture, action)
@@ -367,7 +372,7 @@ internal fun AddressBar(
                                 // Whatever ended the gesture (also a restarted handler), the bar goes back.
                                 val from = nudge
                                 if (from != androidx.compose.ui.geometry.Offset.Zero) {
-                                    scope.launch { animate(1f, 0f, 0f, spring(dampingRatio = 0.8f, stiffness = 500f)) { f, _ -> nudge = from * f } }
+                                    nudgeBack[0] = scope.launch { animate(1f, 0f, 0f, spring(dampingRatio = 0.8f, stiffness = 500f)) { f, _ -> nudge = from * f } }
                                 }
                             }
                             return@awaitEachGesture
@@ -383,7 +388,7 @@ internal fun AddressBar(
                         val finished = drag(slop.id) { change ->
                             change.consume()
                             tracker.addPointerInputChange(change)
-                            swipe.drag(change.position.x - slop.position.x, gapPx, neighbours.value.first)
+                            swipe.drag(change.position.x - slop.position.x, gapPx, neighbours.value.first, neighbours.value.second || newTabAtEndNow.value)
                         }
                         val velocity = if (finished) tracker.calculateVelocity().x else 0f
                         val outcome = if (finished) {
@@ -401,7 +406,15 @@ internal fun AddressBar(
                         if (!released) swipe.release(BarSwipe.Outcome.NONE, 0f, gapPx, actions.value)
                     }
                 }
-            },
+            }
+    // Only the bar's own row is kept from the system back gesture (not the keyboard or navigation area under it). It
+    // goes after the handler in the chain: switching it on and off must not restart a running gesture.
+    val exclusion = if (excludeSystemGestures) Modifier.systemGestureExclusion() else Modifier
+    // The whole bar follows the finger; the neighbour's bar waits beside it (one gap away) and slides in.
+    Box(
+        Modifier.fillMaxWidth().then(if (floating) Modifier else Modifier.clipToBounds())
+            .onSizeChanged { swipe.width = it.width.toFloat() }
+            .then(if (floating) Modifier else gestures),
     ) {
         BarBody(
             tab = tab, tabCount = tabCount, items = items, toolbarTop = toolbarTop,
@@ -409,10 +422,12 @@ internal fun AddressBar(
             fg = if (tab.isPrivate) scheme.background else scheme.onBackground,
             fullAddress = fullAddress, bookmarked = bookmarked, interactive = true, chrome = chrome, calls = calls,
             progress = { loadProgress(tab) }, newTabHint = false, insets = insets, floating = floating,
-            modifier = Modifier.fillMaxWidth().graphicsLayer {
+            modifier = Modifier.fillMaxWidth(),
+            motion = Modifier.graphicsLayer {
                 translationX = swipe.shownOffset(tab.id) + nudge.x
                 translationY = nudge.y
             },
+            touchArea = if (floating) gestures.then(exclusion) else exclusion,
         )
         val side = swipe.shownSide(tab.id)
         // Dragged right before the first tab there is only the rubber band: nothing slides in.
@@ -430,10 +445,9 @@ internal fun AddressBar(
                 fullAddress = fullAddress, bookmarked = shown != null && neighbourBookmarked(shown), interactive = false,
                 chrome = chrome, calls = BarCalls(onReader = {}, blockedCount = blockedCount),
                 progress = { loadProgress(neighbour) }, newTabHint = shown == null, insets = insets, floating = floating,
-                modifier = Modifier.matchParentSize()
-                    .graphicsLayer { translationX = BarSwipe.neighbourX(swipe.shownOffset(tab.id), swipe.width, gapPx) }
-                    // A picture of a bar, not a control: invisible to screen readers.
-                    .clearAndSetSemantics {},
+                // A picture of a bar, not a control: invisible to screen readers.
+                modifier = Modifier.matchParentSize().clearAndSetSemantics {},
+                motion = Modifier.graphicsLayer { translationX = BarSwipe.neighbourX(swipe.shownOffset(tab.id), swipe.width, gapPx) },
             )
         }
     }
@@ -569,6 +583,10 @@ private fun BarBody(
     insets: Modifier,
     floating: Boolean,
     modifier: Modifier,
+    /** Moves the bar with the finger (a graphics layer). */
+    motion: Modifier = Modifier,
+    /** Docked: what goes on the row without the insets. Floating: the touch area around the pill, which does not move. */
+    touchArea: Modifier = Modifier,
 ) {
     val isWeb = UrlUtils.isHttpUrl(tab.url)
     val line: @Composable () -> Unit = {
@@ -587,7 +605,8 @@ private fun BarBody(
     // Very large font on a narrow window: fewer buttons, so the address stays readable.
     val shownItems = remember(items, window.barMaxButtons) { BarLayout.limit(items, window.barMaxButtons) }
     // One element of the row; [first] / [last] are its place in the group it is drawn in (the address field pads its outer side).
-    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean) -> Unit = { item, first, last ->
+    // [bare]: a round button beside the floating pill, which has its own outline.
+    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean) -> Unit = { item, first, last, bare ->
         when (item) {
             BarItem.BACK -> BarButton(Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, interactive, onLongClick = { calls.onHistory(false) }, onClick = calls.onBack)
             BarItem.FORWARD -> BarButton(Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, interactive, onLongClick = { calls.onHistory(true) }, onClick = calls.onForward)
@@ -608,9 +627,13 @@ private fun BarBody(
                 val counterCorners = chrome.counter
                 Box(
                     // 32 dp square; with a large font it widens / grows instead of the number spilling out.
-                    Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp)
-                        .then(if (interactive) counterCorners.modifier else Modifier).clip(counterCorners.shape)
-                        .border(1.dp, fg, counterCorners.shape)
+                    Modifier
+                        .then(
+                            if (bare) Modifier.defaultMinSize(48.dp, 48.dp)
+                            else Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp)
+                                .then(if (interactive) counterCorners.modifier else Modifier).clip(counterCorners.shape)
+                                .border(1.dp, fg, counterCorners.shape),
+                        )
                         .then(
                             if (interactive) Modifier.mouseButtons(onSecondary = calls.onNewTab).combinedClickable(
                                 onClickLabel = tabsLabel,
@@ -635,14 +658,14 @@ private fun BarBody(
         }
     }
     if (floating) {
-        FloatingBarBody(shownItems, toolbarTop, bg, fg, line, insets, modifier, renderItem)
+        FloatingBarBody(shownItems, toolbarTop, bg, fg, line, insets, modifier, motion, touchArea, renderItem)
         return
     }
     // The progress line is the bar's edge towards the page: it spans the whole window, like the background. Only the
     // row below / above it keeps clear of the navigation bar, the cutout and (bottom bar) the keyboard.
-    Column(modifier.background(bg)) {
+    Column(modifier.then(motion).background(bg)) {
         if (!toolbarTop) line()
-        Column(Modifier.fillMaxWidth().then(insets).cutoutPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().then(insets).then(touchArea).cutoutPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             // On phones with rounded screen corners the outermost buttons move in just enough to stay clear of the curve.
             // At least 48 dp high; grows with a large system font instead of clipping the address.
             Row(
@@ -652,7 +675,7 @@ private fun BarBody(
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                shownItems.forEachIndexed { index, item -> renderItem(item, index == 0, index == shownItems.lastIndex) }
+                shownItems.forEachIndexed { index, item -> renderItem(item, index == 0, index == shownItems.lastIndex, false) }
             }
         }
         if (toolbarTop) line()
@@ -673,7 +696,9 @@ private fun FloatingBarBody(
     line: @Composable () -> Unit,
     insets: Modifier,
     modifier: Modifier,
-    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean) -> Unit,
+    motion: Modifier,
+    touchArea: Modifier,
+    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean) -> Unit,
 ) {
     val tokens = com.voluene.monobrowser.ui.theme.LocalUiTokens.current
     val material = tokens.isMaterial
@@ -687,6 +712,10 @@ private fun FloatingBarBody(
             .then(if (material) Modifier else Modifier.border(1.dp, fg, shape))
     }
     val (inside, aside) = remember(items) { FloatingBar.split(items) }
+    // In the capsule the line keeps to the straight part of the edge (the round ends would cut it off).
+    val pillLine: @Composable () -> Unit = {
+        Box(Modifier.padding(horizontal = if (material) 24.dp else 0.dp)) { line() }
+    }
     Box(
         modifier.then(insets).cutoutPadding().padding(
             start = FloatingBar.LIFT_DP.dp, end = FloatingBar.LIFT_DP.dp,
@@ -694,21 +723,24 @@ private fun FloatingBarBody(
         ),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            Modifier.widthIn(max = FloatingBar.MAX_WIDTH_DP.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(surface(Modifier.weight(1f), pillShape)) {
-                if (!toolbarTop) line()
-                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    inside.forEachIndexed { index, item -> renderItem(item, index == 0, index == inside.lastIndex) }
+        // Only this box, as wide as the pill and its buttons, takes touches; it stays put while the row slides in it.
+        Box(Modifier.widthIn(max = FloatingBar.MAX_WIDTH_DP.dp).fillMaxWidth().then(touchArea)) {
+            Row(
+                motion.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(surface(Modifier.weight(1f), pillShape)) {
+                    if (!toolbarTop) pillLine()
+                    Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        inside.forEachIndexed { index, item -> renderItem(item, index == 0, index == inside.lastIndex, false) }
+                    }
+                    if (toolbarTop) pillLine()
                 }
-                if (toolbarTop) line()
-            }
-            aside.forEach { item ->
-                Box(surface(Modifier.size(48.dp), roundShape), contentAlignment = Alignment.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true) }
+                aside.forEach { item ->
+                    Box(surface(Modifier.defaultMinSize(48.dp, 48.dp), roundShape), contentAlignment = Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true, true) }
+                    }
                 }
             }
         }

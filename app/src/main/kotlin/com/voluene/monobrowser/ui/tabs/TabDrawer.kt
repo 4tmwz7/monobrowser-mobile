@@ -3,8 +3,7 @@ package com.voluene.monobrowser.ui.tabs
 import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,12 +18,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -43,9 +43,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -96,9 +100,14 @@ import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.PointerAnchor
 import com.voluene.monobrowser.ui.common.SiteMonogram
 import com.voluene.monobrowser.ui.common.handCursor
+import com.voluene.monobrowser.ui.common.mouseButtons
+import com.voluene.monobrowser.ui.common.sideSafe
 import com.voluene.monobrowser.ui.start.StartIcons
 import com.voluene.monobrowser.ui.start.rememberFavicon
+import com.voluene.monobrowser.ui.theme.BlurredViews
+import com.voluene.monobrowser.ui.theme.LocalMonoShapes
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
+import com.voluene.monobrowser.ui.theme.ShapeSize
 import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.theme.clearUiBlur
 import com.voluene.monobrowser.ui.theme.setUiBlur
@@ -112,8 +121,9 @@ import kotlin.math.abs
 
 /**
  * State of the tab sidebar: how far it is in ([progress] 0 = gone, 1 = fully in). The address bar's swipe drives it 1:1
- * ([dragTarget]); a release, a tap outside, the back gesture or a swipe to the left settle it with a spring. Reading
- * [progress] in the draw / layer phase keeps a drag from recomposing anything.
+ * ([dragTarget]); a release, a tap outside, the back gesture or a swipe to the left settle it with a spring that stops
+ * at both ends (no overshoot: the panel never comes off the screen's edge). [progress] is only read in the layout /
+ * draw phase; composition reads [visible] and [open], which flip once per opening and closing.
  */
 @Stable
 class SidebarState(private val scope: CoroutineScope) {
@@ -124,46 +134,70 @@ class SidebarState(private val scope: CoroutineScope) {
     var open by mutableStateOf(false)
         private set
 
-    private var job: Job? = null
+    /** The sidebar is composed: from the first drag step until it has sprung all the way shut. */
+    var visible by mutableStateOf(false)
+        private set
 
-    /** Anything of the sidebar is on screen. */
-    val visible: Boolean get() = progress > 0f
+    private var job: Job? = null
 
     /** A settle animation is running (the bar's own gestures wait for it). */
     val settling: Boolean get() = job?.isActive == true
 
     private fun settle(target: Float, velocity: Float) {
         job?.cancel()
+        job = null
+        if (progress == target) return arrived(target)
         job = scope.launch {
-            try {
-                animate(progress, target, velocity, spring(dampingRatio = 0.85f, stiffness = 420f)) { value, _ -> progress = value }
-            } finally {
-                progress = target
-            }
+            val anim = Animatable(progress)
+            anim.updateBounds(0f, 1f) // the animation ends at a bound: no overshoot, no bounce back into view
+            anim.animateTo(target, spring(dampingRatio = 0.85f, stiffness = 420f), velocity) { progress = value }
+            // Only reached when nothing took over (a cancelled settle must not overwrite the new drag's progress).
+            arrived(target)
         }
+    }
+
+    private fun arrived(target: Float) {
+        progress = target
+        if (target == 0f) visible = false
     }
 
     /** The bar's drag: the sidebar follows the finger. */
     fun drag(p: Float) {
         job?.cancel()
         job = null
+        visible = true
         progress = p.coerceIn(0f, 1f)
     }
 
     /** Release of a drag (from the bar when opening, from the sidebar / page when closing); [velocity] is in progress per second. */
     fun release(open: Boolean, velocity: Float) {
         this.open = open
+        if (open) visible = true
         settle(if (open) 1f else 0f, velocity)
     }
 
     fun openNow() = release(true, 0f)
     fun close() = release(false, 0f)
 
+    /** Gone at once, without an animation (picture in picture). */
+    fun snapClosed() {
+        job?.cancel()
+        job = null
+        open = false
+        arrived(0f)
+    }
+
     /** The back gesture's progress: the sidebar pulls back a little (it is only committed with [close] when the gesture completes). */
     fun back(p: Float) {
+        if (!open) return
         job?.cancel()
         job = null
         progress = 1f - 0.3f * BackGesture.ease(p)
+    }
+
+    /** The back gesture was abandoned: back to where it was - unless something else has closed the sidebar meanwhile. */
+    fun backCancelled() {
+        if (open) openNow()
     }
 
     /** The bar's end of the sidebar: what a swipe on the address bar reports to. */
@@ -185,6 +219,7 @@ fun rememberSidebarState(): SidebarState {
 }
 
 /** What the sidebar shows (already restricted to the current workspace; locked private tabs arrive without title / address). */
+@Immutable
 class DrawerModel(
     val tabs: List<Tab>,
     val activeId: Long,
@@ -215,7 +250,8 @@ class DrawerCalls(
 /**
  * The layer of the sidebar over the page: the scrim (it closes the sidebar by a tap or a swipe to the left), the panel
  * sliding in from the left edge with [SidebarState.progress], and the back gesture. Nothing is composed while the
- * sidebar is gone. [undoTitle] / [undoKey] show the "closed - undo" strip for the tab the screen just closed.
+ * sidebar is gone. [undoTitle] shows the "closed - undo" strip for the tab the screen just closed. The panel is on the
+ * left also in right-to-left layouts: it follows the physical "swipe right" that opens it.
  */
 @Composable
 fun SidebarLayer(
@@ -235,11 +271,12 @@ fun SidebarLayer(
             events.collect { event -> state.back(event.progress) }
             state.close()
         } catch (e: CancellationException) {
-            state.openNow()
+            state.backCancelled()
             throw e
         }
     }
     if (!state.visible || model == null) return
+    val dialogs = remember { SidebarDialogs() }
     // Closing by a swipe to the left on the scrim (the page's strip beside the panel): the sidebar follows the finger back.
     val closeDrag = Modifier.pointerInput(widthPx) {
         val tracker = VelocityTracker()
@@ -271,9 +308,11 @@ fun SidebarLayer(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = stringResource(R.string.tab_sidebar_close)) { state.close() },
         )
         val scheme = MaterialTheme.colorScheme
-        val panelShape: Shape = if (tokens.isMaterial) RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) else androidx.compose.ui.graphics.RectangleShape
+        // The style's container corners on the free side (square in MONO without "rounded corners").
+        val radius = LocalMonoShapes.current.radius(ShapeSize.Container)
+        val panelShape: Shape = if (radius.value > 0f) AbsoluteRoundedCornerShape(topRight = radius, bottomRight = radius) else RectangleShape
         Box(
-            Modifier.fillMaxHeight().width(widthDp.dp)
+            Modifier.align(AbsoluteAlignment.TopLeft).fillMaxHeight().width(widthDp.dp)
                 .graphicsLayer { translationX = -(1f - state.progress) * size.width }
                 .then(if (tokens.isMaterial) Modifier.shadow(tokens.elevation, panelShape, clip = false) else Modifier)
                 .clip(panelShape)
@@ -282,12 +321,69 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, calls, undoTitle, closeDrag)
+            DrawerContent(model, calls, undoTitle, closeDrag, dialogs)
+        }
+        // Outside the panel: the dialogs cover the screen, not the clipped, sliding column.
+        SidebarWorkspaceDialogs(dialogs, model, calls)
+    }
+}
+
+/** Which workspace dialog the sidebar has open. */
+@Stable
+private class SidebarDialogs {
+    var options by mutableStateOf<String?>(null)
+    var editing by mutableStateOf<String?>(null)
+    var creating by mutableStateOf(false)
+    var deleting by mutableStateOf<String?>(null)
+}
+
+/** The same workspace dialogs as the tab switcher's. */
+@Composable
+private fun SidebarWorkspaceDialogs(dialogs: SidebarDialogs, model: DrawerModel, calls: DrawerCalls) {
+    fun byId(id: String?) = model.workspaces.workspaces.firstOrNull { it.id == id }
+    val optionsId = dialogs.options
+    val optionsWorkspace = byId(optionsId)
+    if (optionsId != null && optionsWorkspace != null) {
+        val index = model.workspaces.workspaces.indexOfFirst { it.id == optionsId }
+        WorkspaceOptionsDialog(
+            workspace = optionsWorkspace, name = model.workspaces.names[optionsId].orEmpty(),
+            canMoveLeft = index > 0, canMoveRight = index < model.workspaces.workspaces.lastIndex,
+            onEdit = { dialogs.editing = optionsId }, onMove = { delta -> calls.onMoveWorkspace(optionsId, delta) },
+            onDelete = { dialogs.deleting = optionsId }, onDismiss = { dialogs.options = null },
+        )
+    }
+    if (dialogs.creating) {
+        WorkspaceEditorDialog(
+            title = stringResource(R.string.workspace_new), initial = null, initialName = "", confirmLabel = stringResource(R.string.workspace_create),
+            onConfirm = calls.onCreateWorkspace, onDismiss = { dialogs.creating = false },
+        )
+    }
+    dialogs.editing?.let { id ->
+        val workspace = byId(id)
+        if (workspace == null) LaunchedEffect(id) { dialogs.editing = null } else {
+            WorkspaceEditorDialog(
+                title = stringResource(R.string.workspace_edit), initial = workspace, initialName = model.workspaces.names[id].orEmpty(),
+                confirmLabel = stringResource(R.string.dialog_ok), onConfirm = { name, icon -> calls.onEditWorkspace(id, name, icon) },
+                onDismiss = { dialogs.editing = null },
+            )
+        }
+    }
+    dialogs.deleting?.let { id ->
+        if (byId(id) == null) LaunchedEffect(id) { dialogs.deleting = null } else {
+            WorkspaceDeleteDialog(
+                name = model.workspaces.names[id].orEmpty(), tabCount = model.workspaces.counts[id] ?: 0,
+                mainName = model.workspaces.names[WorkspaceOps.MAIN_ID].orEmpty(),
+                onDelete = { close -> calls.onDeleteWorkspace(id, close) }, onDismiss = { dialogs.deleting = null },
+            )
         }
     }
 }
 
-/** A blur of the page behind the sidebar (Android 12+, MATERIAL): follows [SidebarState.progress] in steps, off when it is gone. */
+/**
+ * A blur of the page behind the sidebar (Android 12+, MATERIAL): follows [SidebarState.progress] in a few steps. Every
+ * view it blurred is cleared again: when the sidebar goes, when another tab or workspace comes up, when it leaves the
+ * composition. [targets] must not create a WebView (only live ones).
+ */
 @Composable
 fun SidebarBlurEffect(state: SidebarState, targets: () -> List<View>) {
     val tokens = LocalUiTokens.current
@@ -295,35 +391,24 @@ fun SidebarBlurEffect(state: SidebarState, targets: () -> List<View>) {
     val current by rememberUpdatedState(targets)
     if (!tokens.blur) return
     val maxPx = with(density) { tokens.blurRadius.toPx() }
-    androidx.compose.runtime.DisposableEffect(state, maxPx) {
-        onDispose { current().forEach { it.clearUiBlur() } }
-    }
-    LaunchedEffect(state, maxPx) {
-        var applied = -1f
-        snapshotFlow { (state.progress * maxPx / BLUR_STEP_PX).toInt() * BLUR_STEP_PX }.collect { radius ->
-            if (radius == applied) return@collect
-            applied = radius
-            current().forEach { view -> if (radius <= 0f) view.clearUiBlur() else view.setUiBlur(radius) }
-        }
+    val blurred = remember { BlurredViews<View>(apply = { view, radius -> view.setUiBlur(radius) }, clear = { it.clearUiBlur() }) }
+    DisposableEffect(blurred) { onDispose { blurred.clearAll() } }
+    LaunchedEffect(blurred, state, maxPx) {
+        snapshotFlow { SidebarMath.blurRadius(state.progress, maxPx) to current() }.collect { (radius, views) -> blurred.update(views, radius) }
     }
 }
-
-/** The blur radius changes in steps of this many px (a render effect is rebuilt for each). */
-private const val BLUR_STEP_PX = 3f
 
 private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
 /** The sidebar: workspaces on top, the tabs of the current one below, "new tab" at the bottom. */
 @Composable
-private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: String?, closeDrag: Modifier) {
+private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: String?, closeDrag: Modifier, dialogs: SidebarDialogs) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
-    var workspaceOptions by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<String?>(null) }
-    fun byId(id: String?) = model.workspaces.workspaces.firstOrNull { it.id == id }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (model.tabs.indexOfFirst { it.id == model.activeId } - 2).coerceAtLeast(0))
+    // A list of its own per workspace (switching keeps the sidebar up).
+    val list = key(model.workspaces.currentId) {
+        rememberLazyListState(initialFirstVisibleItemIndex = (model.tabs.indexOfFirst { it.id == model.activeId } - 2).coerceAtLeast(0))
+    }
     val drag = remember { TabDragState() }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -357,11 +442,11 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
             }
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.sideSafe.only(WindowInsetsSides.Left))) {
         // Workspaces: the switcher's chips (tap = switch, long press = options, "+" = create).
         Box(closeDrag) {
             WorkspaceBar(
-                state = model.workspaces, onSwitch = calls.onSwitchWorkspace, onOptions = { workspaceOptions = it }, onCreate = { creating = true },
+                state = model.workspaces, onSwitch = calls.onSwitchWorkspace, onOptions = { dialogs.options = it }, onCreate = { dialogs.creating = true },
             )
         }
         if (tokens.dividers) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
@@ -401,43 +486,6 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
             MonoButton(stringResource(R.string.tab_new_private), calls.onNewPrivateTab, Modifier.weight(1f))
         }
     }
-    // Workspace dialogs: the same ones as the tab switcher's.
-    val optionsId = workspaceOptions
-    val optionsWorkspace = byId(optionsId)
-    if (optionsId != null && optionsWorkspace != null) {
-        val index = model.workspaces.workspaces.indexOfFirst { it.id == optionsId }
-        WorkspaceOptionsDialog(
-            workspace = optionsWorkspace, name = model.workspaces.names[optionsId].orEmpty(),
-            canMoveLeft = index > 0, canMoveRight = index < model.workspaces.workspaces.lastIndex,
-            onEdit = { editing = optionsId }, onMove = { delta -> calls.onMoveWorkspace(optionsId, delta) },
-            onDelete = { deleting = optionsId }, onDismiss = { workspaceOptions = null },
-        )
-    }
-    if (creating) {
-        WorkspaceEditorDialog(
-            title = stringResource(R.string.workspace_new), initial = null, initialName = "", confirmLabel = stringResource(R.string.workspace_create),
-            onConfirm = calls.onCreateWorkspace, onDismiss = { creating = false },
-        )
-    }
-    editing?.let { id ->
-        val workspace = byId(id)
-        if (workspace == null) editing = null else {
-            WorkspaceEditorDialog(
-                title = stringResource(R.string.workspace_edit), initial = workspace, initialName = model.workspaces.names[id].orEmpty(),
-                confirmLabel = stringResource(R.string.dialog_ok), onConfirm = { name, icon -> calls.onEditWorkspace(id, name, icon) },
-                onDismiss = { editing = null },
-            )
-        }
-    }
-    deleting?.let { id ->
-        if (byId(id) == null) deleting = null else {
-            WorkspaceDeleteDialog(
-                name = model.workspaces.names[id].orEmpty(), tabCount = model.workspaces.counts[id] ?: 0,
-                mainName = model.workspaces.names[WorkspaceOps.MAIN_ID].orEmpty(),
-                onDelete = { close -> calls.onDeleteWorkspace(id, close) }, onDismiss = { deleting = null },
-            )
-        }
-    }
 }
 
 /** One tab: its mark, title and address, the close control; swipe = close, long press = menu / drag to reorder. */
@@ -468,8 +516,18 @@ private fun DrawerRow(
         { id: Long -> list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { Offset(0f, it.offset.toFloat()) } }
     }
     val closeLabel = stringResource(R.string.tab_close)
+    val haptics = LocalHapticFeedback.current
     Box(
         (if (dragged) Modifier.zIndex(1f) else Modifier)
+            // Outside the graphics layer that moves the dragged row: inside it the pointer's position would shift with
+            // the row and the drag would jump back and forth every frame.
+            .tabReorderGesture(
+                tabId = tab.id, slotOf = slotOf, state = drag, canReorder = { true },
+                onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                onMenu = { calls.onTabMenu(currentTab, anchor()) },
+                onPointer = { p -> reorderTo(p, tab.id) }, onDragEnd = {},
+            )
+            .mouseButtons(onSecondary = { calls.onTabMenu(currentTab, anchor()) }, onMiddle = { calls.onClose(currentTab) })
             .graphicsLayer { translationY = drag.translation(slotOf(tab.id), tab.id).y },
     ) {
         SwipeToClose(onClose = { calls.onClose(currentTab) }, label = closeLabel, confirmFirst = tab.pinned) {
@@ -478,11 +536,6 @@ private fun DrawerRow(
                     .background(if (active) fillActive else if (tab.isPrivate) scheme.onBackground.copy(alpha = 0.08f) else Color.Transparent)
                     .then(if (!active && !tokens.isMaterial) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
                     .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
-                    .tabReorderGesture(
-                        tabId = tab.id, slotOf = slotOf, state = drag, canReorder = { true },
-                        onLongPress = {}, onMenu = { calls.onTabMenu(currentTab, anchor()) },
-                        onPointer = { p -> reorderTo(p, tab.id) }, onDragEnd = {},
-                    )
                     .clickable(onClickLabel = label) { calls.onSwitch(currentTab.id) }
                     .handCursor()
                     .padding(start = 12.dp),

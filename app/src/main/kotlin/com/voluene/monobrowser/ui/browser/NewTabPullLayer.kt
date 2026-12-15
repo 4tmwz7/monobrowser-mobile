@@ -16,10 +16,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -59,8 +61,11 @@ class NewTabPullState(private val scope: CoroutineScope) {
                         animate(progress, if (open) 1f else 0f, velocity / distance().coerceAtLeast(1f), spec) { v, _ -> progress = v }
                         if (open) onCommit()
                     } finally {
-                        shown = false
-                        progress = 0f
+                        // A cancelled settle leaves the state to whoever cancelled it (reset, or a new pull).
+                        if (isActive) {
+                            shown = false
+                            progress = 0f
+                        }
                     }
                 }
             }
@@ -86,7 +91,8 @@ fun rememberNewTabPullState(): NewTabPullState {
 
 /**
  * The sheet over the page: [content] is a non-interactive picture of the new tab (its start page and bar). It enters
- * from the page's side of the bar (from the bottom for a bottom bar, from the top for a top bar) and takes all touches.
+ * from the page's side of the bar (from the bottom for a bottom bar, from the top for a top bar) and takes all touches:
+ * they are consumed in the initial pass, so nothing inside the sheet ever acts on them.
  */
 @Composable
 fun NewTabPullLayer(state: NewTabPullState, toolbarTop: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -95,7 +101,11 @@ fun NewTabPullLayer(state: NewTabPullState, toolbarTop: Boolean, modifier: Modif
         modifier.fillMaxSize()
             .graphicsLayer { translationY = (1f - state.progress) * size.height * (if (toolbarTop) -1f else 1f) }
             .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
             .clearAndSetSemantics {},
     ) { content() }
 }

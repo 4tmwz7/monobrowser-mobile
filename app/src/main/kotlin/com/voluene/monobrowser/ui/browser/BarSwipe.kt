@@ -50,15 +50,16 @@ object BarSwipe {
     }
 
     /**
-     * Where the bar is drawn for a finger travel of [raw] pixels. Pulling right with no previous tab is damped by
-     * [rubberBand]; every other direction follows the finger up to [travel].
+     * Where the bar is drawn for a finger travel of [raw] pixels. A direction with nothing behind it (right with no
+     * previous tab; left with no next tab and no "new tab" at the end, [hasNext] false) is damped by [rubberBand];
+     * every other direction follows the finger up to [travel].
      */
-    fun displayOffset(raw: Float, width: Float, gap: Float, hasPrevious: Boolean): Float {
+    fun displayOffset(raw: Float, width: Float, gap: Float, hasPrevious: Boolean, hasNext: Boolean = true): Float {
         if (width <= 0f) return 0f
         val limit = travel(width, gap)
         return when {
             raw > 0f -> if (hasPrevious) raw.coerceAtMost(limit) else rubberBand(raw, width * RUBBER_LIMIT_FRACTION)
-            else -> raw.coerceAtLeast(-limit)
+            else -> if (hasNext) raw.coerceAtLeast(-limit) else rubberBand(raw, width * RUBBER_LIMIT_FRACTION)
         }
     }
 

@@ -53,3 +53,26 @@ class BarScrollTracker(
         return hidden
     }
 }
+
+/**
+ * The floating bar lies over the page and would hide its last lines for good (with a top bar: its first lines). While
+ * the page is at that edge the screen gives it the room of the pill back (the page is resized once, not per frame) and
+ * the bar stays shown; the room is taken away again only well clear of the edge. Pure, unit-tested.
+ */
+object PageEndReserve {
+    /** This close (dp) to the edge the page counts as at it (rounding of scroll positions). */
+    const val AT_EDGE_DP = 2f
+
+    /**
+     * This far (dp) from the edge the room is given up. More than the room itself (pill + lift + navigation area, about
+     * 116 dp at most): resizing the page changes the distance by that much and must not flip the decision back.
+     */
+    const val RELEASE_DP = 160f
+
+    /** [distanceDp]: how far the page can still scroll towards the edge the bar is at (0 = there, or it cannot scroll). */
+    fun next(reserved: Boolean, distanceDp: Float): Boolean = when {
+        distanceDp <= AT_EDGE_DP -> true
+        distanceDp > RELEASE_DP -> false
+        else -> reserved
+    }
+}
