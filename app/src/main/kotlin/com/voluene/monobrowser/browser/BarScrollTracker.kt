@@ -19,10 +19,17 @@ class BarScrollTracker(
     private var accumulated = 0
     private var lastToggle = Long.MIN_VALUE / 2
 
-    /** Returns the new "hidden" state when it changes, otherwise null. [density]: physical pixels per dp of the window now. */
-    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long, density: Float = 1f): Boolean? {
+    /**
+     * Returns the new "hidden" state when it changes, otherwise null. [density]: physical pixels per dp of the window now.
+     * [atEnd]: the page cannot scroll further down (only passed when the bar is to come back there, like at the top).
+     */
+    fun onScroll(dy: Int, scrollY: Int, hidden: Boolean, now: Long, density: Float = 1f, atEnd: Boolean = false): Boolean? {
         val threshold = (thresholdDp * density).coerceAtLeast(1f)
         if (scrollY <= 0) {
+            accumulated = 0
+            return if (hidden) toggled(now, false) else null
+        }
+        if (atEnd) {
             accumulated = 0
             return if (hidden) toggled(now, false) else null
         }

@@ -50,4 +50,17 @@ class BarScrollTrackerTest {
         // 24 px on a phone of density 2.75 is about 8.7 dp.
         assertEquals(9f, BarScrollTracker.DEFAULT_THRESHOLD_DP, 0.5f)
     }
+
+    @Test fun reachingTheEndOfThePageShowsTheBarAtOnce() {
+        // Hidden while reading down; the last bit of the page brings it back without waiting for a scroll up.
+        assertEquals(true, t.onScroll(30, 300, hidden = false, now = 0))
+        assertEquals(false, t.onScroll(10, 900, hidden = true, now = 10, atEnd = true))
+        // Already shown: nothing to do, also right after the toggle.
+        assertNull(t.onScroll(10, 910, hidden = false, now = 20, atEnd = true))
+    }
+
+    @Test fun notAtTheEndTheBarStaysHidden() {
+        assertEquals(true, t.onScroll(30, 300, hidden = false, now = 0))
+        assertNull(t.onScroll(10, 310, hidden = true, now = 10, atEnd = false))
+    }
 }

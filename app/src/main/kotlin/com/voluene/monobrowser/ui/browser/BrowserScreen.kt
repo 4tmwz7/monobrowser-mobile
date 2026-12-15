@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -103,6 +104,9 @@ import com.voluene.monobrowser.adblock.BlockSnapshot
 import com.voluene.monobrowser.ui.start.ownMemoryKb
 import androidx.lifecycle.repeatOnLifecycle
 import com.voluene.monobrowser.settings.ThemeMode
+import com.voluene.monobrowser.settings.BarGesture
+import com.voluene.monobrowser.settings.GestureAction
+import com.voluene.monobrowser.settings.GestureBindings
 import com.voluene.monobrowser.ui.common.isTop
 import com.voluene.monobrowser.ui.start.StartBookmarks
 import com.voluene.monobrowser.ui.start.StartIcons
@@ -141,6 +145,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.zIndex
 
@@ -858,12 +863,28 @@ fun BrowserScreen(manager: TabManager) {
     val lockedPrivateIds = remember(tabs, privateLocked) {
         tabs.filter { com.voluene.monobrowser.browser.PrivateLock.redact(privateLocked, it.isPrivate) }.map { it.id }.toSet()
     }
-    // Neighbours of the active tab in the current workspace (their bars slide in while the address bar is swiped).
-    // A locked private neighbour slides in blank (switching to it lands on the lock pane).
-    val barNeighbours = remember(workspaceTabs, activeId, lockedPrivateIds) {
+    // What the bar's swipes do (the settings' preset or custom set) and how the bar sits: floating pill or docked.
+    val navigationMode = com.voluene.monobrowser.ui.common.rememberNavigationMode()
+    val floatingBar = FloatingBar.isFloating(settings.barStyle, navigationMode)
+    val bindings = remember(settings.gesturePreset, settings.gestureSwipeRight, settings.gestureSwipeLeft, settings.gestureSwipeUp) { GestureBindings.resolve(settings) }
+    val usedOrder by manager.usedOrder.collectAsState()
+    val sidebar = com.voluene.monobrowser.ui.tabs.rememberSidebarState()
+    // The tabs a swipe on the address bar brings (their bars slide in while it is swiped): [first] for a swipe to the right,
+    // [second] for one to the left. Classic: the neighbours in the workspace; otherwise maybe the tab used before.
+    // A locked private tab slides in blank (switching to it lands on the lock pane).
+    val barNeighbours = remember(workspaceTabs, activeId, lockedPrivateIds, bindings, usedOrder) {
         val index = workspaceTabs.indexOfFirst { it.id == activeId }
         fun shown(t: com.voluene.monobrowser.browser.Tab?) = t?.let { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
-        shown(workspaceTabs.getOrNull(index - 1).takeIf { index > 0 }) to shown(workspaceTabs.getOrNull(index + 1).takeIf { index >= 0 })
+        fun brought(gesture: BarGesture): com.voluene.monobrowser.browser.Tab? = when (BarGestureLogic.sideTarget(bindings.getValue(gesture), gesture)) {
+            BarGestureLogic.SideTarget.NEIGHBOUR ->
+                if (gesture == BarGesture.SWIPE_RIGHT) workspaceTabs.getOrNull(index - 1).takeIf { index > 0 } else workspaceTabs.getOrNull(index + 1).takeIf { index >= 0 }
+            BarGestureLogic.SideTarget.USED_BEFORE -> {
+                val id = com.voluene.monobrowser.browser.TabMru.previous(usedOrder, activeId) { id -> workspaceTabs.any { it.id == id } }
+                workspaceTabs.firstOrNull { it.id == id }
+            }
+            BarGestureLogic.SideTarget.NONE -> null
+        }
+        shown(brought(BarGesture.SWIPE_RIGHT)) to shown(brought(BarGesture.SWIPE_LEFT))
     }
     // Other tabs' pages while the bar is swiped: previews already in memory (never a live WebView), the site's page theme.
     // The sharper swipe previews come first; the tab grid's small ones are the fallback (and all there is for tabs
@@ -1012,7 +1033,7 @@ fun BrowserScreen(manager: TabManager) {
             snapshotFlow {
                 val side = swipe.shownSide(currentTabId)
                 com.voluene.monobrowser.browser.PrivateLock.surfaceShowsPrivate(
-                    switcherOpen = overlay == Overlay.Tabs || pullShown, switcherListsPrivate = currentWorkspacePrivate,
+                    switcherOpen = overlay == Overlay.Tabs || pullShown || sidebar.visible, switcherListsPrivate = currentWorkspacePrivate,
                     paletteOpen = overlay == Overlay.Palette, paletteListsPrivate = currentPalettePrivate,
                     stripShown = stripShownNow, stripListsPrivate = currentWorkspacePrivate,
                     swipeNeighbourPrivate = when (side) {
@@ -1078,6 +1099,79 @@ fun BrowserScreen(manager: TabManager) {
             onDropOnTab = { id, text -> manager.navigate(id, text) },
             onDropNew = { text -> manager.openDropped(text) },
         )
+    }
+    // --- Bar gestures: the sidebar, the new-tab sheet and the instant actions ---
+    val newTabPull = rememberNewTabPullState()
+    val screenWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { configuration.screenWidthDp.dp.toPx() }
+    val sidebarWidthDp = SidebarMath.widthDp(configuration.screenWidthDp.toFloat())
+    val sidebarWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { sidebarWidthDp.dp.toPx() }
+    val currentSidebarWidth by androidx.compose.runtime.rememberUpdatedState(sidebarWidthPx)
+    val sidebarDrag = remember(sidebar) { sidebar.dragTarget { currentSidebarWidth } }
+    val pullDistanceNow by androidx.compose.runtime.rememberUpdatedState(pullDistance)
+    val newTabDrag = remember(newTabPull, manager) {
+        newTabPull.target(distance = { pullDistanceNow }) {
+            // The tab is created now; the sheet stays until it is the shown one (it looks the same), then goes.
+            val before = currentTabId
+            manager.withoutLeaveCapture { manager.openNewTab() }
+            kotlinx.coroutines.withTimeoutOrNull(NEW_TAB_WAIT_MS) { snapshotFlow { currentTabId }.first { it != before } }
+            androidx.compose.runtime.withFrameNanos { }
+        }
+    }
+    // The bar's handler is rebuilt with the position / style: a pull cut off without a release must not stay up.
+    LaunchedEffect(toolbarTop, floatingBar) { newTabPull.reset(); sidebar.close() }
+    androidx.compose.runtime.SideEffect { manager.barRevealsAtEnd = floatingBar }
+    var drawerUndo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(drawerUndo) { if (drawerUndo != null) { kotlinx.coroutines.delay(DRAWER_UNDO_MS); drawerUndo = null } }
+    val barChrome = remember { mutableStateOf<BarChrome?>(null) }
+    val drawerModel = if (sidebar.visible) com.voluene.monobrowser.ui.tabs.DrawerModel(
+        tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
+        activeId = activeId, lockedIds = lockedPrivateIds, audible = audibleTabs, workspaces = workspaceState, icons = startIcons,
+    ) else null
+    val drawerCalls = remember(manager) {
+        com.voluene.monobrowser.ui.tabs.DrawerCalls(
+            onSwitch = { manager.switchTo(it); sidebar.close() },
+            onClose = { t ->
+                val title = t.title.ifBlank { UrlUtils.shortUrlLabel(t.url) }
+                manager.closeTab(t.id)
+                if (!t.isPrivate && UrlUtils.isHttpUrl(t.url)) drawerUndo = title
+            },
+            onUndo = { manager.undoCloseTab(); drawerUndo = null },
+            onNewTab = { sidebar.close(); manager.openNewTab() },
+            onNewPrivateTab = { sidebar.close(); manager.openNewTab(isPrivate = true) },
+            onMoveTab = manager::moveTab,
+            onTabMenu = { t, anchor -> tabMenuFor = t.id to anchor },
+            onToggleMute = { manager.setMuted(it.id, !it.muted) },
+            onSwitchWorkspace = manager::switchWorkspace,
+            onCreateWorkspace = { name, icon -> manager.createWorkspace(name, icon) },
+            onEditWorkspace = { id, name, icon -> manager.updateWorkspace(id, name, icon) },
+            onMoveWorkspace = manager::moveWorkspace,
+            onDeleteWorkspace = manager::deleteWorkspace,
+        )
+    }
+    // A swipe whose action runs when the finger is lifted (and every swipe of a split view's shared bar).
+    val runGesture: (BarGesture, GestureAction) -> Unit = { gesture, action ->
+        when (action) {
+            GestureAction.NONE -> Unit
+            GestureAction.TAB_SIDEBAR -> sidebar.openNow()
+            GestureAction.NEW_TAB -> manager.openNewTab()
+            GestureAction.PREVIOUS_USED_TAB -> manager.withoutLeaveCapture { manager.switchToPreviousUsed() }
+            GestureAction.NEIGHBOUR_TABS -> manager.switchRelative(if (gesture == BarGesture.SWIPE_RIGHT) -1 else 1)
+            GestureAction.TAB_GRID -> manager.captureThumbnail(currentTabId) { overlay = Overlay.Tabs }
+            GestureAction.BACK -> manager.goBack(currentTabId)
+            GestureAction.FORWARD -> manager.goForward(currentTabId)
+            GestureAction.RELOAD -> manager.reload(currentTabId)
+            GestureAction.CLOSE_TAB -> workspaceTabs.firstOrNull { it.id == currentTabId }?.let { closeWithUndo(it) }
+        }
+    }
+    // A sideways swipe that slides to a tab: the neighbour in the workspace, or the tab used before.
+    val swipeToTab: (Int) -> Unit = { delta ->
+        val gesture = if (delta < 0) BarGesture.SWIPE_RIGHT else BarGesture.SWIPE_LEFT
+        manager.withoutLeaveCapture {
+            when (BarGestureLogic.sideTarget(bindings.getValue(gesture), gesture)) {
+                BarGestureLogic.SideTarget.USED_BEFORE -> manager.switchToPreviousUsed()
+                else -> manager.switchRelative(delta)
+            }
+        }
     }
     // The background is decoded once (the store keeps it); the start page only gets it for normal tabs.
     val backgroundWanted = startNeedsData && settings.startBackground > 0
@@ -1237,10 +1331,12 @@ fun BrowserScreen(manager: TabManager) {
         Column(Modifier.fillMaxSize()) {
             // The status strip belongs to the bar above the page, in the bar's colour.
             if (toolbarTop) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets).background(paneBg))
-            if (toolbarTop) bar()
+            // The floating bar is one pill over both panes (drawn by the screen), not one per pane.
+            if (toolbarTop && !floatingBar) bar()
             Box(
                 Modifier.weight(1f).fillMaxWidth()
                     .then(if (toolbarTop) Modifier.navigationBarsPadding() else Modifier.statusBarsPadding())
+                    .then(if (floatingBar && !toolbarTop && navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.BUTTONS) Modifier.navigationBarsPadding() else Modifier)
                     .background(paneGutter).windowInsetsPadding(WindowInsets.sideSafe.only(outer))
                     // A press anywhere in the pane (also on a start page) focuses it; a web page does the same itself.
                     .focusOnPress { focusPane(t) },
@@ -1286,7 +1382,59 @@ fun BrowserScreen(manager: TabManager) {
                     }
                 }
             }
-            if (!toolbarTop) bar()
+            if (!toolbarTop && !floatingBar) bar()
+        }
+    }
+    val activeBar: @Composable (Boolean) -> Unit = { shared ->
+        // The whole bar takes a dropped link or text (loads in this tab). The modifier goes on the bar itself, not on a
+        // wrapper: the bar's zIndex (it slides over the page) only orders it among the siblings of its own parent.
+        CollapsingBar(visible = barVisible, fromTop = toolbarTop, overlay = floatingBar, modifier = Modifier.urlDropOn { text -> manager.navigate(tab.id, text) }) {
+            AddressBar(
+                tab = tab,
+                tabCount = workspaceTabs.size,
+                toolbarTop = toolbarTop,
+                onOpenPalette = { overlay = Overlay.Palette },
+                onAddressLongPress = { addressMenuOpen = true },
+                onSiteInfo = { siteInfo = manager.siteInfo(tab.id) },
+                onHistory = { forward -> historySteps = manager.navigationHistory(tab.id, forward).takeIf { it.isNotEmpty() } },
+                fullAddress = settings.showFullAddress,
+                loadProgress = { t -> loadProgress.value[t.id] ?: t.progress },
+                neighbourBookmarked = { t -> UrlUtils.isHttpUrl(t.url) && t.url in bookmarkedUrls },
+                onReader = { openReader() },
+                blockedCount = { t -> blockedCounts.value[t.id] ?: 0 },
+                onBack = { manager.goBack(tab.id) },
+                onForward = { manager.goForward(tab.id) },
+                onReloadOrStop = { if (tab.isLoading) manager.stop(tab.id) else manager.reload(tab.id) },
+                onMenu = { overlay = Overlay.Menu },
+                // Copy the page as it is right now (one GPU frame), then show the grid.
+                onTabs = { manager.captureThumbnail(tab.id) { overlay = Overlay.Tabs } },
+                onNewTab = { manager.openNewTab() },
+                // The page is slid away when the switch happens: the tab being left keeps the thumbnail taken
+                // when the swipe began (see onSwipeStart) instead of copying the neighbour from the screen.
+                onSwipeTab = swipeToTab,
+                onSwipeNewTab = { manager.withoutLeaveCapture { manager.openNewTab() } },
+                swipe = swipe,
+                // A finger on the bar may start a swipe: the page that will slide away is copied while it is in place.
+                onBarTouch = { manager.captureThumbnail(tab.id) },
+                tabsPull = tabsPull,
+                bindings = bindings,
+                sidebarDrag = sidebarDrag,
+                sidebarWidth = sidebarWidthPx,
+                newTabDrag = newTabDrag,
+                onGesture = runGesture,
+                // A split view's shared bar has no page of its own to slide: the sliding swipes become plain actions.
+                slide = !shared,
+                floating = floatingBar,
+                excludeSystemGestures = navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.GESTURES,
+                chromeOut = barChrome,
+                previousTab = barNeighbours.first,
+                nextTab = barNeighbours.second,
+                items = remember(settings.barItems) { settings.barLayout },
+                bookmarked = bookmarked,
+                onBookmarks = { overlay = Overlay.Bookmarks },
+                onToggleBookmark = { manager.toggleBookmark(tab.id) },
+                onShare = ::shareLink,
+            )
         }
     }
     val splitContent: @Composable () -> Unit = content@{
@@ -1319,49 +1467,14 @@ fun BrowserScreen(manager: TabManager) {
         // Also keyed by startOwnsBar (two-pane start page without a bar): swapping the page area's insets padding in
         // place (navigation bars <-> status bars) leaves the status-bar gap at 0 after a wide -> narrow resize.
         androidx.compose.runtime.key(stripPlacement) { com.voluene.monobrowser.ui.tabs.TabBarChrome(stripPlacement, stripModel, stripCalls) {
-        androidx.compose.runtime.key(toolbarTop, startOwnsBar, splitActive) { if (splitActive) splitContent() else Column(Modifier.fillMaxSize()) {
-            val bar: @Composable () -> Unit = {
-                // The whole bar takes a dropped link or text (loads in this tab). The modifier goes on the bar itself, not on a
-                // wrapper: the bar's zIndex (it slides over the page) only orders it among the siblings of its own parent.
-                CollapsingBar(visible = barVisible, fromTop = toolbarTop, modifier = Modifier.urlDropOn { text -> manager.navigate(tab.id, text) }) {
-                    AddressBar(
-                        tab = tab,
-                        tabCount = workspaceTabs.size,
-                        toolbarTop = toolbarTop,
-                        onOpenPalette = { overlay = Overlay.Palette },
-                        onAddressLongPress = { addressMenuOpen = true },
-                        onSiteInfo = { siteInfo = manager.siteInfo(tab.id) },
-                        onHistory = { forward -> historySteps = manager.navigationHistory(tab.id, forward).takeIf { it.isNotEmpty() } },
-                        fullAddress = settings.showFullAddress,
-                        loadProgress = { t -> loadProgress.value[t.id] ?: t.progress },
-                        neighbourBookmarked = { t -> UrlUtils.isHttpUrl(t.url) && t.url in bookmarkedUrls },
-                        onReader = { openReader() },
-                        blockedCount = { t -> blockedCounts.value[t.id] ?: 0 },
-                        onBack = { manager.goBack(tab.id) },
-                        onForward = { manager.goForward(tab.id) },
-                        onReloadOrStop = { if (tab.isLoading) manager.stop(tab.id) else manager.reload(tab.id) },
-                        onMenu = { overlay = Overlay.Menu },
-                        // Copy the page as it is right now (one GPU frame), then show the grid.
-                        onTabs = { manager.captureThumbnail(tab.id) { overlay = Overlay.Tabs } },
-                        onNewTab = { manager.openNewTab() },
-                        // The page is slid away when the switch happens: the tab being left keeps the thumbnail taken
-                        // when the swipe began (see onSwipeStart) instead of copying the neighbour from the screen.
-                        onSwipeTab = { delta -> manager.withoutLeaveCapture { manager.switchRelative(delta) } },
-                        onSwipeNewTab = { manager.withoutLeaveCapture { manager.openNewTab() } },
-                        swipe = swipe,
-                        // A finger on the bar may start a swipe: the page that will slide away is copied while it is in place.
-                        onBarTouch = { manager.captureThumbnail(tab.id) },
-                        tabsPull = tabsPull,
-                        previousTab = barNeighbours.first,
-                        nextTab = barNeighbours.second,
-                        items = remember(settings.barItems) { settings.barLayout },
-                        bookmarked = bookmarked,
-                        onBookmarks = { overlay = Overlay.Bookmarks },
-                        onToggleBookmark = { manager.toggleBookmark(tab.id) },
-                        onShare = ::shareLink,
-                    )
-                }
+        androidx.compose.runtime.key(toolbarTop, startOwnsBar, splitActive) { if (splitActive) Box(Modifier.fillMaxSize()) {
+            splitContent()
+            if (floatingBar) {
+                // One pill for both panes, over the focused pane's tab: it floats at the window's edge.
+                Box(Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter).then(if (toolbarTop) Modifier.statusBarsPadding() else Modifier)) { activeBar(true) }
             }
+        } else Column(Modifier.fillMaxSize()) {
+            val bar: @Composable () -> Unit = { activeBar(false) }
             if (toolbarTop && !pip && !startOwnsBar) {
                 // The status strip is part of the bar's sliding layer: it slides away with the bar, and the
                 // neighbour's strip slides in beside it in the neighbour's colour - while the bars swap, nothing
@@ -1395,9 +1508,26 @@ fun BrowserScreen(manager: TabManager) {
                 // the paddings below would otherwise show the screen's colour in strips at the edges.
                 Modifier.weight(1f).fillMaxWidth().then(if (showStart && !pip) Modifier.background(gutter) else Modifier)
                     // startOwnsBar: no bar, so no bar to take the navigation bar's inset; the start page keeps clear of the status bar itself.
-                    .then(if (pip) Modifier else if (toolbarTop || startOwnsBar) Modifier.navigationBarsPadding() else if (pictureUnderStatusBar) Modifier else Modifier.statusBarsPadding())
+                    .then(
+                        if (pip) Modifier
+                        // The floating bar takes no room: the page reaches the screen's edge (under the gesture area; with
+                        // 3 buttons the page stops above the navigation bar like the docked one).
+                        else if (floatingBar && !startOwnsBar) {
+                            (if (toolbarTop || pictureUnderStatusBar) Modifier else Modifier.statusBarsPadding())
+                                .then(if (navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.BUTTONS) Modifier.navigationBarsPadding() else Modifier)
+                        }
+                        else if (toolbarTop || startOwnsBar) Modifier.navigationBarsPadding() else if (pictureUnderStatusBar) Modifier else Modifier.statusBarsPadding(),
+                    )
                     .then(if (pip) Modifier else Modifier.background(gutter).windowInsetsPadding(WindowInsets.sideSafe)),
             ) {
+                // What the floating pill covers of the page's corner: banners and the find bar on its side keep clear of it.
+                val barReserve by androidx.compose.animation.core.animateDpAsState(
+                    if (floatingBar && barVisible && !startOwnsBar && !pip) {
+                        FloatingBar.RESERVE_DP.dp + (if (!toolbarTop && navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.GESTURES)
+                            with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() } else 0.dp)
+                    } else 0.dp,
+                    label = "barReserve",
+                )
                 // The page (and the start page) slides with the address bar; the neighbour's preview comes in beside it.
                 Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipe.shownOffset(tab.id) }) {
                     androidx.compose.runtime.key(webViewGeneration) { WebViewHost(
@@ -1434,6 +1564,7 @@ fun BrowserScreen(manager: TabManager) {
                         message.takeIf { !pip }, onDismiss = manager::dismissMessage, fromTop = toolbarTop,
                         modifier = Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter)
                             .then(if (toolbarTop) Modifier else Modifier.imePadding())
+                            .then(if (toolbarTop) Modifier.padding(top = barReserve) else Modifier.padding(bottom = barReserve))
                             // Top-aligned message with the start page under the status bar (no bar's strip above it).
                             .then(if (toolbarTop && startOwnsBar) Modifier.statusBarsPadding() else Modifier).padding(8.dp).widthIn(max = 520.dp),
                     )
@@ -1445,7 +1576,8 @@ fun BrowserScreen(manager: TabManager) {
                         onQuery = manager::findQuery,
                         onNext = manager::findNext,
                         onClose = manager::closeFind,
-                        modifier = Modifier.align(Alignment.BottomStart).then(if (toolbarTop || startOwnsBar) Modifier.imePadding() else Modifier)
+                        modifier = Modifier.align(Alignment.BottomStart).then(if (toolbarTop || startOwnsBar || floatingBar) Modifier.imePadding() else Modifier)
+                            .then(if (toolbarTop) Modifier else Modifier.padding(bottom = barReserve))
                             .padding(8.dp).widthIn(max = 360.dp),
                     )
                 }
@@ -1453,6 +1585,35 @@ fun BrowserScreen(manager: TabManager) {
             if (!toolbarTop && !pip && !startOwnsBar) bar()
         } }
         } }
+        // The sheet of the "new tab" swipe: the start page of the tab that is about to open, rising with the finger.
+        NewTabPullLayer(newTabPull, toolbarTop) {
+            val blank = remember { com.voluene.monobrowser.browser.Tab(id = -1L) }
+            val buttons = navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.BUTTONS
+            val picture: @Composable () -> Unit = {
+                BarPicture(blank, workspaceTabs.size + 1, settings.barLayout, toolbarTop, floatingBar, settings.showFullAddress, barChrome.value)
+            }
+            Box(Modifier.fillMaxSize().background(scheme.background)) {
+                Column(Modifier.fillMaxSize()) {
+                    if (toolbarTop) {
+                        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets).background(scheme.background))
+                        if (!floatingBar) picture()
+                    }
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth()
+                            .then(if (toolbarTop && !floatingBar) Modifier.navigationBarsPadding() else if (toolbarTop || pictureUnderStatusBar) Modifier else Modifier.statusBarsPadding())
+                            .then(if (floatingBar && buttons) Modifier.navigationBarsPadding() else Modifier)
+                            .windowInsetsPadding(WindowInsets.sideSafe),
+                    ) { startPage(blank, false) }
+                    if (!toolbarTop && !floatingBar) picture()
+                }
+                if (floatingBar) {
+                    Box(Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter).then(if (toolbarTop) Modifier.windowInsetsPadding(topInsets) else Modifier)) { picture() }
+                }
+            }
+        }
+        // The tab sidebar: over the page, under the full-screen overlays (the page behind it is blurred in MATERIAL).
+        com.voluene.monobrowser.ui.tabs.SidebarLayer(sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo)
+        com.voluene.monobrowser.ui.tabs.SidebarBlurEffect(sidebar) { shownIds.mapNotNull { manager.webViewFor(it) } }
         // Re-keyed when a private tab's UI is dismissed (see privateScopeEpoch): it goes without exit animations.
         if (!pip) androidx.compose.runtime.key(privateLayerKey) {
         // Full-screen overlays (and the menu sheet) follow the predictive back gesture.
@@ -2062,3 +2223,9 @@ private fun FloatingVideoHost(
 
 /** How long the window stays FLAG_SECURE after a private surface closed: its exit animation still shows it. */
 private const val PRIVATE_SURFACE_TAIL_MS = 400L
+
+/** How long the new-tab sheet waits for the created tab to become the shown one before it goes anyway. */
+private const val NEW_TAB_WAIT_MS = 300L
+
+/** How long the sidebar's "closed - undo" strip stays. */
+private const val DRAWER_UNDO_MS = 4000L

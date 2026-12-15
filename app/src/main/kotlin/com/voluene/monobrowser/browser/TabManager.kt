@@ -198,6 +198,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     private var nextId = 1L
     private var lastNormalActive = 0L
+
+    /** Tabs in the order they were used, the latest first (see [TabMru]); "the tab used before" is read from it. */
+    private val _usedOrder = MutableStateFlow<List<Long>>(emptyList())
+    val usedOrder: StateFlow<List<Long>> = _usedOrder.asStateFlow()
+
+    /** The tab of the current workspace used before the active one (like Alt+Tab), or null when there is none. */
+    fun previousUsedTab(): Tab? {
+        val workspace = _currentWorkspaceId.value
+        val id = TabMru.previous(_usedOrder.value, _activeTabId.value) { candidate ->
+            _tabs.value.any { it.id == candidate && it.workspaceId == workspace }
+        } ?: return null
+        return _tabs.value.firstOrNull { it.id == id }
+    }
+
+    /** Switches to [previousUsedTab]; asking again comes back (the switch touches the new tab). False when there is nothing to switch to. */
+    fun switchToPreviousUsed(): Boolean {
+        val target = previousUsedTab() ?: return false
+        switchTo(target.id)
+        return true
+    }
     private val barScroll = BarScrollTracker()
 
     val tabs: StateFlow<List<Tab>> = core.tabs.asStateFlow()
@@ -814,6 +834,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         persist.launch { sessionStore.deleteTabState(id) }
         val remaining = _tabs.value.filterNot { it.id == id }
         _tabs.value = remaining
+        _usedOrder.update { TabMru.remove(it, id) }
         if (activeByWorkspace[closing.workspaceId] == id) activeByWorkspace.remove(closing.workspaceId)
         if (closing.isPrivate && remaining.none { it.isPrivate } && _glance.value?.isPrivate != true) {
             // Private data goes with the last private tab; its previews are memory-only, keyed by tab id, and any
@@ -961,6 +982,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             }
             _activeTabId.value = id
             _currentWorkspaceId.value = tab.workspaceId
+            _usedOrder.update { TabMru.touch(it, id) }
             splitControl.publish(tab.workspaceId)
             activeByWorkspace[tab.workspaceId] = id
         }
@@ -1757,13 +1779,17 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Requests blocked on the page each tab shows. */
     val blockedCounts: StateFlow<Map<Long, Int>> = _blocked.asStateFlow()
 
+    /** The bar comes back when the page is scrolled to its end (the floating bar, which does not take room from the page). */
+    @Volatile var barRevealsAtEnd = false
+
     override fun onScrolled(tabId: Long, dy: Int, scrollY: Int) {
         if (dy != 0) pool.markStateDirty(tabId)
         if (tabId != _activeTabId.value || settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
         if (split.value != null && splitAllowed.value) return // the panes' bars are always shown
         // The window's density (the page's context is the application's and does not follow the app to another display).
         val density = webViews[tabId]?.let { (it.rootView?.context ?: it.context).resources.displayMetrics.density } ?: 1f
-        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis(), density)?.let {
+        val atEnd = barRevealsAtEnd && dy > 0 && webViews[tabId]?.canScrollVertically(1) == false
+        barScroll.onScroll(dy, scrollY, _barHidden.value, SystemClock.uptimeMillis(), density, atEnd)?.let {
             _barHidden.value = it
             if (it) sampleBackdrop(tabId) else _pageBackdrop.value = null
         }

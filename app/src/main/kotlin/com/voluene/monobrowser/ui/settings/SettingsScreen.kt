@@ -98,7 +98,7 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
     return words.all { haystack.contains(it) }
 }
 
-internal enum class Page { Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
+internal enum class Page { Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
 
 internal const val WEBSITE = "https://monobrowser.vercel.app"
 
@@ -193,6 +193,7 @@ private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit, 
             Page.Exceptions -> ExceptionsPage(manager, back)
             Page.Permissions -> PermissionsPage(manager, back)
             Page.Licenses -> LicensesPage(back)
+            Page.Gestures -> GesturesPage(manager, back)
             Page.BarLayout -> BarLayoutPage(manager, back)
             Page.MenuLayout -> MenuLayoutPage(manager, back)
             Page.StartBackground -> StartBackgroundPage(manager, back)
@@ -432,6 +433,7 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             )
         }
         "uiStyle" -> ChoiceDialog(stringResource(R.string.settings_ui_style), names.uiStyles.toList(), settings.uiStyle, { c -> update { it.copy(uiStyle = c) } }, dismiss)
+        "barStyle" -> ChoiceDialog(stringResource(R.string.settings_bar_style), names.barStyles.toList(), settings.barStyle, { c -> update { it.copy(barStyle = c) } }, dismiss)
         "mode" -> ChoiceDialog(stringResource(R.string.settings_mode), names.modes.toList(), settings.themeMode, { c -> update { it.copy(themeMode = c) } }, dismiss)
         "pageMode" -> ChoiceDialog(stringResource(R.string.settings_page_theme), names.modes.toList(), settings.pageThemeMode, { c -> update { it.copy(pageThemeMode = c) } }, dismiss)
         "customUrl" -> TextInputDialog(

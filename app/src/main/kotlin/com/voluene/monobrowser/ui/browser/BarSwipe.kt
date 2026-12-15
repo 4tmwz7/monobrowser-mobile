@@ -80,6 +80,8 @@ object BarSwipe {
         minFlingDistance: Float,
         commitMin: Float = 0f,
         commitMax: Float = Float.MAX_VALUE,
+        /** Past the last tab a new one opens (the classic gesture); false when the swipe goes to the tab used before instead. */
+        newTabAtEnd: Boolean = true,
     ): Outcome {
         if (width <= 0f || raw == 0f) return Outcome.NONE
         val distance = abs(raw)
@@ -88,7 +90,7 @@ object BarSwipe {
         return if (raw < 0f) {
             when {
                 hasNext -> if (far || flick) Outcome.NEXT else Outcome.NONE
-                far -> Outcome.NEW_TAB
+                far && newTabAtEnd -> Outcome.NEW_TAB
                 else -> Outcome.NONE
             }
         } else {
@@ -120,8 +122,8 @@ object BarSwipe {
      * [side] -1 = the bar is dragged left (from the right comes the next tab, or "new tab" past the last one),
      * 1 = dragged right (the previous tab; before the first tab only the rubber band, nothing comes in), 0 = at rest.
      */
-    fun incoming(side: Int, hasPrevious: Boolean, hasNext: Boolean): Incoming = when {
-        side < 0 -> if (hasNext) Incoming.CARD else Incoming.NEW_TAB
+    fun incoming(side: Int, hasPrevious: Boolean, hasNext: Boolean, newTabAtEnd: Boolean = true): Incoming = when {
+        side < 0 -> if (hasNext) Incoming.CARD else if (newTabAtEnd) Incoming.NEW_TAB else Incoming.NONE
         side > 0 -> if (hasPrevious) Incoming.CARD else Incoming.NONE
         else -> Incoming.NONE
     }
