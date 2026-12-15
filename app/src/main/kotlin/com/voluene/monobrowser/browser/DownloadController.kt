@@ -32,6 +32,8 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             val id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
             if (id < 0) return
+            // Without the notification permission there is no progress service to tell the widget.
+            com.voluene.monobrowser.widget.WidgetUpdates.refresh(core.app, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
             core.scope.launch {
                 val item = withContext(Dispatchers.IO) { runCatching { downloads.item(id) }.getOrNull() } ?: return@launch
                 when (item.status) {
@@ -58,6 +60,8 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     }
 
     fun startDownload(tabId: Long, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        // Asked now: the tab may be closed by the time the permission prompts below are answered.
+        val private = core.tab(tabId)?.isPrivate != false
         when {
             url.startsWith("data:", ignoreCase = true) -> withStoragePermission {
                 core.scope.launch {
@@ -69,7 +73,7 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             UrlUtils.isHttpUrl(url) -> withStoragePermission { withNotificationPermission {
                 val referer = core.webViews[tabId]?.url
                 runCatching {
-                    downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookiesFor(tabId, url), referer)
+                    downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookiesFor(tabId, url), referer, private)
                 }.onSuccess { (_, name) ->
                     core.toast(R.string.download_started, name)
                     com.voluene.monobrowser.download.DownloadProgressService.start(core.app)

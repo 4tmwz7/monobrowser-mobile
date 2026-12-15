@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
+     Every colour and background is a ?attr/wg* of the root theme (Material here, Mono through widget_*_mono*.xml), so
+     the launcher resolves light / dark itself. Do not set colours from code (see WidgetStyle.kt). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:theme="@style/WidgetMaterial"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/wgBackground"
+    android:orientation="vertical"
+    android:padding="8dp">
+    <LinearLayout
+        android:id="@+id/rd_header"
+        android:layout_width="match_parent"
+        android:layout_height="24dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:foreground="?android:attr/selectableItemBackground">
+        <ImageView
+            android:id="@+id/rd_header_icon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:padding="0dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_wd_book"
+            android:tint="?attr/wgFg" />
+        <TextView
+            android:id="@+id/rd_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_reading_title"
+            android:textColor="?attr/wgFg"
+            android:textSize="12sp" android:textStyle="bold"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1" />
+        <TextView
+            android:id="@+id/rd_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="12"
+            android:textColor="?attr/wgMuted"
+            android:textSize="12sp" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/rd_empty"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:text="@string/widget_reading_empty"
+        android:textColor="?attr/wgMuted"
+        android:textSize="12sp"
+        android:visibility="gone"
+        android:paddingTop="8dp" />
+    <LinearLayout
+        android:id="@+id/rd_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/rd_row_1_mono"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="A"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold"
+            android:gravity="center"
+            android:background="?attr/wgChip" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1">
+            <TextView
+                android:id="@+id/rd_row_1_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_article_1"
+                android:textColor="?attr/wgFg"
+                android:textSize="13sp" android:textStyle="bold" />
+            <TextView
+                android:id="@+id/rd_row_1_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_site_1"
+                android:textColor="?attr/wgMuted"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/rd_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/rd_row_2_mono"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="W"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold"
+            android:gravity="center"
+            android:background="?attr/wgChip" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1">
+            <TextView
+                android:id="@+id/rd_row_2_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_article_2"
+                android:textColor="?attr/wgFg"
+                android:textSize="13sp" android:textStyle="bold" />
+            <TextView
+                android:id="@+id/rd_row_2_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_site_2"
+                android:textColor="?attr/wgMuted"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/rd_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="visible"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/rd_row_3_mono"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="N"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold"
+            android:gravity="center"
+            android:background="?attr/wgChip" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1">
+            <TextView
+                android:id="@+id/rd_row_3_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_article_3"
+                android:textColor="?attr/wgFg"
+                android:textSize="13sp" android:textStyle="bold" />
+            <TextView
+                android:id="@+id/rd_row_3_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/widget_sample_site_3"
+                android:textColor="?attr/wgMuted"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/rd_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/rd_row_4_mono"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="·"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold"
+            android:gravity="center"
+            android:background="?attr/wgChip" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1">
+            <TextView
+                android:id="@+id/rd_row_4_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="?attr/wgFg"
+                android:textSize="13sp" android:textStyle="bold" />
+            <TextView
+                android:id="@+id/rd_row_4_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="?attr/wgMuted"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/rd_row_5"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/rd_row_5_mono"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="·"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold"
+            android:gravity="center"
+            android:background="?attr/wgChip" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1">
+            <TextView
+                android:id="@+id/rd_row_5_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="?attr/wgFg"
+                android:textSize="13sp" android:textStyle="bold" />
+            <TextView
+                android:id="@+id/rd_row_5_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="?attr/wgMuted"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -561,10 +561,13 @@ class MainActivity : ComponentActivity(), ActivityHost {
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(android.app.SearchManager.QUERY)
             else -> null
         }
-        when (val request = IncomingIntent.parse(intent.action, intent.dataString, text)) {
+        when (val request = IncomingIntent.parse(intent.action, intent.dataString, text, intent.getStringExtra(IncomingIntent.EXTRA_ID))) {
             is IncomingRequest.Open -> tabManager.openExternalInput(request.input)
             is IncomingRequest.NewTab ->
                 if (request.focusAddress) tabManager.openNewTab(request.isPrivate, focusAddress = true) else tabManager.openNewTab(request.isPrivate)
+            IncomingRequest.ReopenClosed -> if (!tabManager.reopenClosedTab()) tabManager.openNewTab()
+            is IncomingRequest.NewNote, is IncomingRequest.OpenNote, is IncomingRequest.OpenArticle, is IncomingRequest.OpenScreen ->
+                tabManager.requestOpen(request) // home screen widgets: the browser screen shows the note / article / list
             IncomingRequest.None -> Unit
         }
     }

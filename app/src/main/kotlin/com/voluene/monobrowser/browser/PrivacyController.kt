@@ -73,6 +73,8 @@ internal class PrivacyController(
         monoApp.persistScope.launch {
             runCatching { HistoryDb(app).use { it.clear() } }
             runCatching { icons.clear() }
+            // On this lane, which an Exit drains before the process ends.
+            com.voluene.monobrowser.widget.WidgetUpdates.renderNow(app, com.voluene.monobrowser.widget.WidgetKind.TILES)
         }
     }
 

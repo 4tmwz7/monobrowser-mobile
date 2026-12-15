@@ -39,9 +39,16 @@ class DownloadRepository(context: Context) {
     private val manager = this.context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
     private val idsFile = File(this.context.filesDir, "downloads.json")
     private val cacheKey = idsFile.absolutePath
+    private val privateFile = File(this.context.filesDir, "downloads-private.json")
 
-    /** Enqueues an http(s) download; returns (id, file name). */
-    fun enqueue(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookie: String?, referer: String?): Pair<Long, String> {
+    /**
+     * Enqueues an http(s) download; returns (id, file name). [private] (started in a private tab) keeps it out of the home
+     * screen widget; it is still listed on the Downloads screen, where it can be followed, opened and cancelled.
+     */
+    fun enqueue(
+        url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookie: String?, referer: String?,
+        private: Boolean = false,
+    ): Pair<Long, String> {
         val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(fileName)
@@ -57,6 +64,7 @@ class DownloadRepository(context: Context) {
         if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
         if (!referer.isNullOrBlank()) request.addRequestHeader("Referer", referer)
         val id = (manager ?: throw IllegalStateException("DownloadManager unavailable")).enqueue(request)
+        if (private) markPrivate(id) // before it is listed: the widget never sees it unmarked
         writeIds(listOf(id) + readIds())
         return id to fileName
     }
@@ -91,6 +99,16 @@ class DownloadRepository(context: Context) {
     }
 
     fun items(): List<DownloadItem> = queryIds(readIds())
+
+    /** Downloads started in private tabs (kept across restarts, like the list itself). */
+    fun privateIds(): Set<Long> = synchronized(cacheLock) {
+        runCatching { Json.decodeFromString(ListSerializer(Long.serializer()), privateFile.readText()) }.getOrDefault(emptyList()).toSet()
+    }
+
+    private fun markPrivate(id: Long) = synchronized(cacheLock) {
+        val ids = (listOf(id) + privateIds()).distinct().take(MAX_IDS)
+        runCatching { writeTextAtomically(privateFile, Json.encodeToString(ListSerializer(Long.serializer()), ids)) }
+    }
 
     /** Looks up a single tracked download without querying unrelated history entries. */
     fun item(id: Long): DownloadItem? = if (id in readIds()) queryIds(listOf(id)).firstOrNull() else null
@@ -204,8 +222,9 @@ class DownloadRepository(context: Context) {
     }
 
     private fun writeIds(ids: List<Long>) = synchronized(cacheLock) {
-        val trimmed = ids.distinct().take(200)
+        val trimmed = ids.distinct().take(MAX_IDS)
         val ok = runCatching { writeTextAtomically(idsFile, Json.encodeToString(ListSerializer(Long.serializer()), trimmed)) }.isSuccess
+        com.voluene.monobrowser.widget.WidgetUpdates.refresh(context, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
         if (ok) {
             idsCaches[cacheKey] = IdsCache(idsFile.lastModified(), idsFile.length(), trimmed, nextVersion++)
         } else {
@@ -214,6 +233,7 @@ class DownloadRepository(context: Context) {
     }
 
     private companion object {
+        const val MAX_IDS = 200
         class IdsCache(val mtime: Long, val length: Long, val ids: List<Long>, val version: Long)
         val cacheLock = Any()
         val idsCaches = HashMap<String, IdsCache>()

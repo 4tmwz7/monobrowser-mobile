@@ -30,7 +30,9 @@ class MonoApp : Application() {
     /** [updater] if already initialized (avoids constructing UpdateManager before first frame). */
     val updaterIfStarted: UpdateManager? get() = if (updaterLazy.isInitialized()) updater else null
 
-    private val readAloudLazy = lazy { com.voluene.monobrowser.reader.ReadAloud(this) }
+    private val readAloudLazy = lazy {
+        com.voluene.monobrowser.reader.ReadAloud(this).also { com.voluene.monobrowser.widget.WidgetUpdates.watchReadAloud(this, it.state) }
+    }
 
     /** Read aloud: process-wide, so reading continues after reader view closes (see ReadAloudService). */
     val readAloud: com.voluene.monobrowser.reader.ReadAloud by readAloudLazy
@@ -214,7 +216,11 @@ class MonoApp : Application() {
                 exiting = false
                 return@launch
             }
-            if (readAloudLazy.isInitialized()) runCatching { readAloud.stop() }
+            if (readAloudLazy.isInitialized()) {
+                runCatching { readAloud.stop() }
+                // Now: the watcher's delayed refresh would not run before the kill below.
+                com.voluene.monobrowser.widget.WidgetUpdates.renderNow(this@MonoApp, com.voluene.monobrowser.widget.WidgetKind.READ_ALOUD)
+            }
             runCatching { stopService(Intent(this@MonoApp, ReadAloudService::class.java)) }
             runCatching { stopService(Intent(this@MonoApp, WebMediaService::class.java)) }
             runCatching { stopService(Intent(this@MonoApp, ExitWatchService::class.java)) }

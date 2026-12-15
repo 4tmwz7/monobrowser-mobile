@@ -48,6 +48,7 @@ class ExitWatchService : Service() {
         if (plan.history) app.persistScope.launch {
             runCatching { com.voluene.monobrowser.data.HistoryDb(app).use { it.clear() } }
             runCatching { com.voluene.monobrowser.browser.FaviconStore(java.io.File(app.filesDir, "favicons")).clear() }
+            com.voluene.monobrowser.widget.WidgetUpdates.renderNow(app, com.voluene.monobrowser.widget.WidgetKind.TILES)
         }
         if (plan.tabs) {
             val store = com.voluene.monobrowser.data.SessionStore(app.filesDir)

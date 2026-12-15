@@ -132,6 +132,12 @@ class NotesRepository(
         return id
     }
 
+    /**
+     * The id of a new note that does not exist yet: the first [save] creates its file and list entry, so a note that is
+     * opened and left empty leaves nothing behind.
+     */
+    fun draftId(): String = store.newId()
+
     fun read(id: String): String = synchronized(lock) { pending[id] } ?: store.read(id).orEmpty()
 
     /** Updates the list immediately; the file follows after the debounce. */

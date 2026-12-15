@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wm_bg">#2B2930</color>
+    <color name="wm_fg">#E6E0E9</color>
+    <color name="wm_muted">#CAC4D0</color>
+    <color name="wm_chip">#4A4458</color>
+    <color name="wm_accent">#D0BCFF</color>
+    <color name="wm_on_accent">#381E72</color>
+    <color name="wo_bg">#000000</color>
+    <color name="wo_fg">#FFFFFF</color>
+    <color name="wo_muted">#AAAAAA</color>
+    <color name="wo_accent">#FFFFFF</color>
+    <color name="wo_on_accent">#000000</color>
+</resources>

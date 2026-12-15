@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wm_bg">@android:color/system_neutral1_800</color>
+    <color name="wm_fg">@android:color/system_neutral1_100</color>
+    <color name="wm_muted">@android:color/system_neutral2_200</color>
+    <color name="wm_chip">@android:color/system_accent2_700</color>
+    <color name="wm_accent">@android:color/system_accent1_200</color>
+    <color name="wm_on_accent">@android:color/system_accent1_800</color>
+</resources>

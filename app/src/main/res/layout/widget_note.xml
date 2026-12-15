@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget layout. Only classes launchers whitelist for RemoteViews are used (no plain <View>).
+     Every colour and background is a ?attr/wg* of the root theme (Material here, Mono through widget_*_mono*.xml), so
+     the launcher resolves light / dark itself. Do not set colours from code (see WidgetStyle.kt). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:theme="@style/WidgetMaterial"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/wgBackground"
+    android:orientation="vertical"
+    android:padding="10dp">
+    <LinearLayout
+        android:id="@+id/nt_header"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:foreground="?android:attr/selectableItemBackground">
+        <ImageView
+            android:id="@+id/nt_header_icon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:padding="0dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_wd_note"
+            android:tint="?attr/wgFg" />
+        <TextView
+            android:id="@+id/nt_title_bar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_note_title"
+            android:textColor="?attr/wgFg"
+            android:textSize="12sp" android:textStyle="bold"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1" />
+        <LinearLayout
+            android:id="@+id/nt_new"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?attr/wgButton"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:contentDescription="@string/widget_note_new"
+            android:foreground="?android:attr/selectableItemBackground">
+            <ImageView
+                android:id="@+id/nt_new_icon"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:padding="0dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_wd_plus"
+                android:tint="?attr/wgOnAccent" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/nt_body"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:gravity="top"
+        android:orientation="vertical"
+        android:layout_weight="1"
+        android:foreground="?android:attr/selectableItemBackground">
+        <TextView
+            android:id="@+id/nt_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="@string/widget_sample_note_title"
+            android:textColor="?attr/wgFg"
+            android:textSize="13sp" android:textStyle="bold" />
+        <TextView
+            android:id="@+id/nt_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="5"
+            android:text="@string/widget_sample_note_body"
+            android:textColor="?attr/wgFg"
+            android:textSize="11.5sp"
+            android:layout_marginTop="3dp" />
+        <TextView
+            android:id="@+id/nt_tags"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="#todo"
+            android:textColor="?attr/wgMuted"
+            android:textSize="11sp" android:textStyle="bold"
+            android:layout_marginTop="3dp" />
+        <TextView
+            android:id="@+id/nt_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="4"
+            android:text="@string/widget_note_empty"
+            android:textColor="?attr/wgMuted"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
+    <TextView
+        android:id="@+id/nt_edited"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="?attr/wgMuted"
+        android:textSize="10sp" />
+</LinearLayout>

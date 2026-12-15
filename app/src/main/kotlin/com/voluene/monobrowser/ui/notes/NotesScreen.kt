@@ -65,7 +65,8 @@ import java.util.Date
 
 /**
  * Notes: a list of Markdown notes and an editor with an Edit / Preview toggle. [initialId] opens that note
- * straight away (a freshly created one). Edits are saved as you type; a note left blank is discarded.
+ * straight away (an existing one, or a draft id). Edits are saved as you type; a note left blank is discarded. A new
+ * [request] while the screen is open switches to its [initialId] (null = the list).
  */
 @Composable
 fun NotesScreen(
@@ -73,22 +74,38 @@ fun NotesScreen(
     initialId: String?,
     onOpenUrl: (String) -> Unit,
     onClose: () -> Unit,
+    request: Int = 0,
 ) {
     var openId by remember { mutableStateOf(initialId) }
-    DisposableEffect(repository) { onDispose { repository.flush() } }
+    var handled by remember { mutableStateOf(request) }
+    fun leave(note: String) {
+        repository.flush()
+        repository.discardIfBlank(note)
+    }
+    LaunchedEffect(request) {
+        if (request != handled) {
+            handled = request
+            openId?.takeIf { it != initialId }?.let(::leave)
+            openId = initialId
+        }
+    }
+    // Also when the screen is replaced (another widget, a shortcut) rather than left with Back.
+    DisposableEffect(repository) {
+        onDispose {
+            repository.flush()
+            openId?.let(repository::discardIfBlank)
+        }
+    }
     val id = openId
     // The list stays underneath the editor, so a predictive back gesture reveals it.
     NotesList(
         repository = repository,
         onOpen = { openId = it },
-        onNew = { openId = repository.create() },
+        onNew = { openId = repository.draftId() },
         onClose = onClose,
     )
     val back: () -> Unit = {
-        id?.let { open ->
-            repository.flush()
-            repository.discardIfBlank(open)
-        }
+        id?.let(::leave)
         openId = null
     }
     com.voluene.monobrowser.ui.common.PushedPage(id, onBack = back) { shown ->
