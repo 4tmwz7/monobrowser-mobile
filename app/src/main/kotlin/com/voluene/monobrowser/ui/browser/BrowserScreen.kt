@@ -1829,6 +1829,9 @@ fun BrowserScreen(manager: TabManager) {
                 request = notesRequest,
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
+                host = manager.host,
+                // The page the notes were opened over (never a private tab's), for "Insert link to this page".
+                currentPage = tab.takeIf { !it.isPrivate && UrlUtils.isHttpUrl(it.url) }?.let { it.title to it.url },
             )
             Overlay.Reader -> readerArticle?.let { article ->
                 // One player for the whole app: reading goes on after the reader closes (media notification, Now Bar,

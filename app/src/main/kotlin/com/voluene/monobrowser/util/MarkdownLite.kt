@@ -11,10 +11,14 @@ data class MdSpan(
     enum class Kind { TEXT, CODE, LINK }
 }
 
+/** A `- [ ]` / `- [x]` list item: [line] is its 0-based line in the source (see MarkdownEditing.toggleTask). */
+data class MdTask(val checked: Boolean, val line: Int)
+
 sealed interface MdBlock {
     data class Heading(val level: Int, val spans: List<MdSpan>) : MdBlock
     data class Paragraph(val spans: List<MdSpan>) : MdBlock
-    data class Bullets(val items: List<List<MdSpan>>) : MdBlock
+    /** [tasks] is empty for a plain list, otherwise parallel to [items] (null = an ordinary item among the tasks). */
+    data class Bullets(val items: List<List<MdSpan>>, val tasks: List<MdTask?> = emptyList()) : MdBlock
     data class Numbered(val items: List<List<MdSpan>>) : MdBlock
     data class Quote(val spans: List<MdSpan>) : MdBlock
     data class Code(val text: String) : MdBlock
@@ -41,6 +45,7 @@ object MarkdownLite {
     private val HEADING = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
     private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
     private val BULLET = Regex("^\\s*[-*+]\\s+(.*)$")
+    private val TASK_ITEM = Regex("^\\[([ xX])\\]\\s+(.*)$")
     private val NUMBERED = Regex("^\\s*\\d+[.)]\\s+(.*)$")
     private val CONTINUATION = Regex("^\\s{2,}\\S")
     private val QUOTE = Regex("^\\s*>\\s?(.*)$")
@@ -128,6 +133,7 @@ object MarkdownLite {
         var paragraph = ArrayList<String>()
         var listOrdered = false
         var list: ArrayList<String>? = null
+        var listTasks = ArrayList<MdTask?>()
         var quote = ArrayList<String>()
 
         fun flushParagraph() {
@@ -137,9 +143,13 @@ object MarkdownLite {
         fun flushList() {
             list?.let { items ->
                 val parsed = items.map(::parseInline)
-                out.add(if (listOrdered) MdBlock.Numbered(parsed) else MdBlock.Bullets(parsed))
+                out.add(
+                    if (listOrdered) MdBlock.Numbered(parsed)
+                    else MdBlock.Bullets(parsed, if (listTasks.any { it != null }) listTasks.toList() else emptyList()),
+                )
             }
             list = null
+            listTasks = ArrayList()
         }
         fun flushQuote() {
             if (quote.isNotEmpty()) out.add(MdBlock.Quote(parseInline(quote.joinToString(" "))))
@@ -176,7 +186,15 @@ object MarkdownLite {
                 val ordered = bullet == null
                 if (list != null && listOrdered != ordered) flushList()
                 if (list == null) { list = ArrayList(); listOrdered = ordered }
-                list!!.add((bullet ?: numbered)!!.groupValues[1])
+                val content = (bullet ?: numbered)!!.groupValues[1]
+                val task = if (bullet != null) TASK_ITEM.find(content) else null
+                if (task != null) {
+                    list!!.add(task.groupValues[2])
+                    listTasks.add(MdTask(task.groupValues[1] != " ", i))
+                } else {
+                    list!!.add(content)
+                    listTasks.add(null)
+                }
                 i++
                 continue
             }

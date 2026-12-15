@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notes editor: formatting toolbar -->
+    <string name="notes_fmt_bold">Pogrubienie</string>
+    <string name="notes_fmt_italic">Kursywa</string>
+    <string name="notes_fmt_heading">Nagłówek (dotknij, by zmienić rozmiar)</string>
+    <string name="notes_fmt_bullets">Lista punktowana</string>
+    <string name="notes_fmt_numbered">Lista numerowana</string>
+    <string name="notes_fmt_task">Lista zadań</string>
+    <string name="notes_fmt_quote">Cytat</string>
+    <string name="notes_fmt_code">Kod</string>
+    <string name="notes_fmt_link">Link</string>
+    <string name="notes_fmt_tag">Tag</string>
+    <string name="notes_undo">Cofnij</string>
+    <string name="notes_redo">Ponów</string>
+    <string name="notes_link_title">Wstaw link</string>
+    <string name="notes_link_text">Tekst do wyświetlenia</string>
+    <string name="notes_link_url">Adres (https://…)</string>
+    <string name="notes_link_insert">Wstaw</string>
+    <string name="notes_link_from_clipboard">Adres ze schowka</string>
+    <string name="notes_more">Więcej</string>
+    <string name="notes_insert_page">Wstaw link do tej strony</string>
+    <!-- Find in note -->
+    <string name="notes_find">Szukaj w notatce</string>
+    <string name="notes_find_hint">Szukaj…</string>
+    <string name="notes_find_count">%1$d z %2$d</string>
+    <string name="notes_find_none">Brak wyników</string>
+    <!-- Footer -->
+    <string name="notes_word_count">Słowa: %1$d</string>
+    <string name="notes_saved_at">Zapisano %1$s</string>
+    <!-- Export / import -->
+    <string name="notes_export">Eksportuj…</string>
+    <string name="notes_export_title">Eksportuj notatkę</string>
+    <string name="notes_export_md">Markdown (.md)</string>
+    <string name="notes_export_txt">Zwykły tekst (.txt)</string>
+    <string name="notes_export_html">Strona WWW (.html)</string>
+    <string name="notes_export_pdf">PDF (okno drukowania)</string>
+    <string name="notes_export_done">Plik zapisany</string>
+    <string name="notes_export_failed">Nie udało się zapisać pliku</string>
+    <string name="notes_pdf_unavailable">Drukowanie jest niedostępne</string>
+    <string name="notes_export_all">Eksportuj wszystkie notatki (.zip)</string>
+    <string name="notes_export_all_done">Wyeksportowano notatek: %1$d</string>
+    <string name="notes_export_all_empty">Brak notatek do wyeksportowania</string>
+    <string name="notes_import">Importuj notatki…</string>
+    <string name="notes_import_done">Zaimportowano notatek: %1$d, pominięto: %2$d</string>
+    <string name="notes_import_too_big">Archiwum lub wybrane pliki są za duże. Nic nie zaimportowano.</string>
+    <string name="notes_import_lossy">Pliki w innym kodowaniu niż UTF-8: %1$d (część znaków zamieniono)</string>
+    <string name="notes_import_failed">Nie udało się nic zaimportować</string>
+    <!-- List -->
+    <string name="notes_sort">Sortuj notatki</string>
+    <string name="notes_sort_modified">Ostatnio edytowane</string>
+    <string name="notes_sort_created">Data utworzenia</string>
+    <string name="notes_sort_name">Nazwa</string>
+    <string name="notes_pin">Przypnij notatkę</string>
+    <string name="notes_unpin">Odepnij notatkę</string>
+    <string name="notes_deleted">Notatka usunięta</string>
+    <string name="notes_delete_short">Usuń</string>
+</resources>
