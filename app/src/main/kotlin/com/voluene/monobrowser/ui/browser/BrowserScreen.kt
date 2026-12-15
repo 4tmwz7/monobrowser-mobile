@@ -547,7 +547,11 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.EXIT to MenuTile(R.string.menu_exit, MenuIcons.Exit) { manager.host?.exitApp() },
             // Print / PDF: "/drukuj" or "/print" in the address bar.
         )
-        MenuLayout.visible(settings.menuOrder, settings.menuHidden).mapNotNull { all[it] }
+        // Every entry that exists now, in the stored order: the grid shows the visible ones, the in-place editor also the hidden.
+        val hidden = MenuLayout.hidden(settings.menuHidden)
+        MenuLayout.order(settings.menuOrder).mapNotNull { id ->
+            all[id]?.copy(id = id, size = MenuLayout.size(settings.menuTileSizes, id), hidden = id in hidden)
+        }
     }
     val menuInfo: @Composable () -> List<MenuInfo> = { buildList {
         when {
@@ -1479,7 +1483,7 @@ fun BrowserScreen(manager: TabManager) {
                 },
             ) else null
             BrowserMenuGrid(
-                menuTiles(), menuInfo(), onDismiss = { overlay = Overlay.None }, zoom = menuZoom,
+                menuTiles(), menuInfo(), onDismiss = { overlay = Overlay.None }, zoom = menuZoom, onUpdateSettings = manager::updateSettings,
                 anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_END else SheetAnchor.BOTTOM,
                 // The ⋮ button sits at the end of the centred bar row (the split's right pane bar spans the window).
                 endInsetDp = if (splitActive) 0 else window.barSideInsetDp,

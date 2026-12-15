@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_edit">Edytuj menu</string>
+    <string name="menu_edit_hint">Przytrzymaj i przeciągnij, aby zmienić kolejność; dotknij, aby zmienić rozmiar.</string>
+    <string name="menu_edit_done">Gotowe</string>
+    <string name="menu_edit_hidden">Ukryte</string>
+    <string name="menu_edit_hidden_empty">Tu czekają ukryte pozycje. Dotknij jednej, aby ją przywrócić.</string>
+    <string name="menu_edit_hide">Ukryj</string>
+    <string name="menu_edit_show">Pokaż</string>
+    <string name="menu_edit_resize">Zmień rozmiar</string>
+    <string name="menu_edit_move_earlier">Przesuń wcześniej</string>
+    <string name="menu_edit_move_later">Przesuń później</string>
+    <string name="menu_tile_size_small">Mały</string>
+    <string name="menu_tile_size_normal">Normalny</string>
+    <string name="menu_tile_size_wide">Szeroki</string>
+    <string name="menu_tile_size_label">Rozmiar: %1$s</string>
+    <string name="settings_menu_layout_sizes_hint">Dotknij rozmiaru, aby go zmienić: normalny, szeroki, mały. Menu można też edytować na miejscu: przytrzymaj kafelek w menu.</string>
+</resources>

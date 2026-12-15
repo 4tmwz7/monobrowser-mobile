@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_edit">Edit menu</string>
+    <string name="menu_edit_hint">Hold and drag to reorder, tap to change the size.</string>
+    <string name="menu_edit_done">Done</string>
+    <string name="menu_edit_hidden">Hidden</string>
+    <string name="menu_edit_hidden_empty">Hidden entries wait here. Tap one to bring it back.</string>
+    <string name="menu_edit_hide">Hide</string>
+    <string name="menu_edit_show">Show</string>
+    <string name="menu_edit_resize">Change size</string>
+    <string name="menu_edit_move_earlier">Move earlier</string>
+    <string name="menu_edit_move_later">Move later</string>
+    <string name="menu_tile_size_small">Small</string>
+    <string name="menu_tile_size_normal">Normal</string>
+    <string name="menu_tile_size_wide">Wide</string>
+    <string name="menu_tile_size_label">Size: %1$s</string>
+    <string name="settings_menu_layout_sizes_hint">Tap a size to cycle it: normal, wide, small. You can also edit the menu in place: hold a tile in the menu.</string>
+</resources>

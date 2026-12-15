@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,8 @@ data class EditorEntry(
     val locked: Boolean = false,
     /** The row has up / down buttons (disabled rows of a list that only orders its enabled part have none). */
     val movable: Boolean = true,
+    /** A short button between the label and the move buttons (the tile size of a menu entry); null = none. */
+    val sideLabel: String? = null,
 )
 
 /**
@@ -51,6 +56,8 @@ fun OrderedListEditor(
     onMove: (id: String, delta: Int) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Tap on an entry's [EditorEntry.sideLabel] button. */
+    onSideClick: (String) -> Unit = {},
     header: @Composable () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -72,6 +79,7 @@ fun OrderedListEditor(
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp, end = 8.dp),
                     )
                 }
+                if (entry.sideLabel != null) SideButton(entry.sideLabel) { onSideClick(entry.id) }
                 if (entry.movable) {
                     MoveButton(Icons.Filled.KeyboardArrowUp, stringResource(R.string.editor_move_up), entries.getOrNull(index - 1)?.movable == true) { onMove(entry.id, -1) }
                     MoveButton(Icons.Filled.KeyboardArrowDown, stringResource(R.string.editor_move_down), entries.getOrNull(index + 1)?.movable == true) { onMove(entry.id, 1) }
@@ -81,6 +89,19 @@ fun OrderedListEditor(
         }
         Box(Modifier.padding(16.dp)) { MonoButton(stringResource(R.string.editor_restore_defaults), onReset, Modifier.fillMaxWidth()) }
     }
+}
+
+@Composable
+private fun SideButton(label: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val tokens = com.voluene.monobrowser.ui.theme.LocalUiTokens.current
+    val shape = com.voluene.monobrowser.ui.theme.MonoShape.medium
+    Box(
+        Modifier.padding(horizontal = 2.dp).heightIn(min = 44.dp).widthIn(min = 56.dp)
+            .then(if (tokens.dividers) Modifier.border(1.dp, scheme.outline, shape) else Modifier.clip(shape).background(tokens.secondaryFill(scheme), shape))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = scheme.onBackground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
