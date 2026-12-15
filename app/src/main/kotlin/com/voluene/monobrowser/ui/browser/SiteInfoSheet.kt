@@ -69,6 +69,9 @@ fun SiteInfoSheet(
     onClearIdentity: () -> Unit = {},
     /** Fingerprint randomization for this site on / off. */
     onToggleFingerprint: () -> Unit = {},
+    /** Elements the user removed on this site (picker rules in "My rules"); the section is hidden when there are none. */
+    removedElements: List<com.voluene.monobrowser.elementpicker.RemovedElement> = emptyList(),
+    onRestoreElement: (com.voluene.monobrowser.elementpicker.RemovedElement) -> Unit = {},
     /** The cost of this page (estimates); null hides the section. Asked again while the sheet is open. */
     costPanel: (() -> com.voluene.monobrowser.cost.SiteCostPanel)? = null,
     /** Wide windows with the toolbar at the top: hangs from the bar (under the lock icon) instead of the bottom edge. */
@@ -155,6 +158,23 @@ fun SiteInfoSheet(
                 }
                 if (info.fingerprintAvailable) {
                     ToggleRow(stringResource(R.string.site_fingerprint), stringResource(R.string.site_fingerprint_hint), info.fingerprintActive, true, onToggleFingerprint)
+                }
+
+                if (removedElements.isNotEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
+                    Text(
+                        stringResource(R.string.site_removed_title, removedElements.size).uppercase(), color = fg.copy(alpha = 0.6f),
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp,
+                    )
+                    removedElements.forEach { element ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                element.selector, color = fg, fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            )
+                            MonoButton(stringResource(R.string.site_removed_restore), { onRestoreElement(element) })
+                        }
+                    }
                 }
 
                 if (costPanel != null) {

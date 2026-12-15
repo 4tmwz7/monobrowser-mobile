@@ -339,6 +339,28 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val highlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.data
     val privateHighlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.privateData
 
+    // --- Remove element (see ElementPickerController) ---
+
+    private val elementPicker = ElementPickerController(core, adBlocker)
+    val elementPickerUi: StateFlow<ElementPickerUi?> = elementPicker.ui
+
+    /** Changes whenever a removed-element rule is added or taken back (site information reloads its list). */
+    val removedElementsVersion: StateFlow<Int> = elementPicker.rulesVersion
+
+    /** The WebView can run the picker (a message listener and document-start scripts). */
+    val elementPickerSupported: Boolean get() = elementPicker.supported
+    fun startElementPicker(tabId: Long) = elementPicker.start(tabId)
+    fun cancelElementPicker() = elementPicker.cancel()
+    fun elementPickerWider() = elementPicker.wider()
+    fun elementPickerNarrower() = elementPicker.narrower()
+    fun elementPickerPreview() = elementPicker.togglePreview()
+    fun elementPickerRemove() = elementPicker.remove()
+
+    /** The elements the user removed on the site of [pageHost] (their rules in "My rules"). */
+    suspend fun removedElements(pageHost: String?): List<com.voluene.monobrowser.elementpicker.RemovedElement> = elementPicker.removedFor(pageHost)
+
+    fun restoreElement(tabId: Long, element: com.voluene.monobrowser.elementpicker.RemovedElement) = elementPicker.restore(tabId, element)
+
     fun highlightSelection(tabId: Long, withNote: Boolean = false) = highlightControl.highlightSelection(tabId, withNote)
     fun openHighlightList(tabId: Long) = highlightControl.openList(tabId)
     fun openHighlightMenu(tabId: Long, id: String) = highlightControl.openMenu(tabId, id)
@@ -936,6 +958,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Drops what a tab's page left behind (zoom tracking, warning pages, HTTPS-Only state). */
     private fun forgetPageState(id: Long) {
         highlightControl.forgetTab(id)
+        elementPicker.forgetTab(id)
         zoomControl.forgetTab(id)
         media.forgetMute(id)
         loadGuard.forgetTab(id)
@@ -1263,6 +1286,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onRendererGone(tabId: Long, didCrash: Boolean) {
         val webView = webViews.remove(tabId) ?: return
         android.util.Log.w(TAG, "renderer of tab $tabId gone (crash=$didCrash)")
+        elementPicker.forgetTab(tabId)
         media.onRendererGone(tabId)
         cancelDialogsOf(tabId)
         _loadProgress.update { it - tabId }
@@ -1306,6 +1330,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         override fun wire(tab: Tab, webView: MonoWebView, pageContext: PageThemeContext) = wireWebView(tab, webView)
 
         override fun releasing(id: Long) {
+            elementPicker.forgetTab(id) // the WebView goes (sleep, rebuilt for a new window / profile): the page script goes with it
             media.clearTab(id)
             zoomControl.forgetPinch(id)
             cancelDialogsOf(id)
@@ -1341,13 +1366,15 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             startDownload(tab.id, url, userAgent, contentDisposition, mimeType)
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
-        webView.setOnLongClickListener { pageMenus.handleLongPress(tab.id, webView) }
-        webView.onSecondaryClick = { pageMenus.handleMouseSecondary(tab.id, webView) }
+        webView.setOnLongClickListener { webView.pickerLocked || pageMenus.handleLongPress(tab.id, webView) }
+        webView.onSecondaryClick = { if (!webView.pickerLocked) pageMenus.handleMouseSecondary(tab.id, webView) }
         webView.onDropPermissions = { host?.requestDropPermissions(it) }
         webView.acceptsDrops = { privateSession.pageAcceptsDrop(tab.id) }
+        // The picker's document-start script goes in before the page menu's: its listeners are the first on the page.
+        elementPicker.wire(tab, webView)
         // The page's real context menu (links, pictures, text, the page); the Glance preview keeps the native hit test.
         if (_glance.value?.id != tab.id) pageMenus.installBridge(tab.id, webView)
-        webView.onMiddleClick = { pageMenus.handleMouseLink(tab.id, webView, background = true) }
+        webView.onMiddleClick = { if (!webView.pickerLocked) pageMenus.handleMouseLink(tab.id, webView, background = true) }
         // A touch or click in a pane of a split focuses it (the active tab is always the focused pane's).
         webView.onTouchDown = { if (tab.id != _activeTabId.value && tab.id in visibleTabIds) activate(tab.id) }
         webView.onWheelZoom = { up ->
@@ -1645,6 +1672,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onPageStarted(tabId: Long, url: String) {
         pool.restoring.remove(tabId) // a load that started on its own wins over a saved state still being read
         pool.markStateDirty(tabId)
+        elementPicker.onPageStarted(tabId) // a new document (also a reload of the same URL): what was picked is gone
         appearance.applyPageTheme(tabId, url)
         if (errorUrls[tabId] != url) errorUrls.remove(tabId)
         pendingBlocked[tabId]?.set(0) // counts of the previous page
@@ -1678,6 +1706,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.onPageFinished(tabId, url)
         reading.probeReader(tabId, url)
         highlightControl.onPageFinished(tabId, url)
+        elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
         schedulePersist()
@@ -1687,6 +1716,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         pool.markStateDirty(tabId)
         loadGuard.onHistoryUpdated(tabId, url)
         highlightControl.onHistoryUpdated(tabId, url)
+        elementPicker.onNavigated(tabId, url)
     }
 
     override fun onNavState(tabId: Long, url: String?, canGoBack: Boolean, canGoForward: Boolean) {

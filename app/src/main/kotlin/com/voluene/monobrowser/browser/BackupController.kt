@@ -185,7 +185,7 @@ internal class BackupController(
                 notesRepo.applySynced(next.filterValues { it.isNotBlank() })
             }
             c.adblockUserRules?.let { theirs ->
-                blocker.writeUserRules(if (replace) theirs else codec.mergeRules(blocker.readUserRules(), theirs))
+                blocker.updateUserRules { ours -> if (replace) theirs else codec.mergeRules(ours, theirs) }
             }
         }
     }
