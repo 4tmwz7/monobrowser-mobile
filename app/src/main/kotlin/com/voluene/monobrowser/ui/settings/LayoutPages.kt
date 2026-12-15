@@ -174,7 +174,11 @@ internal fun MenuLayoutPage(manager: TabManager, onBack: () -> Unit) {
     val settings by manager.settings.collectAsState()
     val hidden = MenuLayout.hidden(settings.menuHidden)
     val entries = MenuLayout.order(settings.menuOrder).map {
-        EditorEntry(it.name, menuItemLabel(it), enabled = it !in hidden, locked = it.mandatory, sideLabel = menuTileSizeLabel(MenuLayout.size(settings.menuTileSizes, it)))
+        val sizeName = menuTileSizeLabel(MenuLayout.size(settings.menuTileSizes, it))
+        EditorEntry(
+            it.name, menuItemLabel(it), enabled = it !in hidden, locked = it.mandatory, sideLabel = sizeName,
+            sideDescription = stringResource(R.string.menu_tile_size_label, sizeName),
+        )
     }
     ScreenScaffold(stringResource(R.string.settings_menu_layout), onBack) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {

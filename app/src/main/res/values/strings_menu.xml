@@ -6,6 +6,7 @@
     <string name="menu_edit_hidden">Hidden</string>
     <string name="menu_edit_hidden_empty">Hidden entries wait here. Tap one to bring it back.</string>
     <string name="menu_edit_hide">Hide</string>
+    <string name="menu_edit_hide_tile">Hide %1$s</string>
     <string name="menu_edit_show">Show</string>
     <string name="menu_edit_resize">Change size</string>
     <string name="menu_edit_move_earlier">Move earlier</string>

@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +44,8 @@ data class EditorEntry(
     val movable: Boolean = true,
     /** A short button between the label and the move buttons (the tile size of a menu entry); null = none. */
     val sideLabel: String? = null,
+    /** What a screen reader says for the side button (it gets [sideLabel] alone otherwise). */
+    val sideDescription: String? = null,
 )
 
 /**
@@ -79,7 +83,7 @@ fun OrderedListEditor(
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp, end = 8.dp),
                     )
                 }
-                if (entry.sideLabel != null) SideButton(entry.sideLabel) { onSideClick(entry.id) }
+                if (entry.sideLabel != null) SideButton(entry.sideLabel, entry.sideDescription) { onSideClick(entry.id) }
                 if (entry.movable) {
                     MoveButton(Icons.Filled.KeyboardArrowUp, stringResource(R.string.editor_move_up), entries.getOrNull(index - 1)?.movable == true) { onMove(entry.id, -1) }
                     MoveButton(Icons.Filled.KeyboardArrowDown, stringResource(R.string.editor_move_down), entries.getOrNull(index + 1)?.movable == true) { onMove(entry.id, 1) }
@@ -92,14 +96,15 @@ fun OrderedListEditor(
 }
 
 @Composable
-private fun SideButton(label: String, onClick: () -> Unit) {
+private fun SideButton(label: String, description: String?, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val tokens = com.voluene.monobrowser.ui.theme.LocalUiTokens.current
     val shape = com.voluene.monobrowser.ui.theme.MonoShape.medium
     Box(
         Modifier.padding(horizontal = 2.dp).heightIn(min = 44.dp).widthIn(min = 56.dp)
             .then(if (tokens.dividers) Modifier.border(1.dp, scheme.outline, shape) else Modifier.clip(shape).background(tokens.secondaryFill(scheme), shape))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick).padding(horizontal = 8.dp)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = scheme.onBackground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }

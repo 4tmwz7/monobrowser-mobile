@@ -6,6 +6,7 @@
     <string name="menu_edit_hidden">Ukryte</string>
     <string name="menu_edit_hidden_empty">Tu czekają ukryte pozycje. Dotknij jednej, aby ją przywrócić.</string>
     <string name="menu_edit_hide">Ukryj</string>
+    <string name="menu_edit_hide_tile">Ukryj %1$s</string>
     <string name="menu_edit_show">Pokaż</string>
     <string name="menu_edit_resize">Zmień rozmiar</string>
     <string name="menu_edit_move_earlier">Przesuń wcześniej</string>
