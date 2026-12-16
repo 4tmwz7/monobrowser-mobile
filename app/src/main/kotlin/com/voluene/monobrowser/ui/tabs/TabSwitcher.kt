@@ -23,7 +23,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import com.voluene.monobrowser.ui.browser.BrowserMenu
 import com.voluene.monobrowser.ui.browser.MenuEntry
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -439,14 +440,14 @@ internal fun tabMatches(tab: Tab, query: String): Boolean = tabMatchesWords(tab,
 internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, confirmFirst: Boolean = false, content: @Composable () -> Unit) {
     val confirm by rememberUpdatedState(confirmFirst)
     val scheme = MaterialTheme.colorScheme
-    val offset = remember { Animatable(0f) }
+    var offsetPx by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var width by remember { mutableIntStateOf(1) }
     val close by rememberUpdatedState(onClose)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     // Composition only sees which side is uncovered (it flips twice per gesture), not every drag step.
-    val side by remember { derivedStateOf { sign(offset.value) } }
+    val side by remember { derivedStateOf { sign(offsetPx) } }
     Box(modifier.fillMaxWidth().onSizeChanged { width = it.width.coerceAtLeast(1) }) {
         if (side != 0f) {
             Box(
@@ -458,8 +459,8 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
         }
         Box(
             Modifier.graphicsLayer {
-                translationX = offset.value
-                alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) * 0.6f
+                translationX = offsetPx
+                alpha = 1f - (abs(offsetPx) / width).coerceIn(0f, 1f) * 0.6f
             }
                 .pointerInput(density) {
                     val tracker = VelocityTracker()
@@ -471,30 +472,37 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
                         onDragStart = {
                             settleJob?.cancel()
                             tracker.resetTracking()
-                            dragged = offset.value
+                            dragged = offsetPx
                             armed = false
                         },
                         onDragEnd = {
                             val velocity = tracker.calculateVelocity().x
                             val w = width.toFloat()
                             settleJob = scope.launch {
-                                val from = offset.value
+                                val from = offsetPx
                                 if (confirm && SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
                                     // Protected (pinned): back in place, then the question.
-                                    offset.animateTo(0f, spring())
+                                    animate(from, 0f, animationSpec = spring()) { value, _ -> offsetPx = value }
                                     close()
                                 } else if (SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
                                     // shouldDismiss only accepts a fling in the drag's own direction.
                                     val target = if (from > 0) w else -w
-                                    offset.animateTo(target, tween(SwipeDismiss.flyOutMs(from, w, velocity), easing = LinearOutSlowInEasing))
+                                    animate(
+                                        from, target,
+                                        animationSpec = tween(SwipeDismiss.flyOutMs(from, w, velocity), easing = LinearOutSlowInEasing),
+                                    ) { value, _ -> offsetPx = value }
                                     close()
-                                    offset.snapTo(0f)
+                                    offsetPx = 0f
                                 } else {
-                                    offset.animateTo(0f, spring(), initialVelocity = velocity)
+                                    animate(from, 0f, initialVelocity = velocity, animationSpec = spring()) { value, _ -> offsetPx = value }
                                 }
                             }
                         },
-                        onDragCancel = { settleJob = scope.launch { offset.animateTo(0f, spring()) } },
+                        onDragCancel = {
+                            settleJob = scope.launch {
+                                animate(offsetPx, 0f, animationSpec = spring()) { value, _ -> offsetPx = value }
+                            }
+                        },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
                             // Tracked in the row's own travel, not in local coordinates (the row moves under the finger).
@@ -503,7 +511,7 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
                             val nowArmed = SwipeDismiss.isArmed(dragged, width.toFloat(), density)
                             if (nowArmed && !armed) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                             armed = nowArmed
-                            scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) { offset.snapTo(dragged) }
+                            offsetPx = dragged
                         },
                     )
                 },
