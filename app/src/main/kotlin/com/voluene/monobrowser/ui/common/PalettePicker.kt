@@ -74,7 +74,7 @@ fun PalettePicker(selected: AppPalette?, mode: ThemeMode, onSelect: (AppPalette)
             val colors = Themes.resolve(Themes.DEFAULT_ID, mode, systemDark, null, palette, dynamic)
             val chosen = palette == selected
             Column(
-                Modifier.width(76.dp).clip(MonoShape.medium).selectable(chosen, role = Role.RadioButton) { onSelect(palette) }.handCursor().padding(vertical = 4.dp),
+                Modifier.width(88.dp).clip(MonoShape.medium).selectable(chosen, role = Role.RadioButton) { onSelect(palette) }.handCursor().padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // The ring of the selected one stands off the swatch, so it shows on any colour.
@@ -86,7 +86,7 @@ fun PalettePicker(selected: AppPalette?, mode: ThemeMode, onSelect: (AppPalette)
                 }
                 Text(
                     stringResource(paletteName(palette)), color = scheme.onBackground, fontSize = 12.sp, lineHeight = 15.sp,
-                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
