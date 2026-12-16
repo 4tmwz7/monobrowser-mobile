@@ -160,7 +160,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.zIndex
 
-private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, StartPicker, Cost;
+private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, StartPicker, Cost, Archive;
 
     /** Belongs to the active tab (closes with a private tab's UI, see PrivateLock.dismissPrivateScoped); a saved (offline) article does not. */
     fun tabScoped(readerOffline: Boolean): Boolean = this == Menu || this == Palette || (this == Reader && !readerOffline)
@@ -1025,6 +1025,7 @@ fun BrowserScreen(manager: TabManager) {
                 onMoveTabToWorkspace = manager::moveTabToWorkspace,
                 onUndoClose = { manager.undoCloseTab() },
                 onCloseAll = { manager.closeAllTabs() },
+                onArchive = { overlay = Overlay.Archive },
                 thumbnails = if (lockedPrivateIds.isEmpty()) thumbs else thumbs.filterKeys { it !in lockedPrivateIds },
                 costState = costState,
                 lockedIds = lockedPrivateIds,
@@ -1272,6 +1273,7 @@ fun BrowserScreen(manager: TabManager) {
             onCloseAll = { manager.closeAllTabs(); drawerUndo = null },
             blockedCount = { t -> blockedCounts.value[t.id] ?: t.blockedCount },
             onSetStyle = { style -> manager.updateSettings { it.copy(tabSidebarStyle = style) } },
+            onArchive = { sidebar.close(); overlay = Overlay.Archive },
         )
     }
     // A swipe whose action runs when the finger is lifted (and every swipe of a split view's shared bar).
@@ -1879,6 +1881,17 @@ fun BrowserScreen(manager: TabManager) {
                 onClose = { overlay = Overlay.None },
             )
             Overlay.Cost -> com.voluene.monobrowser.ui.cost.PageCostScreen(manager, onClose = { overlay = Overlay.None })
+            Overlay.Archive -> {
+                val archived by manager.archivedTabs.collectAsState()
+                com.voluene.monobrowser.ui.tabs.ArchivedTabsScreen(
+                    entries = archived,
+                    icons = StartIcons(manager.favicons, settings.showFavicons, settings.faviconsGrayscale),
+                    onRestore = { manager.restoreArchivedTab(it); overlay = Overlay.None },
+                    onDelete = manager::deleteArchivedTab,
+                    onDeleteAll = manager::deleteArchivedTabs,
+                    onClose = { overlay = Overlay.None },
+                )
+            }
             Overlay.StartPicker -> com.voluene.monobrowser.ui.start.StartBookmarksPicker(
                 data = bookmarks.value,
                 onEdit = manager::editBookmarks,

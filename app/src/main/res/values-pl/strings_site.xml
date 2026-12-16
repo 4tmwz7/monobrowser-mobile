@@ -12,4 +12,20 @@
     <string name="site_reset_text">Blokowanie reklam zostanie włączone, uprawnienia zapomniane, powiększenie, motyw strony, wersja na komputer i ochrona przed odciskiem przeglądarki wrócą do domyślnych, a usunięte elementy się pojawią. Dane zapisane przez stronę zostają.</string>
     <string name="site_reset_confirm">Resetuj</string>
     <string name="site_reset_done">Zresetowano ustawienia strony</string>
+    <string name="archive_settings_section">Karty</string>
+    <string name="archive_after">Archiwizuj karty nieotwierane przez</string>
+    <string name="archive_never">Nigdy</string>
+    <plurals name="archive_days">
+        <item quantity="one">%1$d dzień</item>
+        <item quantity="few">%1$d dni</item>
+        <item quantity="many">%1$d dni</item>
+        <item quantity="other">%1$d dnia</item>
+    </plurals>
+    <string name="archive_title">Zarchiwizowane karty</string>
+    <string name="archive_empty">Brak zarchiwizowanych kart. Kiedy karty trafiają do archiwum, wybierzesz w Ustawienia → Ogólne i wyszukiwanie → Karty.</string>
+    <string name="archive_when">Zarchiwizowano %1$s</string>
+    <string name="archive_delete">Usuń</string>
+    <string name="archive_delete_all">Usuń wszystkie</string>
+    <string name="archive_delete_all_title">Usunąć wszystkie zarchiwizowane karty?</string>
+    <string name="archive_delete_all_text">Lista zostanie wyczyszczona. Tego nie można cofnąć.</string>
 </resources>

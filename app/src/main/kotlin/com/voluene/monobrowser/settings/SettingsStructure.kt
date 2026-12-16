@@ -7,7 +7,7 @@ enum class SettingsCategory { GENERAL, APPEARANCE, BAR_GESTURES, ADBLOCK, PRIVAC
 enum class SettingsGroup { BASIC, PROTECTION, BROWSING, MORE }
 
 /** The headings inside a category page. */
-enum class SettingsSection { SEARCH, STARTUP, NEW_TAB, BAR, GESTURES, FILTER_LISTS, WEBSITES, DATA, ISOLATION, DISPLAY, READER, LINKS, VIDEO, SCRIPTS }
+enum class SettingsSection { SEARCH, STARTUP, TABS, NEW_TAB, BAR, GESTURES, FILTER_LISTS, WEBSITES, DATA, ISOLATION, DISPLAY, READER, LINKS, VIDEO, SCRIPTS }
 
 /**
  * Every row (or small, inseparable group of rows) of the Settings screen. The screen draws a category's rows by
@@ -16,6 +16,7 @@ enum class SettingsSection { SEARCH, STARTUP, NEW_TAB, BAR, GESTURES, FILTER_LIS
 enum class SettingsItem {
     // General and search
     SEARCH_ENGINE, SEARCH_SUGGESTIONS, STARTUP, LANGUAGE, DEFAULT_BROWSER,
+    ARCHIVE_TABS,
     NEWTAB_PAGE, NEWTAB_FOCUS, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND,
 
     // Appearance
@@ -86,6 +87,7 @@ object SettingsStructure {
         SettingsCategory.GENERAL to listOf(
             block(SettingsSection.SEARCH, SettingsItem.SEARCH_ENGINE, SettingsItem.SEARCH_SUGGESTIONS),
             block(SettingsSection.STARTUP, SettingsItem.STARTUP, SettingsItem.LANGUAGE, SettingsItem.DEFAULT_BROWSER),
+            block(SettingsSection.TABS, SettingsItem.ARCHIVE_TABS),
             block(
                 SettingsSection.NEW_TAB, SettingsItem.NEWTAB_PAGE, SettingsItem.NEWTAB_FOCUS, SettingsItem.TOP_SITES,
                 SettingsItem.START_BOOKMARKS, SettingsItem.FAVICONS, SettingsItem.START_BACKGROUND,

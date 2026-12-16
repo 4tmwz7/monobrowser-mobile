@@ -30,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -137,6 +138,8 @@ fun TabSwitcher(
     onMoveTabToWorkspace: (tabId: Long, workspaceId: String) -> Unit,
     onUndoClose: () -> Unit,
     onCloseAll: () -> Unit,
+    /** "Archived tabs" of the header's menu. */
+    onArchive: () -> Unit = {},
     onDismiss: () -> Unit,
     /** Page previews (tab id -> bitmap); tabs without one show their monogram. */
     thumbnails: Map<Long, ImageBitmap> = emptyMap(),
@@ -163,6 +166,7 @@ fun TabSwitcher(
     var optionsFor by remember { mutableStateOf<Long?>(null) }
     val dialogs = remember { WorkspaceDialogsState() }
     var query by remember { mutableStateOf("") }
+    var headerMenu by remember { mutableStateOf(false) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     var confirmClosePinned by remember { mutableStateOf<Long?>(null) }
     val drag = remember { TabDragState() }
@@ -250,6 +254,9 @@ fun TabSwitcher(
                     Icons.Default.Delete, stringResource(R.string.tabs_close_all),
                     tint = scheme.onBackground.copy(alpha = if (canCloseAll) 1f else 0.3f),
                 )
+            }
+            IconButton(onClick = { headerMenu = true }) {
+                Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground)
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, stringResource(R.string.tabs_close_switcher), tint = scheme.onBackground)
@@ -375,6 +382,10 @@ fun TabSwitcher(
                 onDismiss = { confirmClosePinned = null },
             )
         } ?: run { confirmClosePinned = null }
+    }
+
+    if (headerMenu) {
+        BrowserMenu(listOf(MenuEntry(R.string.archive_title) { onArchive() }), onDismiss = { headerMenu = false })
     }
 
     if (confirmCloseAll) {

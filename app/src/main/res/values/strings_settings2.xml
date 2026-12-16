@@ -57,6 +57,7 @@
     <string name="settings_kw_startup" translatable="false">uruchamianie, start, startup, launch, przywróć karty, restore tabs, sesja, session</string>
     <string name="settings_kw_language" translatable="false">język, language, polski, english, angielski, tłumaczenie</string>
     <string name="settings_kw_default_browser" translatable="false">domyślna przeglądarka, default browser, systemowa, linki z aplikacji</string>
+    <string name="settings_kw_archive_tabs" translatable="false">archiwum kart, archiwizuj, zarchiwizowane, archive, archived tabs, stare karty, old tabs, nieaktywne, inactive, porządek, karty, tabs, zamykanie, auto close</string>
     <string name="settings_kw_newtab_page" translatable="false">Start page, Strona startowa, nowa karta, new tab, strona domowa, homepage, home</string>
     <string name="settings_kw_newtab_focus" translatable="false">Start page, Strona startowa, klawiatura, keyboard, focus, nowa karta, new tab, pasek adresu, address</string>
     <string name="settings_kw_top_sites" translatable="false">Start page, Strona startowa, najczęstsze witryny, top sites, most visited, ulubione, favorites, kafelki, tiles</string>

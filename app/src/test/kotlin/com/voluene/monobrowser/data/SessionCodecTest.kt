@@ -197,7 +197,7 @@ class SessionCodecTest {
         val decoded = SessionCodec.decode(SessionCodec.encode(withSplit))!!
         assertEquals(withSplit.splitByWorkspace, decoded.splitByWorkspace)
         assertEquals(SessionCodec.VERSION, decoded.version)
-        assertEquals(5, SessionCodec.VERSION)
+        assertEquals(6, SessionCodec.VERSION)
     }
 
     @Test fun olderFilesHaveNoSplitAndStillLoad() {
