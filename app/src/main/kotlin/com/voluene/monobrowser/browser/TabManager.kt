@@ -1541,6 +1541,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onCleared() {
         ai.shutdown()
+        pageCost.close()
         identity.close()
         backup.close()
         if (com.voluene.monobrowser.BuildConfig.DEBUG) android.util.Log.d("MonoExit", "TabManager.onCleared")
