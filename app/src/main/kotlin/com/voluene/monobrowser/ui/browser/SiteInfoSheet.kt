@@ -33,11 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
-import com.voluene.monobrowser.browser.SitePermission
-import com.voluene.monobrowser.browser.SitePermissionStore
 import com.voluene.monobrowser.browser.TabManager
 import com.voluene.monobrowser.ui.common.MonoButton
-import com.voluene.monobrowser.ui.common.MonoSwitch
 import com.voluene.monobrowser.ui.common.Scrim
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import java.time.Instant
@@ -46,8 +43,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * The lock in the address bar: connection state (and certificate issuer), ad blocking and desktop site for this
- * site, its remembered permissions (each can be reset), copy and share.
+ * The lock in the address bar: connection state (and certificate issuer), everything set for this site
+ * ([ThisSiteSection]), its identity and cost, copy and share.
  */
 @Composable
 fun SiteInfoSheet(
@@ -56,24 +53,15 @@ fun SiteInfoSheet(
     adblockEnabled: Boolean,
     adblockOnForSite: Boolean,
     desktopMode: Boolean,
-    onToggleAdblock: () -> Unit,
-    onToggleDesktop: () -> Unit,
-    onResetPermission: (SitePermission) -> Unit,
+    actions: SiteActions,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
-    /** Forget this site's text size and pinch zoom. */
-    onResetZoom: () -> Unit = {},
     /** Site identity block ([TabManager.SiteInfo.identity]): link this site to another one / clear what this identity stored. */
     onLinkIdentity: () -> Unit = {},
     onClearIdentity: () -> Unit = {},
-    /** Fingerprint randomization for this site on / off. */
-    onToggleFingerprint: () -> Unit = {},
-    /** Elements the user removed on this site (picker rules in "My rules"); the section is hidden when there are none. */
+    /** Elements the user removed on this site (picker rules in "My rules"). */
     removedElements: List<com.voluene.monobrowser.elementpicker.RemovedElement> = emptyList(),
-    /** Opens Settings at Ad blocking; null leaves the button out. */
-    onAdblockSettings: (() -> Unit)? = null,
-    onRestoreElement: (com.voluene.monobrowser.elementpicker.RemovedElement) -> Unit = {},
     /** The cost of this page (estimates); null hides the section. Asked again while the sheet is open. */
     costPanel: (() -> com.voluene.monobrowser.cost.SiteCostPanel)? = null,
     /** Wide windows with the toolbar at the top: hangs from the bar (under the lock icon) instead of the bottom edge. */
@@ -116,34 +104,8 @@ fun SiteInfoSheet(
                     }
                 }
 
-                Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
-                ToggleRow(
-                    title = stringResource(R.string.site_adblock),
-                    subtitle = if (adblockEnabled) stringResource(R.string.site_adblock_count, blockedCount) else stringResource(R.string.site_adblock_global_off),
-                    checked = adblockEnabled && adblockOnForSite,
-                    enabled = adblockEnabled,
-                    onToggle = onToggleAdblock,
-                )
-                if (onAdblockSettings != null) {
-                    MonoButton(stringResource(R.string.settings2_adblock_link), onAdblockSettings, Modifier.fillMaxWidth())
-                }
-                ToggleRow(stringResource(R.string.menu_desktop_site), null, desktopMode, true, onToggleDesktop)
-                // Zoom remembered for this site (text size, pinch zoom); Reset brings back the defaults.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.site_zoom), color = fg, fontSize = 15.sp)
-                        val parts = buildList {
-                            if (info.pageZoom != 100) add(stringResource(R.string.site_zoom_page, info.pageZoom))
-                            add(stringResource(R.string.text_size_value, info.textZoom))
-                            info.pageScale?.let { add(stringResource(R.string.site_zoom_pinch, kotlin.math.round(it * 100).toInt())) }
-                        }
-                        Text(
-                            if (info.hasSiteZoom) parts.joinToString("  ·  ") else stringResource(R.string.site_zoom_default),
-                            color = fg.copy(alpha = 0.6f), fontSize = 13.sp,
-                        )
-                    }
-                    if (info.hasSiteZoom) MonoButton(stringResource(R.string.site_zoom_reset), onResetZoom)
-                }
+                SectionDivider()
+                ThisSiteSection(info, blockedCount, adblockEnabled, adblockOnForSite, desktopMode, removedElements, actions)
 
                 info.identity?.let { identity ->
                     Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
@@ -161,39 +123,10 @@ fun SiteInfoSheet(
                         MonoButton(stringResource(R.string.site_identity_clear), onClearIdentity, Modifier.weight(1f))
                     }
                 }
-                if (info.fingerprintAvailable) {
-                    ToggleRow(stringResource(R.string.site_fingerprint), stringResource(R.string.site_fingerprint_hint), info.fingerprintActive, true, onToggleFingerprint)
-                }
-
-                if (removedElements.isNotEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
-                    Text(
-                        stringResource(R.string.site_removed_title, removedElements.size).uppercase(), color = fg.copy(alpha = 0.6f),
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp,
-                    )
-                    removedElements.forEach { element ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                element.selector, color = fg, fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            )
-                            MonoButton(stringResource(R.string.site_removed_restore), { onRestoreElement(element) })
-                        }
-                    }
-                }
-
                 if (costPanel != null) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                     Text(stringResource(R.string.cost_title).uppercase(), color = fg.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                     com.voluene.monobrowser.ui.cost.PageCostSummary(costPanel)
-                }
-
-                Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
-                Text(stringResource(R.string.site_permissions).uppercase(), color = fg.copy(alpha = 0.6f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                if (info.permissions.isEmpty()) {
-                    Text(stringResource(R.string.site_permissions_none), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
-                } else {
-                    info.permissions.forEach { decision -> PermissionRow(decision, onResetPermission) }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,40 +135,5 @@ fun SiteInfoSheet(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
-    val fg = MaterialTheme.colorScheme.onBackground
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onToggle),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = fg.copy(alpha = if (enabled) 1f else 0.45f), fontSize = 15.sp)
-            if (subtitle != null) Text(subtitle, color = fg.copy(alpha = 0.6f), fontSize = 13.sp)
-        }
-        MonoSwitch(checked, { if (enabled) onToggle() })
-    }
-}
-
-@Composable
-private fun PermissionRow(decision: SitePermissionStore.Decision, onReset: (SitePermission) -> Unit) {
-    val fg = MaterialTheme.colorScheme.onBackground
-    val name = when (decision.permission) {
-        SitePermission.CAMERA -> R.string.permission_camera
-        SitePermission.MICROPHONE -> R.string.permission_microphone
-        SitePermission.LOCATION -> R.string.permission_location
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(name), color = fg, fontSize = 15.sp)
-            Text(
-                stringResource(if (decision.allowed) R.string.site_permission_allowed else R.string.site_permission_blocked),
-                color = fg.copy(alpha = 0.6f), fontSize = 13.sp,
-            )
-        }
-        MonoButton(stringResource(R.string.site_permission_reset), { onReset(decision.permission) })
     }
 }

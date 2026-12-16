@@ -293,6 +293,7 @@ fun BrowserScreen(manager: TabManager) {
     var bookmarksFolder by remember { mutableStateOf<Long?>(null) }
     var siteInfo by remember { mutableStateOf<TabManager.SiteInfo?>(null) }
     /** "Link to another site..." / "Clear this site's data" of the site information sheet: the tab id asked about. */
+    var resetSite by remember { mutableStateOf<Pair<Long, List<com.voluene.monobrowser.elementpicker.RemovedElement>>?>(null) }
     var linkIdentityTab by remember { mutableStateOf<Long?>(null) }
     var clearIdentityTab by remember { mutableStateOf<Long?>(null) }
     var historySteps by remember { mutableStateOf<List<TabManager.HistoryStep>?>(null) }
@@ -2219,34 +2220,63 @@ fun BrowserScreen(manager: TabManager) {
                 adblockEnabled = settings.adblockEnabled,
                 adblockOnForSite = !(host != null && HostUtils.isHostExcepted(host, exceptionHostSet.value)),
                 desktopMode = tab.desktopMode,
-                onToggleAdblock = { manager.toggleAdblockForSite(tab.id) },
-                onToggleDesktop = { manager.toggleDesktopMode(tab.id) },
-                onResetPermission = { permission ->
-                    manager.forgetSitePermission(tab.id, info.origin, permission)
-                    siteInfo = manager.siteInfo(tab.id)
-                },
+                actions = SiteActions(
+                    onToggleAdblock = { manager.toggleAdblockForSite(tab.id) },
+                    onAdblockSettings = {
+                        siteInfo = null
+                        settingsTarget = SettingsTarget.AD_BLOCKING
+                        overlay = Overlay.Settings
+                    },
+                    onSetDesktop = { desktop ->
+                        manager.setDesktopSite(tab.id, desktop)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onSetTextZoom = { zoom ->
+                        manager.setSiteTextZoom(tab.id, zoom)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onSetPageZoom = { zoom ->
+                        manager.setSitePageZoom(tab.id, zoom)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onResetZoom = {
+                        manager.resetSiteZoom(tab.id)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onSetPageTheme = { theme ->
+                        manager.setSiteTheme(tab.id, theme)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onToggleFingerprint = {
+                        manager.setFingerprintForSite(tab.id, !info.fingerprintActive)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onResetPermission = { permission ->
+                        manager.forgetSitePermission(tab.id, info.origin, permission)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
+                    onRestoreElement = { element -> manager.restoreElement(tab.id, element) },
+                    onResetAll = { resetSite = tab.id to removedElements },
+                ),
                 onCopy = { manager.copyToClipboard(tab.url) },
                 onShare = { shareLink() },
-                onResetZoom = {
-                    manager.resetSiteZoom(tab.id)
-                    siteInfo = manager.siteInfo(tab.id)
-                },
                 onLinkIdentity = { linkIdentityTab = tab.id },
                 onClearIdentity = { clearIdentityTab = tab.id },
-                onToggleFingerprint = {
-                    manager.setFingerprintForSite(tab.id, !info.fingerprintActive)
-                    siteInfo = manager.siteInfo(tab.id)
-                },
                 removedElements = removedElements,
-                onAdblockSettings = {
-                    siteInfo = null
-                    settingsTarget = SettingsTarget.AD_BLOCKING
-                    overlay = Overlay.Settings
-                },
-                onRestoreElement = { element -> manager.restoreElement(tab.id, element) },
                 costPanel = if (settings.pageCostEnabled) ({ manager.costPanel(tab.id) }) else null,
                 onDismiss = { siteInfo = null },
                 anchor = if (window.sheetsAtTop(toolbarTop)) SheetAnchor.TOP_CENTER else SheetAnchor.BOTTOM,
+            )
+        }
+        resetSite?.let { (id, removed) ->
+            val host = remember(id) { manager.siteInfo(id)?.host.orEmpty() }
+            com.voluene.monobrowser.ui.common.ConfirmDialog(
+                stringResource(R.string.site_reset_title, host), stringResource(R.string.site_reset_text), stringResource(R.string.site_reset_confirm),
+                {
+                    manager.resetSite(id, removed)
+                    siteInfo = manager.siteInfo(id)
+                },
+                { resetSite = null },
             )
         }
         linkIdentityTab?.let { id ->

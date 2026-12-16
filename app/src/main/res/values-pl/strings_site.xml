@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="site_this_title">Ta strona</string>
+    <string name="site_desktop_remembered">Zapamiętywane dla tej strony</string>
+    <string name="site_desktop_private">Karta prywatna: tylko ta karta, bez zapamiętywania</string>
+    <string name="site_text_size">Rozmiar tekstu</string>
+    <string name="site_page_zoom">Powiększenie strony</string>
+    <string name="site_page_theme">Motyw strony</string>
+    <string name="site_theme_default">Domyślny</string>
+    <string name="site_reset_all">Resetuj wszystko dla tej strony</string>
+    <string name="site_reset_title">Zresetować %1$s?</string>
+    <string name="site_reset_text">Blokowanie reklam zostanie włączone, uprawnienia zapomniane, powiększenie, motyw strony, wersja na komputer i ochrona przed odciskiem przeglądarki wrócą do domyślnych, a usunięte elementy się pojawią. Dane zapisane przez stronę zostają.</string>
+    <string name="site_reset_confirm">Resetuj</string>
+    <string name="site_reset_done">Zresetowano ustawienia strony</string>
+</resources>

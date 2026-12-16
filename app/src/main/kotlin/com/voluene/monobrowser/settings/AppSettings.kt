@@ -213,6 +213,8 @@ data class AppSettings(
     val fingerprintRandomization: Boolean? = null,
     /** Sites (site keys) the fingerprint randomization leaves alone. */
     val fingerprintExceptions: List<String> = emptyList(),
+    /** Sites (site keys) that open as "desktop site" (see `SiteDesktop`). */
+    val desktopSites: List<String> = emptyList(),
 ) {
     /** Template (`{query}`) used by the address bar for text that is not a URL. */
     val searchTemplate: String
@@ -324,6 +326,8 @@ object SettingsCodec {
             identityMaxProfiles = s.identityMaxProfiles.takeIf { it in AppSettings.IDENTITY_MAX_PROFILES } ?: 24,
             fingerprintExceptions = s.fingerprintExceptions.mapNotNull { com.voluene.monobrowser.browser.SiteKey.ofInput(it) }.distinct()
                 .take(AppSettings.MAX_FINGERPRINT_EXCEPTIONS),
+            desktopSites = s.desktopSites.mapNotNull { com.voluene.monobrowser.browser.SiteDesktop.key(it) }.distinct()
+                .takeLast(com.voluene.monobrowser.browser.SiteDesktop.MAX_SITES),
             hiddenTopSites = s.hiddenTopSites.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
                 .takeLast(AppSettings.MAX_HIDDEN_TOP_SITES),
         )

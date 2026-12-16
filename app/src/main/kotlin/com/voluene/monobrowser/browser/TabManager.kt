@@ -466,6 +466,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** The page element shown full screen (a video), with the WebView's callback to leave it. */
     class FullScreen(val tabId: Long, val view: android.view.View, val callback: WebChromeClient.CustomViewCallback)
 
+    /** The site each tab is on or heading to, for the per-site "desktop site" (see [SiteDesktop]). */
+    private val desktopSiteOfTab = HashMap<Long, String>()
+
     // Declared before init: opening the first tab already touches it.
     val fullScreen: StateFlow<FullScreen?> get() = media.fullScreen
 
@@ -785,7 +788,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val target = if (blank) null else url ?: settingsFile.value.newTabUrl
         if (background) {
             val lazy = !isPrivate && target != null
-            val tab = Tab(id = nextId++, isPrivate = isPrivate, workspaceId = workspace, url = if (lazy) target.orEmpty() else "", sleeping = lazy)
+            val tab = Tab(
+                id = nextId++, isPrivate = isPrivate, workspaceId = workspace, url = if (lazy) target.orEmpty() else "", sleeping = lazy,
+                desktopMode = lazy && SiteDesktop.key(target) in settingsFile.value.desktopSites,
+            )
             _tabs.update { it + tab }
             profileFrom?.let { (opener, link) -> identity.inheritProfile(tab.id, opener, link) }
             if (isPrivate && target != null) navigate(tab.id, target)
@@ -1015,6 +1021,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         elementPicker.forgetTab(id)
         zoomControl.forgetTab(id)
         media.forgetMute(id)
+        desktopSiteOfTab.remove(id)
         loadGuard.forgetTab(id)
         pageCost.forgetTab(id)
         handoffControl.forgetTab(id)
@@ -1117,7 +1124,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             null -> Unit
         }
         val resolved = UrlUtils.resolveInput(input, settingsFile.value.searchTemplate)?.let(::cleanUrl) ?: return
-        val url = loadGuard.beginNavigation(id, resolved)
+        // Before the WebView is made or loads: the site may be one that opens as "desktop site".
+        val url = loadGuard.beginNavigation(id, forSiteDesktop(id, resolved))
         errorUrls.remove(id)
         identity.onNewNavigation(id)
         if (tab(id)?.pageGone.let { it != null && it != PageGone.NONE }) {
@@ -1244,8 +1252,43 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (delta < 0) webView.goBack() else webView.goForward()
     }
 
+    /**
+     * Sets the tab's "desktop site" mode for the site of [url], which it is about to load. True when the mode changed
+     * (the live WebView, if any, has the new user agent already).
+     */
+    private fun syncSiteDesktop(id: Long, url: String): Boolean {
+        val tab = tab(id) ?: return false
+        val to = SiteDesktop.key(url) ?: return false
+        val from = desktopSiteOfTab[id] ?: SiteDesktop.key(tab.url)
+        desktopSiteOfTab[id] = to
+        val desktop = SiteDesktop.onSiteChange(from, to, settingsFile.value.desktopSites) ?: return false
+        if (desktop == tab.desktopMode) return false
+        update(id) { it.copy(desktopMode = desktop) }
+        webViews[id]?.let { appearance.applyDesktopMode(it, desktop) }
+        schedulePersist()
+        return true
+    }
+
+    /** [syncSiteDesktop], and the address to load: a mobile host is replaced when the site switched to desktop. */
+    private fun forSiteDesktop(id: Long, url: String): String {
+        if (!syncSiteDesktop(id, url) || tab(id)?.desktopMode != true) return url
+        return DesktopMode.desktopUrl(url) ?: url
+    }
+
+    override fun switchSiteDesktop(tabId: Long, url: String, method: String, headers: Map<String, String>): Boolean {
+        // A window a page is opening keeps its navigation (replacing it would cut it off from its opener).
+        if (!method.equals("GET", true) || tabId in pool.loadingTransports) return false
+        val webView = webViews[tabId] ?: return false
+        if (!syncSiteDesktop(tabId, url)) return false
+        val target = cleanUrl(if (tab(tabId)?.desktopMode == true) DesktopMode.desktopUrl(url) ?: url else url)
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.let { mapOf("Referer" to it.value) }.orEmpty()
+        loadMain(tabId, webView, target, referer)
+        return true
+    }
+
     /** What a main-frame load of [url] needs first: the page theme of its site and its fingerprint script. */
     private fun prepareLoad(id: Long, url: String) {
+        syncSiteDesktop(id, url)
         appearance.applyPageTheme(id, url)
         fingerprint.onNavigation(id, url)
     }
@@ -1289,6 +1332,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     private fun loadMain(id: Long, webView: WebView, url: String, headers: Map<String, String> = emptyMap()) {
         val target = loadGuard.beginMainLoad(id, url)
+        syncSiteDesktop(id, target) // before a profile swap too: the new WebView is made with the tab's mode
         // Another identity: the tab gets a WebView on that profile, which loads the page.
         if (identity.takeOver(id, webView, target, headers = headers, fromCallback = false)) return
         prepareLoad(id, target)
@@ -2183,6 +2227,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         /** Fingerprint randomization is on in general (the sheet then offers a switch for this site) and whether it applies to this site. */
         val fingerprintAvailable: Boolean = false,
         val fingerprintActive: Boolean = false,
+        /** The site is on the list the fingerprint noise leaves alone. */
+        val fingerprintExcepted: Boolean = false,
+        /** The page theme chosen for this site; null = the global setting. */
+        val pageTheme: SiteTheme? = null,
+        /** The site opens as "desktop site" (never for a private tab's own choice). */
+        val desktopByDefault: Boolean = false,
+        val isPrivate: Boolean = false,
     ) {
         val hasSiteZoom: Boolean get() = textZoom != defaultTextZoom || pageScale != null || pageZoom != 100
     }
@@ -2207,7 +2258,55 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             identity = identity.infoFor(tabId, url),
             fingerprintAvailable = fingerprint.enabled,
             fingerprintActive = fingerprint.isActiveFor(url),
+            fingerprintExcepted = SiteKey.ofUrl(url)?.let { it in settingsFile.value.fingerprintExceptions } == true,
+            pageTheme = siteThemes.lookup(HostUtils.hostOfUrl(url), forPrivate = tab.isPrivate),
+            desktopByDefault = SiteDesktop.key(url)?.let { it in settingsFile.value.desktopSites } == true,
+            isPrivate = tab.isPrivate,
         )
+    }
+
+    /** "Desktop site" of the site information: remembered for the site (not from a private tab) and applied to the tab. */
+    fun setDesktopSite(tabId: Long, desktop: Boolean) {
+        val tab = tab(tabId) ?: return
+        val site = SiteDesktop.key(errorUrls[tabId] ?: tab.url) ?: return
+        if (!tab.isPrivate) updateSettings { it.copy(desktopSites = SiteDesktop.with(it.desktopSites, site, desktop)) }
+        desktopSiteOfTab[tabId] = site
+        if (tab.desktopMode != desktop) toggleDesktopMode(tabId)
+    }
+
+    /**
+     * "Reset all for this site": ad blocking on again, permissions forgotten, default zoom, page theme and desktop mode,
+     * fingerprint protection as everywhere, and the [removed] elements back. Data the site stored and links between
+     * sites' identities are not touched. The page reloads once.
+     */
+    fun resetSite(tabId: Long, removed: List<com.voluene.monobrowser.elementpicker.RemovedElement>) {
+        val tab = tab(tabId) ?: return
+        val url = errorUrls[tabId] ?: tab.url
+        val origin = SitePermissionStore.originOf(url) ?: return
+        val host = HostUtils.hostOfUrl(url) ?: return
+        // An exception may come from a parent domain (and there may be one for the host as well).
+        var tries = 0
+        while (adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
+        val permissions = storeFor(tabId)
+        permissions.decisionsFor(origin).forEach { permissions.forget(origin, it.permission) }
+        zoomControl.resetSiteZoom(tabId)
+        tries = 0
+        while (siteThemes.lookup(host, forPrivate = tab.isPrivate) != null && tries++ < 10) siteThemes.set(host, null, forPrivate = tab.isPrivate)
+        SiteKey.ofUrl(url)?.let { site ->
+            if (site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
+        }
+        SiteDesktop.key(url)?.let { site ->
+            if (!tab.isPrivate && site in settingsFile.value.desktopSites) updateSettings { it.copy(desktopSites = it.desktopSites - site) }
+        }
+        if (tab.desktopMode) {
+            update(tabId) { it.copy(desktopMode = false) }
+            webViews[tabId]?.let { appearance.applyDesktopMode(it, false) }
+            schedulePersist()
+        }
+        elementPicker.restoreAll(tabId, removed) {
+            reload(tabId)
+            toast(R.string.site_reset_done)
+        }
     }
 
     fun forgetSitePermission(tabId: Long, origin: String, permission: SitePermission) = storeFor(tabId).forget(origin, permission)

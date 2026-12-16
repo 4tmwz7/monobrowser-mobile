@@ -61,6 +61,12 @@ interface TabUi {
      */
     fun interceptCrossSite(tabId: Long, url: String, method: String, headers: Map<String, String>): Boolean = false
 
+    /**
+     * Desktop site per site: a main-frame navigation to a site whose mode differs from the tab's. True when the user
+     * agent was switched and the page is loaded again with it (this navigation must not go on).
+     */
+    fun switchSiteDesktop(tabId: Long, url: String, method: String, headers: Map<String, String>): Boolean = false
+
     /** A tapped main-frame link: true when it was replaced by a cleaned URL (tracking parameters removed). */
     fun cleanNavigation(tabId: Long, url: String): Boolean
 
