@@ -211,8 +211,8 @@ private fun DrawerCard(
             tab, model, locked, preview, markSize = if (large) 56.dp else 40.dp,
             modifier = Modifier.fillMaxWidth().then(if (large) Modifier.aspectRatio(16f / 10f) else Modifier.height(GRID_PREVIEW_HEIGHT)),
         ) {
-            // Empty (zero height, nothing drawn) while there is neither a badge nor a cost.
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(colors.surface.copy(alpha = 0.92f))) {
+            // Empty (zero height, nothing drawn) while there is neither a badge nor a cost. Opaque: page text must not show through.
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(colors.surface)) {
                 val line = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
                 DrawerRowBadges(tab, locked, calls, costState, scheme.onBackground, line)
                 DrawerRowCost(tab.id, locked, costState, maxMahState, locale, scheme.onBackground, line)
