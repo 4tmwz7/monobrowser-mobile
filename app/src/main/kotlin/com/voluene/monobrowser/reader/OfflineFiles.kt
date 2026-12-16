@@ -21,8 +21,15 @@ object OfflineFiles {
     fun partName(id: String, nonce: Long): String? = if (isValidId(id)) "$id.$nonce$PART_SUFFIX" else null
 
     /**
+     * What the viewer of the copy at [archive] may load: the archive itself and what is embedded (its own `cid:` parts,
+     * `data:`). Every other address, another file of the app's above all, is refused.
+     */
+    fun viewerMayLoad(url: String, archive: String): Boolean =
+        url.substringBefore('#') == archive || url.startsWith("cid:", ignoreCase = true) || url.startsWith("data:", ignoreCase = true)
+
+    /**
      * The files of the copies directory that belong to no saved entry ([entryIds]) and can be deleted. Unfinished parts
-     * are only listed with [dropParts] (at start, when no save can be running).
+     * are only listed with [dropParts] (at start; the caller keeps those a save of this run is writing).
      */
     fun orphans(names: List<String>, entryIds: Set<String>, dropParts: Boolean): List<String> = names.filter { file ->
         if (file.endsWith(PART_SUFFIX)) dropParts
