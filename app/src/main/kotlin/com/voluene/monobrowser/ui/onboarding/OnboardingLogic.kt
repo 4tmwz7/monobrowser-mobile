@@ -43,6 +43,9 @@ enum class BarNavNote {
 enum class GesturesNavNote { AT_TOP, RAISED, DOCKED, BUTTONS }
 
 object OnboardingLogic {
+    /** The welcome flow is on screen: on a new installation ([done] false), or asked for [again] in the settings. */
+    fun isShown(done: Boolean, again: Boolean): Boolean = !done || again
+
     /** A new installation starts in the MATERIAL style; the user can switch to MONO on the "look" page. */
     fun seedLook(s: AppSettings, sdkInt: Int): AppSettings = withLook(s, UiStyle.MATERIAL, sdkInt)
 

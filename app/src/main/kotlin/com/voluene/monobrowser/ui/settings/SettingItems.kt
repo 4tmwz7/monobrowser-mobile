@@ -375,17 +375,13 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
         SettingsItem.PRIVATE_TABS -> SettingRow(stringResource(R.string.settings_section_private), stringResource(R.string.settings2_private_tabs_hint), onClick = { env.open(Page.PrivateTabs) })
-        SettingsItem.IDENTITY -> SettingRow(
-            stringResource(R.string.settings2_identity),
-            stringResource(
-                when {
-                    !manager.identitySupported -> R.string.settings2_identity_unsupported
-                    settings.siteIsolation -> R.string.settings2_identity_on
-                    else -> R.string.settings2_identity_off
-                },
-            ),
-            onClick = { env.open(Page.Identity) },
-        )
+        SettingsItem.IDENTITY -> if (manager.identitySupported) {
+            SettingRow(
+                stringResource(R.string.settings2_identity),
+                stringResource(if (settings.siteIsolation) R.string.settings2_identity_on else R.string.settings2_identity_off),
+                onClick = { env.open(Page.Identity) },
+            )
+        }
         SettingsItem.PRIVATE_LOCK -> {
             val context = LocalContext.current
             // Without a screen lock there is nothing to ask for: the switch is off and says why.
@@ -547,7 +543,9 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                     if (installable) {
                         MonoButton(stringResource(R.string.update_action_update), updater::startUpdate, inverted = true)
                         MonoButton(stringResource(R.string.update_action_notes), env.showUpdateNotes)
-                    } else {
+                    }
+                    // Also with a release at hand (a newer one may be out); a check is ignored while waiting for the permission.
+                    if (!installable || status.phase != UpdatePhase.NEEDS_PERMISSION) {
                         MonoButton(stringResource(R.string.settings2_check), updater::checkNow, enabled = !busy)
                     }
                 }

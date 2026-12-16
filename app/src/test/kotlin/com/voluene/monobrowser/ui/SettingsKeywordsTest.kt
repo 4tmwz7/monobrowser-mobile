@@ -45,6 +45,12 @@ class SettingsKeywordsTest {
         assertFinds("font", SettingsItem.TEXT_SIZE, SettingsItem.READER_FONT)
     }
 
+    @Test fun oldRowTitlesFindTheCards() {
+        listOf("Check for updates", "Sprawdź aktualizacje", "Current version", "Ostatnie sprawdzenie")
+            .forEach { assertFinds(it, SettingsItem.UPDATE_CARD) }
+        listOf("Update lists now", "Aktualizuj listy teraz", "Last update", "Stan").forEach { assertFinds(it, SettingsItem.ADBLOCK_CARD) }
+    }
+
     @Test fun oldCategoryNamesFindTheRowsThatMoved() {
         val fromTabs = arrayOf(
             SettingsItem.LINK_LONG_PRESS, SettingsItem.GESTURES, SettingsItem.GESTURE_TIPS, SettingsItem.PAGE_COST,

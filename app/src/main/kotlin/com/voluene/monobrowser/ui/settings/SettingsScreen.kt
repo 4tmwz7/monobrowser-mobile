@@ -157,6 +157,9 @@ fun SettingsScreen(
     var highlight by remember { mutableStateOf(start?.highlight?.let(::Highlight)) }
     var device by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    // The category of a sub-page reached without its category page (a search hit on a phone): the two-pane layout,
+    // e.g. after unfolding, shows it behind the sub-page.
+    var paneCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
     var clearOnExitDialog by remember { mutableStateOf(false) }
@@ -193,6 +196,7 @@ fun SettingsScreen(
     // A category picked from the list, or left again: nothing is waiting to be pointed at.
     fun show(shown: SettingsCategory?) {
         category = shown
+        paneCategory = null
         highlight = null
     }
     // A search hit: the row's own page, over the results (which keep their query). A sub-page row goes straight to the
@@ -202,6 +206,7 @@ fun SettingsScreen(
         focus.clearFocus()
         highlight = Highlight(item)
         page = destination.subPage?.let(::pageOf)
+        paneCategory = destination.category
         category = destination.category.takeIf { destination.subPage == null || window.twoPaneSettings }
     }
     val shownHighlight: () -> Unit = { highlight = null }
@@ -209,7 +214,7 @@ fun SettingsScreen(
         // Tablets, unfolded landscape, DeX: the category list beside the open category (the first one at the start);
         // sub-pages are pushed over the detail pane only.
         val scheme = MaterialTheme.colorScheme
-        val shownCategory = category ?: SettingsStructure.categories.first()
+        val shownCategory = category ?: paneCategory ?: SettingsStructure.categories.first()
         // Each pane keeps clear of the cutout / side navigation bar on its own outer edge only: the list takes the
         // start side, the detail the end side (siblings do not consume each other's insets).
         val side = WindowInsets.sideSafe
@@ -244,8 +249,12 @@ fun SettingsScreen(
     device?.let { DeviceDialogs(manager.handoff, it) { device = null } }
     if (updateNotes) {
         val status by manager.updater.status.collectAsState()
-        status.release?.let { release ->
+        val release = status.release
+        if (release != null) {
             com.voluene.monobrowser.ui.update.UpdateNotesSheet(manager.updater, release, onOpenUrl, onDismiss = { updateNotes = false })
+        } else {
+            // Gone while open: the sheet must not come back by itself with the next release.
+            LaunchedEffect(Unit) { updateNotes = false }
         }
     }
     if (onboardingAgain) {
@@ -325,6 +334,8 @@ private fun LinkedItem(item: SettingsItem, env: SettingsEnv, highlight: Highligh
     ) { SettingItem(item, env) }
     val wanted = highlight?.takeIf { it.item == item }
     LaunchedEffect(wanted) {
+        // An earlier flash may have been cancelled half-way: the row must not stay tinted.
+        flash.snapTo(0f)
         if (wanted == null) return@LaunchedEffect
         val y = snapshotFlow { top }.filterNotNull().first()
         scroll.animateScrollTo((y - margin).coerceAtLeast(0))

@@ -82,6 +82,7 @@ import com.voluene.monobrowser.ui.common.ChoiceDialog
 import com.voluene.monobrowser.ui.bookmarks.BookmarksScreen
 import com.voluene.monobrowser.ui.downloads.DownloadsScreen
 import com.voluene.monobrowser.ui.history.HistoryScreen
+import com.voluene.monobrowser.ui.onboarding.OnboardingLogic
 import com.voluene.monobrowser.ui.onboarding.OnboardingScreen
 import com.voluene.monobrowser.ui.palette.PaletteAction
 import com.voluene.monobrowser.ui.palette.PaletteActionId
@@ -305,8 +306,10 @@ fun BrowserScreen(manager: TabManager) {
     /** Where Settings opens; null: the category list. */
     var settingsTarget by remember { mutableStateOf<SettingsTarget?>(null) }
     LaunchedEffect(overlay) { if (overlay != Overlay.Settings) settingsTarget = null }
-    // The welcome flow asked for again in the settings (not stored: a new installation is told apart from a repeat).
+    // The welcome flow asked for again in the settings. Only kept here: stored, a repeat cut short by the process being
+    // killed would come back as a first run and replace the look.
     var onboardingAgain by rememberSaveable { mutableStateOf(false) }
+    val onboardingShown = OnboardingLogic.isShown(settings.onboardingDone, onboardingAgain)
     // The private tab's own UI closes when the active tab leaves it or private tabs lock over it (one rule for every
     // way out, see PrivateLock.dismissPrivateScoped). Decided here, during composition, so the next tab's first frame
     // never shows it; [privateScopeEpoch] re-keys the overlay layer below, so nothing of it plays an exit animation
@@ -826,7 +829,7 @@ fun BrowserScreen(manager: TabManager) {
     // The element picker counts for Escape / Alt+Left (they act as Back, which closes it), not for [somethingElseOpen]: that one ends it.
     fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None || manager.elementPickerUi.value != null
     fun onShortcut(shortcut: com.voluene.monobrowser.browser.Shortcut): Boolean {
-        if (!settings.onboardingDone || pip) return false
+        if (onboardingShown || pip) return false
         // Locked private page under the lock pane: no shortcut acts on it (MainActivity swallows the keys as well).
         if (manager.lockPaneShown) return true
         val kind = shortcut.kind
@@ -1380,7 +1383,7 @@ fun BrowserScreen(manager: TabManager) {
         ) else null
     }
     // Statistics of the two-pane start page: isolated in StartPageStatsHost so periodic refreshes do not recompose BrowserScreen.
-    val statsWanted = startOwnsBar && !tab.isPrivate && overlay == Overlay.None && settings.onboardingDone
+    val statsWanted = startOwnsBar && !tab.isPrivate && overlay == Overlay.None && !onboardingShown
     val barBg = if (tab.isPrivate) scheme.onBackground else scheme.background
     // The page's own colour (start page: the theme's), as TabManager.applyPageTheme paints the WebView before its first frame.
     val pageGutter = when {
@@ -1617,7 +1620,7 @@ fun BrowserScreen(manager: TabManager) {
                 floating = floatingBar,
                 // Only while the bar is there and nothing covers it: elsewhere the system's back gesture is not ours to take.
                 excludeSystemGestures = navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.GESTURES && barVisible &&
-                    !somethingOpen() && !sidebar.visible && !pip && fullScreen == null && settings.onboardingDone && !(privateLocked && visiblePrivate),
+                    !somethingOpen() && !sidebar.visible && !pip && fullScreen == null && !onboardingShown && !(privateLocked && visiblePrivate),
                 chromeOut = barChrome,
                 previousTab = barNeighbours.first,
                 nextTab = barNeighbours.second,
@@ -1904,7 +1907,6 @@ fun BrowserScreen(manager: TabManager) {
                 onShowOnboarding = {
                     onboardingAgain = true
                     overlay = Overlay.None
-                    manager.updateSettings { it.copy(onboardingDone = false) }
                 },
                 target = settingsTarget,
             )
@@ -2380,7 +2382,7 @@ fun BrowserScreen(manager: TabManager) {
                 onDismiss = manager::dismissPrivateWarning,
             )
         }
-        if (!settings.onboardingDone) {
+        if (onboardingShown) {
             OnboardingScreen(
                 settings = settings,
                 onChange = manager::updateSettings,
@@ -2388,7 +2390,7 @@ fun BrowserScreen(manager: TabManager) {
                     onboardingAgain = false
                     manager.updateSettings { it.copy(onboardingDone = true) }
                 },
-                firstRun = !onboardingAgain,
+                firstRun = !settings.onboardingDone,
             )
         }
     }

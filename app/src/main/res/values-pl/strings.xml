@@ -918,7 +918,7 @@
     <!-- Koszt stron: ile kosztuje każda karta (szacunki) i spowalnianie żarłocznych kart w tle -->
     <string name="cost_title">Koszt stron</string>
     <string name="cost_estimates_note">Wszystkie liczby to szacunki. Android WebView rysuje wszystkie karty w jednym wspólnym procesie, więc system nie powie, ile kosztuje pojedyncza karta. MonoBrowser prosi każdą stronę o raport z tego, co widzi u siebie (pobrane dane, długie zadania, liczniki czasu, wideo) i przelicza to na baterię prostym modelem. Ekran nie jest wliczony.</string>
-    <string name="cost_off">Pomiar jest wyłączony (Ustawienia, Karty i gesty).</string>
+    <string name="cost_off">Pomiar jest wyłączony (Ustawienia, Wydajność).</string>
     <string name="cost_section_tabs">Otwarte karty</string>
     <string name="cost_section_sites">Witryny</string>
     <string name="cost_section_app">Ta aplikacja według Androida</string>

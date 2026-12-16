@@ -39,7 +39,6 @@
     <string name="settings2_identity">Identity isolation</string>
     <string name="settings2_identity_on">On: every site keeps its own cookies and data</string>
     <string name="settings2_identity_off">Off: sites share cookies as usual</string>
-    <string name="settings2_identity_unsupported">Not available with this Android System WebView</string>
     <string name="settings2_fingerprint_follows_on">Follows site isolation (now on).</string>
     <string name="settings2_fingerprint_follows_off">Follows site isolation (now off).</string>
     <string name="settings2_updates">Updates</string>
@@ -79,7 +78,7 @@
     <string name="settings_kw_adblock" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, reklamy, ads, adblock, blokowanie reklam, ad blocking, trackers, trackery, śledzenie, ublock</string>
     <string name="settings_kw_exceptions" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, wyjątki, exceptions, whitelist, biała lista, dozwolone witryny, reklamy, ads, adblock</string>
     <string name="settings_kw_reset_stats" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, statystyki, stats, statistics, licznik zablokowanych, blocked counter, reset, zeruj, reklamy, ads</string>
-    <string name="settings_kw_adblock_card" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, listy filtrów, filter lists, aktualizacja list, update lists, status, adblock, reklamy, ads, easylist</string>
+    <string name="settings_kw_adblock_card" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, listy filtrów, filter lists, aktualizacja list, update lists, status, adblock, reklamy, ads, easylist, stan, update lists now, aktualizuj listy teraz, downloads all filter lists again, pobiera wszystkie listy filtrów ponownie, last update, ostatnia aktualizacja</string>
     <string name="settings_kw_adblock_wifi_only" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, wifi, wi-fi, dane komórkowe, mobile data, listy filtrów, filter lists, adblock, reklamy</string>
     <string name="settings_kw_adblock_custom" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, własne listy, custom lists, moje reguły, my rules, filtry, filters, adblock, reklamy, ads</string>
     <string name="settings_kw_https_only" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, https, http, szyfrowanie, encryption, bezpieczne połączenie, secure connection, certyfikat</string>
@@ -130,7 +129,7 @@
     <string name="settings_kw_devices_pair" translatable="false">urządzenia, devices, sparuj, pair, qr, kod, code, komputer, desktop</string>
     <string name="settings_kw_devices_list" translatable="false">urządzenia, devices, sparowane, paired, zapomnij, forget</string>
     <string name="settings_kw_about_app" translatable="false">About and updates, O aplikacji i aktualizacje, wersja, version, monobrowser, informacje</string>
-    <string name="settings_kw_update_card" translatable="false">About and updates, O aplikacji i aktualizacje, aktualizacja, update, sprawdź, check, nowa wersja, what is new, co nowego</string>
+    <string name="settings_kw_update_card" translatable="false">About and updates, O aplikacji i aktualizacje, aktualizacja, update, sprawdź, check, nowa wersja, what is new, what\'s new, co nowego, check for updates, sprawdź aktualizacje, updates, aktualizacje, update to, aktualizuj do, current version, obecna wersja, latest version, najnowsza wersja, last checked, ostatnie sprawdzenie</string>
     <string name="settings_kw_update_auto" translatable="false">About and updates, O aplikacji i aktualizacje, automatyczne aktualizacje, auto update</string>
     <string name="settings_kw_crash_report" translatable="false">About and updates, O aplikacji i aktualizacje, raport o błędzie, crash report, awaria, diagnostyka</string>
     <string name="settings_kw_licenses" translatable="false">About and updates, O aplikacji i aktualizacje, licencje, licenses, open source</string>
