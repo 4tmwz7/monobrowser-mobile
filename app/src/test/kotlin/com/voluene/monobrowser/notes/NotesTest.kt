@@ -259,6 +259,60 @@ class NotesRepositoryTest {
         assertEquals(mapOf(a to "# A updated"), snap)
         assertFalse(blank in snap)
     }
+
+    @Test fun createWritesAsynchronouslyWithoutBlockingCaller() = runTest {
+        val repository = repo(this)
+        val id = repository.create("# Async")
+        assertFalse(File(temp.root, "notes/$id.md").exists()) // not written synchronously
+        assertEquals("# Async", repository.readCached(id))
+        runCurrent()
+        assertEquals("# Async", File(temp.root, "notes/$id.md").readText())
+    }
+
+    @Test fun deleteThenRestoreDoesNotLoseNoteToPendingDelete() = runTest {
+        val repository = repo(this)
+        val id = repository.create("# Keep")
+        runCurrent()
+        assertTrue(File(temp.root, "notes/$id.md").exists())
+        repository.delete(id)
+        repository.restore(id, "# Restored", modified = 42L, pinned = true)
+        runCurrent()
+        assertEquals("# Restored", File(temp.root, "notes/$id.md").readText())
+        assertEquals(listOf(id), repository.notes.value.map { it.id })
+        assertTrue(repository.prefs.value.isPinned(id))
+    }
+
+    @Test fun readAsyncLoadsUncachedDiskNoteAndPopulatesCache() = runTest {
+        noteOnDisk("disk1", "# From Disk\nbody", 2_000_000)
+        val repository = backgroundRepo(this)
+        runCurrent()
+        assertNull(repository.readCached("disk1"))
+        assertEquals("# From Disk\nbody", repository.readAsync("disk1"))
+        assertEquals("# From Disk\nbody", repository.readCached("disk1"))
+    }
+
+    @Test fun prefsUpdateBeforeBackgroundLoadPreservesSavedPins() = runTest {
+        val dir = File(temp.root, "notes").apply { mkdirs() }
+        NotesStore(dir).writePrefs(NotesPrefs(pinned = listOf("existing")))
+        val repository = backgroundRepo(this)
+        repository.setPinned("added", true)
+        runCurrent()
+        assertTrue(repository.prefs.value.isPinned("existing"))
+        assertTrue(repository.prefs.value.isPinned("added"))
+    }
+
+    @Test fun discardIfBlankUsesMetadataWithoutDeletingMarkdownOnlyNote() = runTest {
+        noteOnDisk("marker", "### ", 1_000_000)
+        noteOnDisk("empty", "   \n ", 2_000_000)
+        val repository = backgroundRepo(this)
+        runCurrent()
+        repository.discardIfBlank("marker")
+        repository.discardIfBlank("empty")
+        runCurrent()
+        assertEquals(listOf("marker"), repository.notes.value.map { it.id })
+        assertTrue(File(temp.root, "notes/marker.md").exists())
+        assertFalse(File(temp.root, "notes/empty.md").exists())
+    }
 }
 
 class NoteTagsTest {

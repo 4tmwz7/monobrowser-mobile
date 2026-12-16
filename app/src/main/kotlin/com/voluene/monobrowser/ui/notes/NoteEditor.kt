@@ -114,24 +114,36 @@ internal fun NoteEditor(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    var value by remember(id) { mutableStateOf(TextFieldValue(repository.read(id), TextRange(0))) }
-    val history = remember(id) { EditHistory(TextState(value.text, 0)) }
+    val cachedInitial = remember(id) { repository.readCached(id) }
+    var loaded by remember(id) { mutableStateOf(cachedInitial != null || repository.notes.value.none { it.id == id }) }
+    var value by remember(id) { mutableStateOf(TextFieldValue(cachedInitial.orEmpty(), TextRange(0))) }
+    var history by remember(id) { mutableStateOf(EditHistory(TextState(value.text, 0))) }
     // EditHistory is not observable: this counter makes the toolbar re-read canUndo / canRedo.
     var historyTick by remember(id) { mutableIntStateOf(0) }
     var preview by remember(id) { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(EditorDialog.NONE) }
     var linkSeed by remember { mutableStateOf(TextState("", 0)) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(id) { if (value.text.isBlank()) focus.requestFocus() }
 
     // Time of the last save: the note's file time at first, then the moment after each edit's debounced write.
-    val initialText = remember(id) { value.text }
+    var initialText by remember(id) { mutableStateOf(value.text) }
+    LaunchedEffect(id) {
+        if (!loaded) {
+            val text = repository.readAsync(id)
+            initialText = text
+            value = TextFieldValue(text, TextRange(0))
+            history = EditHistory(TextState(text, 0))
+            historyTick++
+            loaded = true
+        }
+        if (value.text.isBlank()) focus.requestFocus()
+    }
     var savedAt by remember(id) {
         mutableStateOf(repository.notes.value.firstOrNull { it.id == id }?.modified ?: System.currentTimeMillis())
     }
-    LaunchedEffect(value.text) {
+    LaunchedEffect(value.text, loaded) {
         // After the debounced write (see NotesRepository.save); not for merely opening the note.
-        if (value.text != initialText) {
+        if (loaded && value.text != initialText) {
             delay(700)
             savedAt = System.currentTimeMillis()
         }
@@ -254,6 +266,7 @@ internal fun NoteEditor(
                 BasicTextField(
                     value = value,
                     onValueChange = ::onValueChange,
+                    readOnly = !loaded,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onBackground),
                     cursorBrush = SolidColor(scheme.onBackground),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
