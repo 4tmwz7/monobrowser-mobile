@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_shortcuts">Skróty wyszukiwania</string>
+    <string name="search_shortcuts_help">Wpisz w pasku adresu skrót, spację i szukane słowa, np. „w Warszawa” lub „!w Warszawa”. W adresie %s oznacza szukane słowa, a {lang} język aplikacji.</string>
+    <string name="search_shortcuts_add">Dodaj skrót</string>
+    <string name="search_shortcuts_edit">Edytuj skrót</string>
+    <string name="search_shortcuts_delete">Usuń skrót</string>
+    <string name="search_shortcuts_empty">Brak skrótów</string>
+    <string name="search_shortcuts_restore">Przywróć domyślne skróty</string>
+    <string name="search_shortcuts_restore_message">Twoje skróty i zmiany zostaną usunięte.</string>
+    <string name="search_shortcuts_restore_confirm">Przywróć</string>
+    <string name="search_shortcuts_keyword">Skrót, np. w</string>
+    <string name="search_shortcuts_name">Nazwa (opcjonalnie)</string>
+    <string name="search_shortcuts_url">https://example.com/search?q=%s</string>
+    <string name="search_shortcuts_error_keyword">Do 20 liter, cyfr, znaków - lub _</string>
+    <string name="search_shortcuts_error_taken">Ten skrót jest już zajęty</string>
+    <string name="search_shortcuts_error_url">Podaj adres http(s) zawierający %s</string>
+    <string name="search_shortcuts_row">%1$s: szukaj „%2$s”</string>
+</resources>

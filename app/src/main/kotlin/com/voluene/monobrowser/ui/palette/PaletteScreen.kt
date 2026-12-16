@@ -70,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.search.SearchShortcut
+import com.voluene.monobrowser.search.SearchShortcuts
 import com.voluene.monobrowser.util.UrlUtils
 import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +111,9 @@ fun PaletteScreen(
     historyLookup: suspend (String) -> List<PaletteLink>,
     /** Search suggestions of the engine; null = off (setting, private tab, custom engine). */
     suggestionLookup: (suspend (String) -> List<String>)?,
+    /** The search shortcuts in use, and the app's language for their addresses. */
+    shortcuts: List<SearchShortcut>,
+    language: String,
     /** [newTab]: Alt+Enter, open the page in a new tab instead of this one. */
     onResult: (PaletteResult, newTab: Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -134,15 +139,16 @@ fun PaletteScreen(
         history = withContext(Dispatchers.IO) { historyLookup(query.trim()) }
     }
 
+    val shortcut = remember(query, shortcuts, language) { SearchShortcuts.match(query, shortcuts, language) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(query) {
         val lookup = suggestionLookup
-        if (lookup == null || query.isBlank() || PaletteEngine.isCommand(query) || !PaletteEngine.isSearchInput(query)) { suggestions = emptyList(); return@LaunchedEffect }
+        if (lookup == null || query.isBlank() || shortcut != null || PaletteEngine.isCommand(query) || !PaletteEngine.isSearchInput(query)) { suggestions = emptyList(); return@LaunchedEffect }
         delay(150) // debounce: only ask once typing pauses
         suggestions = lookup(query.trim())
     }
-    val results = remember(query, history, tabs, bookmarks, actions, suggestions) {
-        PaletteEngine.addressBar(query, tabs, bookmarks, history, actions, suggestions)
+    val results = remember(query, history, tabs, bookmarks, actions, suggestions, shortcut) {
+        PaletteEngine.addressBar(query, tabs, bookmarks, history, actions, suggestions, shortcut)
     }
     // "Refine": the suggestion goes into the field so it can be extended.
     val refine: (String) -> Unit = { text -> field = TextFieldValue("$text ", TextRange(text.length + 1)) }
@@ -319,6 +325,9 @@ private fun ResultRow(
     val (title, subtitle) = when (result) {
         is PaletteResult.Go ->
             stringResource(if (result.isSearch) R.string.palette_search_for else R.string.palette_go_to, result.input) to ""
+        is PaletteResult.Shortcut ->
+            stringResource(R.string.search_shortcuts_row, result.match.shortcut.label, result.match.query) to
+                UrlUtils.shortUrlLabel(result.match.url)
         is PaletteResult.Suggestion -> result.text to ""
         is PaletteResult.OpenTab -> result.tab.title.ifBlank { UrlUtils.shortUrlLabel(result.tab.url).ifBlank { stringResource(R.string.tab_untitled) } } to
             listOfNotNull(

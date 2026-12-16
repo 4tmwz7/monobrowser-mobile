@@ -124,7 +124,7 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
     return words.all { haystack.contains(it) }
 }
 
-internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
+internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing, SearchShortcuts }
 
 /** Name of the category the row being drawn is listed under; shown on search hits and matched by the search. */
 private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLocalOf<String?> { null }
@@ -300,6 +300,7 @@ private fun SettingsSubPage(shown: Page, env: SettingsEnv, highlight: Highlight?
             Page.FingerprintExceptions -> FingerprintExceptionsPage(manager, back)
             Page.Backup -> BackupPage(manager, back)
             Page.Pairing -> PairingPage(manager, back)
+            Page.SearchShortcuts -> SearchShortcutsPage(manager, back)
             Page.Cost -> SubPage(stringResource(R.string.cost_title), back) { com.voluene.monobrowser.ui.cost.PageCostBody(manager) }
             Page.Tips -> SubPage(stringResource(R.string.tips_title), back) {
                 val current by manager.settings.collectAsState()

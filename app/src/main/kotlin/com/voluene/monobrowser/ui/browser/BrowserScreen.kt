@@ -798,6 +798,7 @@ fun BrowserScreen(manager: TabManager) {
         }
         when (result) {
             is PaletteResult.Go -> go(result.input)
+            is PaletteResult.Shortcut -> go(result.match.url)
             is PaletteResult.Suggestion -> go(result.text)
             is PaletteResult.OpenTab -> manager.switchTo(result.tab.id)
             is PaletteResult.Bookmark -> go(result.link.url)
@@ -1990,6 +1991,8 @@ fun BrowserScreen(manager: TabManager) {
                     suggestionLookup = if (settings.searchSuggestions && !tab.isPrivate) {
                         { q -> SearchSuggestions.fetchCancellable(settings.searchEngine, q, java.util.Locale.getDefault().language) }
                     } else null,
+                    shortcuts = com.voluene.monobrowser.search.SearchShortcuts.effective(settings.searchShortcuts),
+                    language = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language,
                     onResult = { result, newTab -> runPalette(result, newTab) },
                     onDismiss = { overlay = Overlay.None },
                     focusEpoch = paletteFocusEpoch,

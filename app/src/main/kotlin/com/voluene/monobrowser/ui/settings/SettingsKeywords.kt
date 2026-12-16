@@ -7,6 +7,7 @@ import com.voluene.monobrowser.settings.SettingsItem
 internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.SEARCH_ENGINE -> R.string.settings_kw_search_engine
     SettingsItem.SEARCH_SUGGESTIONS -> R.string.settings_kw_search_suggestions
+    SettingsItem.SEARCH_SHORTCUTS -> R.string.settings_kw_search_shortcuts
     SettingsItem.STARTUP -> R.string.settings_kw_startup
     SettingsItem.LANGUAGE -> R.string.settings_kw_language
     SettingsItem.DEFAULT_BROWSER -> R.string.settings_kw_default_browser

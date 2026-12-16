@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.ui.palette
 
 import com.voluene.monobrowser.browser.InternalPages
+import com.voluene.monobrowser.search.ShortcutMatch
 import com.voluene.monobrowser.util.UrlUtils
 import java.text.Normalizer
 
@@ -41,6 +42,8 @@ data class PaletteLink(val title: String, val url: String, val folder: String = 
 sealed interface PaletteResult {
     /** First row: load the typed text as a URL or search it. */
     data class Go(val input: String, val isSearch: Boolean) : PaletteResult
+    /** The typed text is a search shortcut: it goes before [Go], which stays as the way to search the words themselves. */
+    data class Shortcut(val match: ShortcutMatch) : PaletteResult
     /** A search suggestion of the engine (right under the Go row). */
     data class Suggestion(val text: String) : PaletteResult
     data class OpenTab(val tab: PaletteTab) : PaletteResult
@@ -53,7 +56,7 @@ sealed interface PaletteResult {
 enum class PaletteSection { GO, TABS, BOOKMARKS, HISTORY, ACTIONS }
 
 fun PaletteResult.section(): PaletteSection = when (this) {
-    is PaletteResult.Go, is PaletteResult.Suggestion -> PaletteSection.GO
+    is PaletteResult.Go, is PaletteResult.Shortcut, is PaletteResult.Suggestion -> PaletteSection.GO
     is PaletteResult.OpenTab -> PaletteSection.TABS
     is PaletteResult.Bookmark -> PaletteSection.BOOKMARKS
     is PaletteResult.History -> PaletteSection.HISTORY
@@ -206,9 +209,10 @@ object PaletteEngine {
         history: List<PaletteLink>,
         actions: List<PaletteAction>,
         suggestions: List<String> = emptyList(),
+        shortcut: ShortcutMatch? = null,
     ): List<PaletteResult> =
         if (isCommand(query)) commands(query, actions, tabs)
-        else search(query, emptyList(), bookmarks, history, emptyList(), suggestions)
+        else search(query, emptyList(), bookmarks, history, emptyList(), suggestions, shortcut)
 
     /**
      * Commands for `/text`: label typed without spaces first (`/nowak` -> Nowa karta), then keyword aliases
@@ -259,11 +263,13 @@ object PaletteEngine {
         history: List<PaletteLink>,
         actions: List<PaletteAction>,
         suggestions: List<String> = emptyList(),
+        shortcut: ShortcutMatch? = null,
     ): List<PaletteResult> {
         val trimmed = query.trim()
         val words = words(query)
         val out = ArrayList<PaletteResult>()
         if (trimmed.isNotEmpty()) {
+            shortcut?.let { out.add(PaletteResult.Shortcut(it)) }
             val isSearch = isSearchInput(trimmed)
             // monobrowser://...: the pages whose address starts with the text; Enter opens the first one.
             val internal = InternalPages.suggest(trimmed).map { it.address }
@@ -271,7 +277,7 @@ object PaletteEngine {
             if (internal.isEmpty() || exact) out.add(PaletteResult.Go(trimmed, isSearch)) // exact or unknown address
             internal.filter { !(exact && it.equals(trimmed.trimEnd('/'), ignoreCase = true)) }.forEach { out.add(PaletteResult.Go(it, false)) }
             // Engine suggestions only make sense for text that is going to be searched.
-            if (isSearch) {
+            if (isSearch && shortcut == null) {
                 suggestions.filter { !it.equals(trimmed, ignoreCase = true) }.distinctBy { it.lowercase() }
                     .take(MAX_SUGGESTIONS).forEach { out.add(PaletteResult.Suggestion(it)) }
             }

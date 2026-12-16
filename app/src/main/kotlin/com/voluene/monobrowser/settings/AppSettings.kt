@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.settings
 
+import com.voluene.monobrowser.search.SearchShortcut
+import com.voluene.monobrowser.search.SearchShortcuts
 import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -135,6 +137,8 @@ data class AppSettings(
     val readerSerif: Boolean = true,
     /** Ask the search engine for suggestions while typing (never in private tabs). */
     val searchSuggestions: Boolean = true,
+    /** Address bar keywords ("w polska"); null = the built-in ones (see [SearchShortcuts]). */
+    val searchShortcuts: List<SearchShortcut>? = null,
     /** The address bar stays on screen while scrolling (default: it hides on scroll down and returns on scroll up). */
     val alwaysShowBar: Boolean = false,
     /** Address bar: the whole URL instead of the site's host with a lock. */
@@ -307,6 +311,7 @@ object SettingsCodec {
             searchEngine = if (s.searchEngine == SearchEngine.CUSTOM && custom == AppSettings.DEFAULT_CUSTOM_SEARCH_URL) SearchEngine.GOOGLE else s.searchEngine,
             newTabPage = if (s.newTabPage == NewTabPage.HOMEPAGE && home.isEmpty()) NewTabPage.BLANK else s.newTabPage,
             textZoom = s.textZoom.coerceIn(50, 300),
+            searchShortcuts = s.searchShortcuts?.let(SearchShortcuts::sanitize),
             readerFontSize = s.readerFontSize.coerceIn(AppSettings.READER_FONT_RANGE.first, AppSettings.READER_FONT_RANGE.last),
             pinnedSites = s.pinnedSites.filter { UrlUtils.isHttpUrl(it.url) && it.url.length <= 2048 }
                 .distinctBy { it.url }.take(AppSettings.MAX_PINNED).map { it.copy(title = it.title.take(200)) },
