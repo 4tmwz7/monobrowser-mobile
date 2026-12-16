@@ -2216,6 +2216,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** System night mode changed (pushed by the UI): restyle pages that follow the system. */
     fun setSystemDark(dark: Boolean) = appearance.setSystemDark(dark)
 
+    /** Page theme for a WebView outside the tabs (see [PageAppearance.applyStandaloneTheme]). */
+    fun applyStandalonePageTheme(webView: android.webkit.WebView, context: PageThemeContext, url: String, systemDark: Boolean) {
+        appearance.setSystemDark(systemDark) // the caller may be ahead of [setSystemDark]
+        appearance.applyStandaloneTheme(webView, context, url)
+    }
+
     /** Menu / palette: sets (or with null clears) the page theme of the tab's site; private tabs only change memory. */
     fun setSiteTheme(tabId: Long, theme: SiteTheme?) = appearance.setSiteTheme(tabId, theme)
 

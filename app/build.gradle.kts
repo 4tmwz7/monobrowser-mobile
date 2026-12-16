@@ -113,6 +113,8 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.serialization.json)
+    // SVG site icons (browser/SvgIcon.kt); the platform has no SVG decoder.
+    implementation(libs.androidsvg)
     // Handoff / co-browsing: Tink = X25519 (HKDF/AES-GCM come from javax.crypto), ZXing core = QR encode + decode, CameraX = in-app scanner (no Play Services).
     implementation(libs.tink.android)
     implementation(libs.zxing.core)

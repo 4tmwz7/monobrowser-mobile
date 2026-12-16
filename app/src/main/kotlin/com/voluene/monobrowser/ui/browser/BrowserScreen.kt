@@ -2026,6 +2026,10 @@ fun BrowserScreen(manager: TabManager) {
                 if (item != null && file != null) {
                     com.voluene.monobrowser.ui.reader.SavedCopyScreen(
                         item = item, file = file, textZoom = settings.textZoom,
+                        // A new function after a theme change: the viewer restyles itself then.
+                        applyPageTheme = remember(item.url, systemDark, settings.pageThemeMode, settings.darkenPages) {
+                            { web, context -> manager.applyStandalonePageTheme(web, context, item.url, systemDark) }
+                        },
                         onOpenLive = ::openLive,
                         onClose = { overlay = Overlay.None },
                     )

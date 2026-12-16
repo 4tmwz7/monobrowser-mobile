@@ -1,7 +1,9 @@
 package com.voluene.monobrowser.ui.reader
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.view.View
 import android.webkit.RenderProcessGoneDetail
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.browser.PageThemeContext
 import com.voluene.monobrowser.reader.OfflineFiles
 import com.voluene.monobrowser.reader.SavedArticleInfo
 import com.voluene.monobrowser.ui.common.HairLine
@@ -37,12 +40,26 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 /**
  * The saved copy of a page (a web archive), in a WebView of its own that exists only while this screen is open. The
  * browsing WebViews of the tabs never get file access; see [savedCopyWebView] for what this one may do.
  */
 @Composable
-fun SavedCopyScreen(item: SavedArticleInfo, file: File, textZoom: Int, onOpenLive: (String) -> Unit, onClose: () -> Unit) {
+fun SavedCopyScreen(
+    item: SavedArticleInfo,
+    file: File,
+    textZoom: Int,
+    /** Gives the viewer the page appearance of the live page (see [PageThemeContext]). */
+    applyPageTheme: (WebView, PageThemeContext) -> Unit,
+    onOpenLive: (String) -> Unit,
+    onClose: () -> Unit,
+) {
     val fg = MaterialTheme.colorScheme.onBackground
     val openLive = rememberUpdatedState(onOpenLive)
     val close = rememberUpdatedState(onClose)
@@ -58,9 +75,13 @@ fun SavedCopyScreen(item: SavedArticleInfo, file: File, textZoom: Int, onOpenLiv
             AndroidView(
                 factory = { context ->
                     // Without a working system WebView there is nothing to show it in: close instead of crashing.
-                    runCatching<View> { savedCopyWebView(context, file, textZoom, { openLive.value(it) }, { close.value() }) }
-                        .getOrElse { View(context).apply { post { close.value() } } }
+                    runCatching<View> {
+                        val pageContext = PageThemeContext(context.applicationContext, context.findActivity())
+                        savedCopyWebView(pageContext, file, textZoom, { applyPageTheme(it, pageContext) }, { openLive.value(it) }, { close.value() })
+                    }.getOrElse { View(context).apply { post { close.value() } } }
                 },
+                // Settings or the system theme changed while the copy is open.
+                update = { view -> (view as? WebView)?.let { web -> (web.context as? PageThemeContext)?.let { applyPageTheme(web, it) } } },
                 onRelease = { (it as? WebView)?.destroy() },
                 modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
             )
@@ -81,7 +102,14 @@ fun SavedCopyScreen(item: SavedArticleInfo, file: File, textZoom: Int, onOpenLiv
  * an archive, while the file:// address renders by its extension.
  */
 @SuppressLint("SetJavaScriptEnabled")
-private fun savedCopyWebView(context: Context, file: File, textZoom: Int, onLink: (String) -> Unit, onDead: () -> Unit): WebView {
+private fun savedCopyWebView(
+    context: Context,
+    file: File,
+    textZoom: Int,
+    applyTheme: (WebView) -> Unit,
+    onLink: (String) -> Unit,
+    onDead: () -> Unit,
+): WebView {
     val address = Uri.fromFile(file).toString()
     return WebView(context).apply {
         settings.apply {
@@ -118,6 +146,7 @@ private fun savedCopyWebView(context: Context, file: File, textZoom: Int, onLink
                 return true
             }
         }
+        applyTheme(this) // before loading: the copy is dark or light from its first paint
         loadUrl(address)
     }
 }

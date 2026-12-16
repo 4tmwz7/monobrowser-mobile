@@ -55,6 +55,7 @@ The lists keep the licence chosen by their authors; the licences cover the list 
 
 - AndroidX (Core, Activity, Lifecycle, Compose, WebKit) - Apache-2.0
 - Kotlin, kotlinx.coroutines, kotlinx.serialization - Apache-2.0
+- AndroidSVG (`com.caverock:androidsvg-aar` 1.4), Copyright Paul LeBeau (Cave Rock Software) - Apache-2.0 - https://github.com/BigBadaboom/androidsvg. Draws SVG site icons.
 - Google Tink for Android (`com.google.crypto.tink:tink-android` 1.24.0) - Apache-2.0. X25519 key agreement of the device handoff (works on every API level; the platform has it only from API 33).
 - ZXing core (`com.google.zxing:core` 3.5.4) - Apache-2.0. Draws and reads the QR codes of device pairing; no Google Play services.
 - AndroidX CameraX (`camera-core`, `camera-camera2`, `camera-lifecycle`, `camera-view` 1.5.1) - Apache-2.0. The in-app QR scanner of Settings -> Devices.
