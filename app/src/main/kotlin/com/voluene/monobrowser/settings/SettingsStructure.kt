@@ -19,7 +19,10 @@ enum class SettingsItem {
     NEWTAB_PAGE, NEWTAB_FOCUS, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND,
 
     // Appearance
-    UI_STYLE, PALETTE, THEME, MODE, ROUNDED_CORNERS,
+    UI_STYLE,
+    /** The colours: palettes of the default theme, and the way to the other themes. */
+    PALETTE,
+    MODE, ROUNDED_CORNERS,
 
     // Bar and gestures
     TOOLBAR_POSITION, BAR_STYLE, TAB_BAR, TAB_SIDEBAR_STYLE, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR, GESTURES, GESTURE_TIPS,
@@ -53,7 +56,7 @@ enum class SettingsItem {
     DEVICES_ENABLE, DEVICES_NAME, DEVICES_PAIR, DEVICES_LIST,
 
     // About and updates
-    ABOUT_APP, UPDATE_CARD, UPDATE_AUTO, CRASH_REPORT, LICENSES, WEBSITE, ONBOARDING_AGAIN,
+    ABOUT_APP, UPDATE_CARD, UPDATE_AUTO, CRASH_REPORT, LICENSES, ONBOARDING_AGAIN,
 }
 
 /** A run of rows of a category page under one heading (none when [section] is null). */
@@ -89,7 +92,7 @@ object SettingsStructure {
             ),
         ),
         SettingsCategory.APPEARANCE to listOf(
-            block(null, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS),
+            block(null, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS),
         ),
         SettingsCategory.BAR_GESTURES to listOf(
             block(
@@ -138,7 +141,7 @@ object SettingsStructure {
         SettingsCategory.ABOUT to listOf(
             block(
                 null, SettingsItem.ABOUT_APP, SettingsItem.UPDATE_CARD, SettingsItem.UPDATE_AUTO, SettingsItem.CRASH_REPORT,
-                SettingsItem.LICENSES, SettingsItem.WEBSITE, SettingsItem.ONBOARDING_AGAIN,
+                SettingsItem.LICENSES, SettingsItem.ONBOARDING_AGAIN,
             ),
         ),
     )

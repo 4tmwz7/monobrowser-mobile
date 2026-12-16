@@ -39,9 +39,11 @@
     <string name="settings2_identity">Izolacja tożsamości</string>
     <string name="settings2_identity_on">Włączona: każda witryna ma własne ciasteczka i dane</string>
     <string name="settings2_identity_off">Wyłączona: witryny współdzielą ciasteczka jak zwykle</string>
-    <string name="settings2_identity_unsupported">Niedostępna w tej wersji Android System WebView</string>
     <string name="settings2_fingerprint_follows_on">Zgodnie z izolacją witryn (teraz włączone).</string>
     <string name="settings2_fingerprint_follows_off">Zgodnie z izolacją witryn (teraz wyłączone).</string>
+    <string name="settings2_colours">Kolory</string>
+    <string name="settings2_more_themes">Więcej motywów…</string>
+    <string name="settings2_mode_fixed">Ustawione przez motyw %1$s</string>
     <string name="settings2_updates">Aktualizacje</string>
     <string name="settings2_check">Sprawdź</string>
     <string name="settings2_onboarding">Pokaż ekrany powitalne ponownie</string>

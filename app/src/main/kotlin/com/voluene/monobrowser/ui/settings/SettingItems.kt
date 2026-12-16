@@ -22,7 +22,7 @@ import com.voluene.monobrowser.search.SearchSuggestions
 import com.voluene.monobrowser.settings.AppLanguage
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.LinkLongPress
-import com.voluene.monobrowser.settings.CustomThemes
+import com.voluene.monobrowser.settings.ColourChoice
 import com.voluene.monobrowser.settings.NewTabPage
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsItem
@@ -30,7 +30,6 @@ import com.voluene.monobrowser.settings.StartupMode
 import com.voluene.monobrowser.settings.TabBarMode
 import com.voluene.monobrowser.settings.TabSidebarStyle
 import com.voluene.monobrowser.settings.ThemeMode
-import com.voluene.monobrowser.settings.Themes
 import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
@@ -216,12 +215,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
 
         // ---- Appearance ----
-        SettingsItem.THEME -> SettingRow(
-            stringResource(R.string.settings_theme),
-            if (settings.themeId == CustomThemes.ID) stringResource(R.string.settings_theme_custom)
-            else Themes.find(settings.themeId)?.name ?: defaultThemeName(settings),
-            onClick = { env.open(Page.Theme) },
-        )
         SettingsItem.UI_STYLE -> SettingRow(
             stringResource(R.string.settings_ui_style),
             names.uiStyles[settings.uiStyle],
@@ -232,8 +225,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val mono = settings.uiStyle == UiStyle.MONO
             SwitchRow(stringResource(R.string.settings_rounded), reasonUnless(mono, R.string.settings_needs_mono, R.string.settings_rounded_hint), settings.roundedCorners, mono) { v -> env.update { it.copy(roundedCorners = v) } }
         }
-        SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
-        SettingsItem.PALETTE -> PaletteRow(settings) { palette -> env.update { Palettes.choose(it, palette) } }
+        SettingsItem.MODE -> {
+            val colours = ColourChoice.of(settings, android.os.Build.VERSION.SDK_INT)
+            val value = if (colours.fixesLightDark) stringResource(R.string.settings2_mode_fixed, colourName(colours)) else names.modes[settings.themeMode]
+            SettingRow(stringResource(R.string.settings_mode), value, enabled = !colours.fixesLightDark, onClick = { env.showDialog("mode") })
+        }
+        SettingsItem.PALETTE -> ColoursRow(settings, { palette -> env.update { Palettes.choose(it, palette) } }) { env.open(Page.Theme) }
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.BAR_STYLE -> SettingRow(stringResource(R.string.settings_bar_style), names.barStyles[settings.barStyle], onClick = { env.showDialog("barStyle") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })
@@ -375,17 +372,13 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
         SettingsItem.PRIVATE_TABS -> SettingRow(stringResource(R.string.settings_section_private), stringResource(R.string.settings2_private_tabs_hint), onClick = { env.open(Page.PrivateTabs) })
-        SettingsItem.IDENTITY -> SettingRow(
-            stringResource(R.string.settings2_identity),
-            stringResource(
-                when {
-                    !manager.identitySupported -> R.string.settings2_identity_unsupported
-                    settings.siteIsolation -> R.string.settings2_identity_on
-                    else -> R.string.settings2_identity_off
-                },
-            ),
-            onClick = { env.open(Page.Identity) },
-        )
+        SettingsItem.IDENTITY -> if (manager.identitySupported) {
+            SettingRow(
+                stringResource(R.string.settings2_identity),
+                stringResource(if (settings.siteIsolation) R.string.settings2_identity_on else R.string.settings2_identity_off),
+                onClick = { env.open(Page.Identity) },
+            )
+        }
         SettingsItem.PRIVATE_LOCK -> {
             val context = LocalContext.current
             // Without a screen lock there is nothing to ask for: the switch is off and says why.
@@ -547,7 +540,9 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                     if (installable) {
                         MonoButton(stringResource(R.string.update_action_update), updater::startUpdate, inverted = true)
                         MonoButton(stringResource(R.string.update_action_notes), env.showUpdateNotes)
-                    } else {
+                    }
+                    // Also with a release at hand (a newer one may be out); a check is ignored while waiting for the permission.
+                    if (!installable || status.phase != UpdatePhase.NEEDS_PERMISSION) {
                         MonoButton(stringResource(R.string.settings2_check), updater::checkNow, enabled = !busy)
                     }
                 }
@@ -572,7 +567,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
         SettingsItem.LICENSES -> SettingRow(stringResource(R.string.about_licenses), stringResource(R.string.about_licenses_hint), onClick = { env.open(Page.Licenses) })
-        SettingsItem.WEBSITE -> SettingRow(stringResource(R.string.about_website), WEBSITE.removePrefix("https://"), onClick = { env.onOpenUrl(WEBSITE) })
         SettingsItem.ONBOARDING_AGAIN -> SettingRow(stringResource(R.string.settings2_onboarding), stringResource(R.string.settings2_onboarding_hint), onClick = env.showOnboardingAgain)
     }
 }

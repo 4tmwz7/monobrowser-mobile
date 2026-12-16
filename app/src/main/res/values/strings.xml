@@ -194,8 +194,7 @@
     <string name="settings_toolbar_bottom">Bottom</string>
     <string name="settings_toolbar_top">Top</string>
     <string name="settings_theme">Color theme</string>
-    <string name="settings_theme_default">Default (monochrome)</string>
-    <string name="settings_theme_hint">Colors apply immediately. The default theme follows the light/dark setting; the other themes are fixed light or dark.</string>
+    <string name="settings_theme_hint">Colors apply immediately. Each theme here is fixed light or dark; pick a palette under Colours to go back to the default theme.</string>
     <string name="settings_mode">Light / dark</string>
     <string name="settings_mode_system">Follow system</string>
     <string name="settings_mode_light">Light</string>
@@ -242,7 +241,6 @@
     <string name="about_version">Version %1$s</string>
     <string name="about_licenses">Licenses</string>
     <string name="about_licenses_hint">Third-party notices (adblock-rust, filter lists, themes)</string>
-    <string name="about_website">Desktop edition and website</string>
 
     <!-- Onboarding -->
     <string name="onboarding_step">STEP %1$d OF %2$d</string>
@@ -912,7 +910,7 @@
     <!-- Page cost: what each tab costs (estimates) and slowing down greedy background tabs -->
     <string name="cost_title">Page cost</string>
     <string name="cost_estimates_note">All figures are estimates. Android WebView draws every tab in one shared process, so the system cannot say what a single tab costs. MonoBrowser lets each page report what it can see about itself (data transferred, long tasks, timers, video) and converts that to battery with a rough model. The screen is not included.</string>
-    <string name="cost_off">Measuring is off (Settings, Tabs and gestures).</string>
+    <string name="cost_off">Measuring is off (Settings, Performance).</string>
     <string name="cost_section_tabs">Open tabs</string>
     <string name="cost_section_sites">Sites</string>
     <string name="cost_section_app">This app, as counted by Android</string>

@@ -95,11 +95,12 @@ import com.voluene.monobrowser.ui.common.TextInputDialog
 import com.voluene.monobrowser.ui.theme.hexColor
 import com.voluene.monobrowser.settings.AppPalette
 import com.voluene.monobrowser.settings.Palettes
+import com.voluene.monobrowser.settings.ColourChoice
+import com.voluene.monobrowser.ui.common.ColourSwatch
+import com.voluene.monobrowser.ui.common.MoreSwatch
 import com.voluene.monobrowser.ui.common.PalettePicker
 import com.voluene.monobrowser.ui.common.paletteName
-import com.voluene.monobrowser.ui.common.shownPalette
 import com.voluene.monobrowser.ui.theme.accent
-import com.voluene.monobrowser.ui.theme.dynamicThemeProvider
 import com.voluene.monobrowser.ui.theme.themeTokens
 import java.time.Instant
 import java.time.ZoneId
@@ -124,8 +125,6 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
 }
 
 internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
-
-internal const val WEBSITE = "https://monobrowser.vercel.app"
 
 /** Name of the category the row being drawn is listed under; shown on search hits and matched by the search. */
 private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLocalOf<String?> { null }
@@ -157,6 +156,9 @@ fun SettingsScreen(
     var highlight by remember { mutableStateOf(start?.highlight?.let(::Highlight)) }
     var device by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    // The category of a sub-page reached without its category page (a search hit on a phone): the two-pane layout,
+    // e.g. after unfolding, shows it behind the sub-page.
+    var paneCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var clearDialog by remember { mutableStateOf(false) }
     var clearOnExitDialog by remember { mutableStateOf(false) }
@@ -193,6 +195,7 @@ fun SettingsScreen(
     // A category picked from the list, or left again: nothing is waiting to be pointed at.
     fun show(shown: SettingsCategory?) {
         category = shown
+        paneCategory = null
         highlight = null
     }
     // A search hit: the row's own page, over the results (which keep their query). A sub-page row goes straight to the
@@ -202,6 +205,7 @@ fun SettingsScreen(
         focus.clearFocus()
         highlight = Highlight(item)
         page = destination.subPage?.let(::pageOf)
+        paneCategory = destination.category
         category = destination.category.takeIf { destination.subPage == null || window.twoPaneSettings }
     }
     val shownHighlight: () -> Unit = { highlight = null }
@@ -209,7 +213,7 @@ fun SettingsScreen(
         // Tablets, unfolded landscape, DeX: the category list beside the open category (the first one at the start);
         // sub-pages are pushed over the detail pane only.
         val scheme = MaterialTheme.colorScheme
-        val shownCategory = category ?: SettingsStructure.categories.first()
+        val shownCategory = category ?: paneCategory ?: SettingsStructure.categories.first()
         // Each pane keeps clear of the cutout / side navigation bar on its own outer edge only: the list takes the
         // start side, the detail the end side (siblings do not consume each other's insets).
         val side = WindowInsets.sideSafe
@@ -244,8 +248,12 @@ fun SettingsScreen(
     device?.let { DeviceDialogs(manager.handoff, it) { device = null } }
     if (updateNotes) {
         val status by manager.updater.status.collectAsState()
-        status.release?.let { release ->
+        val release = status.release
+        if (release != null) {
             com.voluene.monobrowser.ui.update.UpdateNotesSheet(manager.updater, release, onOpenUrl, onDismiss = { updateNotes = false })
+        } else {
+            // Gone while open: the sheet must not come back by itself with the next release.
+            LaunchedEffect(Unit) { updateNotes = false }
         }
     }
     if (onboardingAgain) {
@@ -325,6 +333,8 @@ private fun LinkedItem(item: SettingsItem, env: SettingsEnv, highlight: Highligh
     ) { SettingItem(item, env) }
     val wanted = highlight?.takeIf { it.item == item }
     LaunchedEffect(wanted) {
+        // An earlier flash may have been cancelled half-way: the row must not stay tinted.
+        flash.snapTo(0f)
         if (wanted == null) return@LaunchedEffect
         val y = snapshotFlow { top }.filterNotNull().first()
         scroll.animateScrollTo((y - margin).coerceAtLeast(0))
@@ -346,36 +356,42 @@ internal fun Section(title: String) {
     )
 }
 
-/** The default theme's name, with its palette once it is not the monochrome one. */
+/** The name of what the colours come from: the palette, the ready-made theme, or "Custom". */
 @Composable
-internal fun defaultThemeName(settings: AppSettings): String {
-    val palette = Palettes.effective(settings.appPalette, android.os.Build.VERSION.SDK_INT)
-    return if (palette == AppPalette.MONO) stringResource(R.string.settings_theme_default)
-    else stringResource(R.string.settings_theme_default_palette, stringResource(paletteName(palette)))
+internal fun colourName(choice: ColourChoice): String = when (choice) {
+    is ColourChoice.Palette -> stringResource(paletteName(choice.palette))
+    is ColourChoice.Ready -> choice.preset.name
+    is ColourChoice.Custom -> stringResource(R.string.settings_theme_custom)
 }
 
-/** The palette swatches, next to "Light / dark"; found by the search under its title and the palettes' names. */
+/**
+ * The colours, one control: the palettes of the default theme, the other theme in use (if any) and the way to all
+ * themes. Found by the search under its title and the palettes' names.
+ */
 @Composable
-internal fun PaletteRow(settings: AppSettings, onSelect: (AppPalette) -> Unit) {
-    val title = stringResource(R.string.settings_palette)
+internal fun ColoursRow(settings: AppSettings, onSelect: (AppPalette) -> Unit, onThemes: () -> Unit) {
+    val title = stringResource(R.string.settings2_colours)
     val sdk = android.os.Build.VERSION.SDK_INT
-    val selected = shownPalette(settings, sdk)
+    val choice = ColourChoice.of(settings, sdk)
+    val name = colourName(choice)
     val names = Palettes.available(sdk).map { stringResource(paletteName(it)) }
     // Among the search results: a plain row that leads here (found by the palettes' names too).
     if (LocalSettingsOpenResult.current != null) {
         val keywords = LocalSettingsKeywords.current + " " + names.joinToString(" ")
-        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsKeywords provides keywords) { SettingRow(title) }
+        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsKeywords provides keywords) { SettingRow(title, name) }
         return
     }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, color = scheme.onBackground, fontSize = 16.sp)
-        // A ready-made or custom theme overrides the palette: say so, nothing is marked.
-        if (selected == null) {
-            val theme = Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_custom)
-            Text(stringResource(R.string.settings_palette_theme_override, theme), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        PalettePicker((choice as? ColourChoice.Palette)?.palette, settings.themeMode, onSelect, Modifier.padding(top = 10.dp)) {
+            when (choice) {
+                is ColourChoice.Palette -> {}
+                is ColourChoice.Ready -> ColourSwatch(name, true, choice.preset.tokens.accent, choice.preset.tokens.bg, onThemes)
+                is ColourChoice.Custom -> ColourSwatch(name, true, choice.colours.accent, choice.colours.bg, onThemes)
+            }
+            MoreSwatch(stringResource(R.string.settings2_more_themes), onThemes)
         }
-        PalettePicker(selected, settings.themeMode, onSelect, Modifier.padding(top = 10.dp))
     }
     HairLine()
 }
@@ -728,13 +744,6 @@ private fun ThemePage(manager: TabManager, onBack: () -> Unit, open: (Page) -> U
     SubPage(stringResource(R.string.settings_theme), onBack) {
         Text(stringResource(R.string.settings_theme_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         val context = androidx.compose.ui.platform.LocalContext.current
-        val own = Themes.tokens(Themes.DEFAULT_ID, settings.themeMode, systemDark, null, settings.appPalette, dynamicThemeProvider(context))
-        ThemeRow(
-            defaultThemeName(settings), null, settings.themeId == Themes.DEFAULT_ID,
-            swatch = listOf(own.bg, own.fg, own.accent, own.danger),
-        ) {
-            manager.updateSettings { it.copy(themeId = Themes.DEFAULT_ID) }
-        }
         Themes.PRESETS.forEach { preset ->
             ThemeRow(preset.name, preset, settings.themeId == preset.id) { manager.updateSettings { it.copy(themeId = preset.id) } }
         }

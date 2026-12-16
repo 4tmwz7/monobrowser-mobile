@@ -15,6 +15,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnboardingLogicTest {
+    @Test fun aRepeatShowsTheFlowWithoutForgettingThatItWasDone() {
+        assertTrue(OnboardingLogic.isShown(done = false, again = false))
+        assertTrue(OnboardingLogic.isShown(done = true, again = true))
+        assertFalse(OnboardingLogic.isShown(done = true, again = false))
+    }
+
     @Test fun aNewInstallationStartsInMaterial() {
         assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings(), 36).uiStyle)
         assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings(uiStyle = UiStyle.MATERIAL), 36).uiStyle)

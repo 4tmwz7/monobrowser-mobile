@@ -196,8 +196,7 @@
     <string name="settings_toolbar_bottom">Dół</string>
     <string name="settings_toolbar_top">Góra</string>
     <string name="settings_theme">Motyw kolorystyczny</string>
-    <string name="settings_theme_default">Domyślny (monochromatyczny)</string>
-    <string name="settings_theme_hint">Kolory działają od razu. Motyw domyślny podąża za ustawieniem jasny/ciemny; pozostałe motywy są na stałe jasne lub ciemne.</string>
+    <string name="settings_theme_hint">Kolory działają od razu. Każdy motyw na tej liście jest na stałe jasny lub ciemny; aby wrócić do domyślnego, wybierz paletę w „Kolorach”.</string>
     <string name="settings_mode">Jasny / ciemny</string>
     <string name="settings_mode_system">Jak w systemie</string>
     <string name="settings_mode_light">Jasny</string>
@@ -244,7 +243,6 @@
     <string name="about_version">Wersja %1$s</string>
     <string name="about_licenses">Licencje</string>
     <string name="about_licenses_hint">Informacje o komponentach zewnętrznych (adblock-rust, listy filtrów, motywy)</string>
-    <string name="about_website">Wersja komputerowa i strona</string>
 
     <!-- Onboarding -->
     <string name="onboarding_step">KROK %1$d Z %2$d</string>
@@ -918,7 +916,7 @@
     <!-- Koszt stron: ile kosztuje każda karta (szacunki) i spowalnianie żarłocznych kart w tle -->
     <string name="cost_title">Koszt stron</string>
     <string name="cost_estimates_note">Wszystkie liczby to szacunki. Android WebView rysuje wszystkie karty w jednym wspólnym procesie, więc system nie powie, ile kosztuje pojedyncza karta. MonoBrowser prosi każdą stronę o raport z tego, co widzi u siebie (pobrane dane, długie zadania, liczniki czasu, wideo) i przelicza to na baterię prostym modelem. Ekran nie jest wliczony.</string>
-    <string name="cost_off">Pomiar jest wyłączony (Ustawienia, Karty i gesty).</string>
+    <string name="cost_off">Pomiar jest wyłączony (Ustawienia, Wydajność).</string>
     <string name="cost_section_tabs">Otwarte karty</string>
     <string name="cost_section_sites">Witryny</string>
     <string name="cost_section_app">Ta aplikacja według Androida</string>
