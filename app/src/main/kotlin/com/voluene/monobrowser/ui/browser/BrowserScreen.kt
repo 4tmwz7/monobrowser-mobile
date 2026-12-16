@@ -1071,10 +1071,10 @@ fun BrowserScreen(manager: TabManager) {
                             androidx.compose.animation.core.animate(
                                 pullProgress.floatValue, if (open) 1f else 0f, velocity / pullDistance.coerceAtLeast(1f), spec,
                             ) { v, _ -> pullProgress.floatValue = v }
-                            if (open) {
+                            if (open && currentOverlay == Overlay.None) {
                                 fromPull = pullShown
                                 wasPull = false
-                                if (currentOverlay == Overlay.None) overlay = Overlay.Tabs
+                                overlay = Overlay.Tabs
                             }
                         } finally {
                             // The pull motion is done in every outcome (when open, Overlay.Tabs keeps the same TabSwitcher mounted).
@@ -1321,8 +1321,8 @@ fun BrowserScreen(manager: TabManager) {
     val pillStaticBelow = pillBottomStaticInsets()
     val navInsets = WindowInsets.navigationBars
     val densityNow = androidx.compose.ui.platform.LocalDensity.current
-    val startPillPadding = remember(toolbarTop, buttonsNavigation, pillStaticBelow, navInsets, densityNow) {
-        PillBarPaddingValues(toolbarTop, buttonsNavigation, pillStaticBelow, navInsets, densityNow)
+    val startPillPadding = remember(toolbarTop, buttonsNavigation, imeInsets, pillStaticBelow, navInsets, densityNow) {
+        PillBarPaddingValues(toolbarTop, buttonsNavigation, imeInsets, pillStaticBelow, navInsets, densityNow)
     }
     fun startBarPadding(on: Boolean): PaddingValues = if (on) startPillPadding else PaddingValues()
     // A web page is resized (once) only at the edge the bar is on, or with the keyboard up (the field just above it).
@@ -1985,9 +1985,17 @@ fun BrowserScreen(manager: TabManager) {
         // Single TabSwitcher instance shared seamlessly between the pull-up gesture and Overlay.Tabs
         // (avoids composing a second LazyVerticalGrid + thumbnails when the pull commits).
         val showTabGrid = pullShown || overlay == Overlay.Tabs
+        val tabGridTransition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        tabGridTransition.targetState = showTabGrid
+        LaunchedEffect(tabGridTransition.currentState, tabGridTransition.targetState) {
+            if (!tabGridTransition.currentState && !tabGridTransition.targetState) {
+                wasPull = false
+                fromPull = false
+            }
+        }
         val tabCounterOrigin = TransformOrigin(0.93f, if (toolbarTop) 0.04f else 0.96f)
         AnimatedVisibility(
-            visible = showTabGrid,
+            visibleState = tabGridTransition,
             enter = if (pullShown || fromPull) EnterTransition.None
                 else fadeIn(Motion.enterTween(200)) + scaleIn(Motion.scaleSpring, initialScale = 0.82f, transformOrigin = tabCounterOrigin),
             exit = if (wasPull) ExitTransition.None
@@ -2508,6 +2516,7 @@ private fun Modifier.webReservePadding(
 private class PillBarPaddingValues(
     private val toolbarTop: Boolean,
     private val buttonsNavigation: Boolean,
+    private val ime: WindowInsets,
     private val below: WindowInsets,
     private val nav: WindowInsets,
     private val density: androidx.compose.ui.unit.Density,
@@ -2517,6 +2526,7 @@ private class PillBarPaddingValues(
     override fun calculateTopPadding() = if (toolbarTop) FloatingBar.RESERVE_DP.dp else 0.dp
     override fun calculateBottomPadding(): androidx.compose.ui.unit.Dp {
         if (toolbarTop) return 0.dp
+        if (ime.getBottom(density) > 0) return FloatingBar.RESERVE_DP.dp
         val belowPx = below.getBottom(density)
         val paddedPx = if (buttonsNavigation) nav.getBottom(density) else 0
         val liftDp = with(density) { (belowPx - paddedPx).coerceAtLeast(0).toDp() }

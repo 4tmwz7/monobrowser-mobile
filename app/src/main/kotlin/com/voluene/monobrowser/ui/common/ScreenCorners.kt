@@ -191,11 +191,17 @@ fun Modifier.cornerSafeHorizontalPadding(
             val rect = coordinates.boundsInWindow()
             if (inMotion(rect, coordinates.size)) return@onGloballyPositioned
             val insets = view.rootWindowInsets
-            if (ConcentricCorners.testCorners == null && rect == shared.lastRect && insets === shared.lastInsets) return@onGloballyPositioned
+            val marginPx = with(density) { margin.toPx() }
+            if (ConcentricCorners.testCorners == null && rect == shared.lastRect && insets === shared.lastInsets &&
+                fromBottom == shared.lastFromBottom && sampleFraction == shared.lastSampleFraction && marginPx == shared.lastMarginPx
+            ) return@onGloballyPositioned
             shared.lastRect = rect
             shared.lastInsets = insets
+            shared.lastFromBottom = fromBottom
+            shared.lastSampleFraction = sampleFraction
+            shared.lastMarginPx = marginPx
             val y = if (fromBottom) rect.bottom - rect.height * sampleFraction else rect.top + rect.height * sampleFraction
-            val next = ConcentricCorners.horizontalInsets(rect, ConcentricCorners.displayCorners(view), y, fromBottom, with(density) { margin.toPx() })
+            val next = ConcentricCorners.horizontalInsets(rect, ConcentricCorners.displayCorners(view), y, fromBottom, marginPx)
             if (next.first != shared.start) shared.start = next.first
             if (next.second != shared.end) shared.end = next.second
         }
@@ -209,6 +215,9 @@ class CornerInsets {
     var end by mutableStateOf(0f)
     internal var lastRect: Rect? = null
     internal var lastInsets: AndroidWindowInsets? = null
+    internal var lastFromBottom: Boolean = false
+    internal var lastSampleFraction: Float = Float.NaN
+    internal var lastMarginPx: Float = Float.NaN
 }
 
 /** The padding of [cornerSafeHorizontalPadding] without measuring: a copy of an element (e.g. the neighbour's bar) that sits where [shared]'s owner will. */
