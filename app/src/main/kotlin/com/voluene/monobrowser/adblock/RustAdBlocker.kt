@@ -278,7 +278,8 @@ class RustAdBlocker internal constructor(
 
     private companion object {
         const val MAX_BRIDGE_ARG = 200_000
-        val genericScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Serialized background worker so genericCss responses return and apply in strict FIFO order.
+        val genericScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     }
 }
 

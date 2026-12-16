@@ -122,7 +122,8 @@ object CosmeticScript {
     if (genericHide) return;
     var seenC = Object.create(null), seenI = Object.create(null);
     var hasSet = typeof Set === 'function';
-    var pendingSub = hasSet ? new Set() : [], pendingAttr = hasSet ? new Set() : [], timer = 0, firstFlush = true;
+    var pendingSub = hasSet ? new Set() : [], pendingAttr = hasSet ? new Set() : [], pendingChunks = [];
+    var timer = 0, idle = 0, firstFlush = true;
     var gm = window.$GENERIC_BRIDGE;
     var hasGm = !!(gm && typeof gm.postMessage === 'function');
     if (hasGm) {
@@ -131,30 +132,35 @@ object CosmeticScript {
     function runIdle() {
       timer = 0;
       if (!firstFlush && window.requestIdleCallback) {
-        window.requestIdleCallback(flush, { timeout: 600 });
+        idle = window.requestIdleCallback(flush, { timeout: 300 });
       } else {
         flush();
       }
     }
-    function schedule() {
-      if (!timer) timer = setTimeout(runIdle, firstFlush ? 250 : 500);
+    function schedule(fast) {
+      if (timer || idle) return;
+      if (fast) {
+        if (window.requestIdleCallback) idle = window.requestIdleCallback(flush, { timeout: 150 });
+        else timer = setTimeout(flush, 50);
+      } else {
+        timer = setTimeout(runIdle, firstFlush ? 250 : 350);
+      }
     }
     function queueSub(n) {
       if (!n || n.nodeType !== 1) return;
       if (hasSet) pendingSub.add(n); else pendingSub.push(n);
-      schedule();
+      schedule(false);
     }
     function queueAttr(n) {
       if (!n || n.nodeType !== 1) return;
       if (hasSet) pendingAttr.add(n); else pendingAttr.push(n);
-      schedule();
+      schedule(false);
     }
     var MAX_NODES = 2000;
     function flush() {
+      timer = 0;
+      idle = 0;
       firstFlush = false;
-      var subs = pendingSub, attrs = pendingAttr;
-      pendingSub = hasSet ? new Set() : [];
-      pendingAttr = hasSet ? new Set() : [];
       var cs = [], is = [], visited = 0, more = false;
       function visit(el) {
         visited++;
@@ -163,37 +169,59 @@ object CosmeticScript {
         var cl = el.classList;
         if (cl && cl.length) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (!seenC[c]) { seenC[c] = 1; cs.push(c); } }
       }
-      if (hasSet) {
-        attrs.forEach(function (el) {
-          if (visited >= MAX_NODES) { pendingAttr.add(el); more = true; return; }
-          if (el.isConnected && !subs.has(el)) visit(el);
-        });
-        subs.forEach(function (n) {
-          if (visited >= MAX_NODES) { pendingSub.add(n); more = true; return; }
-          if (!n.isConnected) return;
-          for (var p = n.parentNode; p; p = p.parentNode) { if (subs.has(p)) return; }
-          visit(n);
-          if (n.firstElementChild && n.querySelectorAll) {
-            var all = n.querySelectorAll('[class],[id]');
-            for (var j = 0; j < all.length; j++) visit(all[j]);
-          }
-        });
-      } else {
-        for (var a = 0; a < attrs.length; a++) {
-          var el = attrs[a];
-          if (el.isConnected) visit(el);
-        }
-        for (var k = 0; k < subs.length; k++) {
-          var n = subs[k];
-          if (!n.isConnected) continue;
-          visit(n);
-          if (n.firstElementChild && n.querySelectorAll) {
-            var all = n.querySelectorAll('[class],[id]');
-            for (var j = 0; j < all.length; j++) visit(all[j]);
+      if (pendingChunks.length) {
+        var nextChunks = [];
+        for (var c = 0; c < pendingChunks.length; c++) {
+          var pair = pendingChunks[c], list = pair[0], idx = pair[1];
+          if (visited >= MAX_NODES) { nextChunks.push(pair); more = true; continue; }
+          for (; idx < list.length; idx++) {
+            if (visited >= MAX_NODES) { nextChunks.push([list, idx]); more = true; break; }
+            if (list[idx].isConnected) visit(list[idx]);
           }
         }
+        pendingChunks = nextChunks;
       }
-      if (more) schedule();
+      if (visited < MAX_NODES) {
+        var subs = pendingSub, attrs = pendingAttr;
+        pendingSub = hasSet ? new Set() : [];
+        pendingAttr = hasSet ? new Set() : [];
+        if (hasSet) {
+          attrs.forEach(function (el) {
+            if (visited >= MAX_NODES) { pendingAttr.add(el); more = true; return; }
+            if (el.isConnected && !subs.has(el)) visit(el);
+          });
+          subs.forEach(function (n) {
+            if (visited >= MAX_NODES) { pendingSub.add(n); more = true; return; }
+            if (!n.isConnected) return;
+            for (var p = n.parentNode; p; p = p.parentNode) { if (subs.has(p)) return; }
+            visit(n);
+            if (n.firstElementChild && n.querySelectorAll) {
+              var all = n.querySelectorAll('[class],[id]');
+              for (var j = 0; j < all.length; j++) {
+                if (visited >= MAX_NODES) { pendingChunks.push([all, j]); more = true; break; }
+                visit(all[j]);
+              }
+            }
+          });
+        } else {
+          for (var a = 0; a < attrs.length; a++) {
+            var el = attrs[a];
+            if (el.isConnected) visit(el);
+          }
+          for (var k = 0; k < subs.length; k++) {
+            var n = subs[k];
+            if (!n.isConnected) continue;
+            visit(n);
+            if (n.firstElementChild && n.querySelectorAll) {
+              var all = n.querySelectorAll('[class],[id]');
+              for (var j = 0; j < all.length; j++) visit(all[j]);
+            }
+          }
+        }
+      } else if ((hasSet ? pendingSub.size + pendingAttr.size : pendingSub.length + pendingAttr.length) > 0) {
+        more = true;
+      }
+      if (more) schedule(true);
       if (cs.length || is.length) {
         if (hasGm) gm.postMessage(href + '\u0000' + cs.join('\n') + '\u0000' + is.join('\n'));
         else applyGeneric(b.genericCss(href, cs.join('\n'), is.join('\n')));

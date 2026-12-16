@@ -33,8 +33,12 @@ class CosmeticScriptTest {
         assertTrue(js.contains("requestIdleCallback"))
         assertTrue(js.contains("firstElementChild"))
         assertTrue(js.contains("isConnected"))
+        assertTrue(js.contains("pendingChunks"))
         assertFalse(js.contains("\$BRIDGE_NAME"))
         assertFalse(js.contains("\$GENERIC_BRIDGE"))
+        for ((open, close) in listOf('(' to ')', '{' to '}', '[' to ']')) {
+            assertEquals("$open$close", js.count { it == open }, js.count { it == close })
+        }
     }
 
     @Test fun documentStartRunsScriptletsFirstAndFallsBackWhenEvalIsBlocked() {
