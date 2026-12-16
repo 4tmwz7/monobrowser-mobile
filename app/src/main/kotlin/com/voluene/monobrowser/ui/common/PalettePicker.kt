@@ -86,7 +86,7 @@ fun PalettePicker(selected: AppPalette?, mode: ThemeMode, onSelect: (AppPalette)
                 }
                 Text(
                     stringResource(paletteName(palette)), color = scheme.onBackground, fontSize = 12.sp, lineHeight = 15.sp,
-                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 2,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
