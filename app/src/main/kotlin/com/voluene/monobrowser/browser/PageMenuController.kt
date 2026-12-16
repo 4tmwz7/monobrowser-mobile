@@ -61,21 +61,8 @@ internal class PageMenuController(
 
     /** The window can draw pop-up menus at the pointer (set by the screen); without it no page menu exists (and one that does goes). */
     fun setPointerMenusAllowed(allowed: Boolean) {
-        val wasAllowed = pointerMenusAllowed
         pointerMenusAllowed = allowed
-        if (!allowed) {
-            _pageMenu.value = null
-        } else if (!wasAllowed) {
-            // Window became wide/DeX/unfolded: wire any existing non-glance WebViews now and inject into current pages.
-            val glanceId = core.glance.value?.id
-            core.webViews.forEach { (id, view) ->
-                val mono = view as? MonoWebView ?: return@forEach
-                if (id != glanceId && mono !in bridged) {
-                    installBridgeNow(id, mono)
-                    runCatching { mono.evaluateJavascript(PageMenuScript.SCRIPT, null) }
-                }
-            }
-        }
+        if (!allowed) _pageMenu.value = null
     }
 
     // --- The page's right-click bridge ---
@@ -89,19 +76,8 @@ internal class PageMenuController(
     /** The fallback of each tab's last right click that waits for the page's report. */
     private val fallbacks = HashMap<Long, Runnable>()
 
-    /**
-     * Installs the page right-click bridge when pointer menus are enabled for the window.
-     * On narrow phone screens where [pointerMenusAllowed] is false, skips installing the document-start script
-     * and bridge (long-press and mouse link fallback use the native hit test; [setPointerMenusAllowed] wires
-     * existing WebViews lazily if the window later expands to tablet/DeX).
-     */
     fun installBridge(tabId: Long, webView: MonoWebView) {
-        if (!pointerMenusAllowed) return
-        installBridgeNow(tabId, webView)
-    }
-
-    private fun installBridgeNow(tabId: Long, webView: MonoWebView) {
-        if (webView in bridged || !WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        if (!WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         runCatching {
             WebViewCompat.addWebMessageListener(webView, PageMenuScript.BRIDGE, setOf("*")) { _, message, sourceOrigin, isMainFrame, _ ->
                 onPageMenuMessage(tabId, webView, message.data, isMainFrame, sourceOrigin.toString())
