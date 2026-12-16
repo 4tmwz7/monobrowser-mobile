@@ -89,6 +89,5 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.UPDATE_AUTO -> R.string.settings_kw_update_auto
     SettingsItem.CRASH_REPORT -> R.string.settings_kw_crash_report
     SettingsItem.LICENSES -> R.string.settings_kw_licenses
-    SettingsItem.WEBSITE -> R.string.settings_kw_website
     SettingsItem.ONBOARDING_AGAIN -> R.string.settings_kw_onboarding_again
 }

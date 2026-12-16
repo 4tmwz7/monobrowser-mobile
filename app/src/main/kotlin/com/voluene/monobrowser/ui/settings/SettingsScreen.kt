@@ -125,8 +125,6 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
 
 internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
 
-internal const val WEBSITE = "https://monobrowser.vercel.app"
-
 /** Name of the category the row being drawn is listed under; shown on search hits and matched by the search. */
 private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLocalOf<String?> { null }
 

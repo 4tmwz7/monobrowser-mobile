@@ -133,7 +133,6 @@
     <string name="settings_kw_update_auto" translatable="false">About and updates, O aplikacji i aktualizacje, automatyczne aktualizacje, auto update</string>
     <string name="settings_kw_crash_report" translatable="false">About and updates, O aplikacji i aktualizacje, raport o błędzie, crash report, awaria, diagnostyka</string>
     <string name="settings_kw_licenses" translatable="false">About and updates, O aplikacji i aktualizacje, licencje, licenses, open source</string>
-    <string name="settings_kw_website" translatable="false">About and updates, O aplikacji i aktualizacje, strona projektu, website, www</string>
     <string name="settings_kw_onboarding_again" translatable="false">ekrany powitalne, welcome, onboarding, pierwsze uruchomienie, first run, od nowa, start over, kreator, setup</string>
     <string name="settings2_adblock_link">Ad blocking settings</string>
 </resources>

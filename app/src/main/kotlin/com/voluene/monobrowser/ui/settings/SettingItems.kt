@@ -570,7 +570,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
         SettingsItem.LICENSES -> SettingRow(stringResource(R.string.about_licenses), stringResource(R.string.about_licenses_hint), onClick = { env.open(Page.Licenses) })
-        SettingsItem.WEBSITE -> SettingRow(stringResource(R.string.about_website), WEBSITE.removePrefix("https://"), onClick = { env.onOpenUrl(WEBSITE) })
         SettingsItem.ONBOARDING_AGAIN -> SettingRow(stringResource(R.string.settings2_onboarding), stringResource(R.string.settings2_onboarding_hint), onClick = env.showOnboardingAgain)
     }
 }

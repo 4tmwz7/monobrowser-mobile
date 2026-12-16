@@ -53,7 +53,7 @@ enum class SettingsItem {
     DEVICES_ENABLE, DEVICES_NAME, DEVICES_PAIR, DEVICES_LIST,
 
     // About and updates
-    ABOUT_APP, UPDATE_CARD, UPDATE_AUTO, CRASH_REPORT, LICENSES, WEBSITE, ONBOARDING_AGAIN,
+    ABOUT_APP, UPDATE_CARD, UPDATE_AUTO, CRASH_REPORT, LICENSES, ONBOARDING_AGAIN,
 }
 
 /** A run of rows of a category page under one heading (none when [section] is null). */
@@ -138,7 +138,7 @@ object SettingsStructure {
         SettingsCategory.ABOUT to listOf(
             block(
                 null, SettingsItem.ABOUT_APP, SettingsItem.UPDATE_CARD, SettingsItem.UPDATE_AUTO, SettingsItem.CRASH_REPORT,
-                SettingsItem.LICENSES, SettingsItem.WEBSITE, SettingsItem.ONBOARDING_AGAIN,
+                SettingsItem.LICENSES, SettingsItem.ONBOARDING_AGAIN,
             ),
         ),
     )
