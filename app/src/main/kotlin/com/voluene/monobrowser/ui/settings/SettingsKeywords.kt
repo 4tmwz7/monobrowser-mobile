@@ -43,6 +43,7 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.FINGERPRINT_EXCEPTIONS -> R.string.settings_kw_fingerprint_exceptions
     SettingsItem.CLEAR_DATA -> R.string.settings_kw_clear_data
     SettingsItem.CLEAR_ON_EXIT -> R.string.settings_kw_clear_on_exit
+    SettingsItem.PASSWORDS -> R.string.settings_kw_passwords
     SettingsItem.PRIVATE_TABS -> R.string.settings_kw_private_tabs
     SettingsItem.PRIVATE_LOCK -> R.string.settings_kw_private_lock
     SettingsItem.PRIVATE_SECURE -> R.string.settings_kw_private_secure

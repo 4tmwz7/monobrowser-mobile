@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_passwords_title">Passwords and passkeys</string>
+    <string name="login_passwords_hint">Your password manager fills in logins on websites. Tap to choose it in Android settings.</string>
+    <string name="login_passkeys_supported">Passkeys: supported on this device. The password manager also has to trust this browser.</string>
+    <string name="login_passkeys_old_android">Passkeys: they need Android 9 or newer.</string>
+    <string name="login_passkeys_old_webview">Passkeys: not supported by this version of Android System WebView.</string>
+</resources>

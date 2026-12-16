@@ -471,6 +471,7 @@ internal class WebViewPool(
                 cacheMode = WebSettings.LOAD_NO_CACHE
             }
         }
+        Passkeys.enable(webView.settings)
         if (tab.desktopMode) appearance.applyDesktopMode(webView, true)
         appearance.applyPageTheme(webView, pageContext, pageContext.dark, force = true)
         // Renderers of tabs that are not on screen get a lower priority (the system may reclaim them first).

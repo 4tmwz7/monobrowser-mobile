@@ -30,6 +30,7 @@ Release builds check GitHub Releases for updates on startup and every 6 hours (c
 - **Private tabs:** isolated WebView `Profile` (where supported), optional biometric / screen-lock protection, Recents/screenshot blocking (`FLAG_SECURE`), and automatic cleanup on exit.
 - **Per-site identities:** optional WebView profile isolation per registrable domain with built-in and custom SSO link groups, LRU/age pruning, and per-site data clearing.
 - **Fingerprint randomization:** optional deterministic per-site/per-session noise on small canvas, WebGL, and Web Audio readbacks plus coarsened hardware/screen values, with per-site exceptions.
+- **Passwords and passkeys:** no vault of its own. Logins are filled by the Android autofill service you choose; passkeys (WebAuthn) go through the system's password manager, which has to trust the browser (Settings → Privacy and security).
 - **Link & transport hardening:** tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`, ...), optional HTTPS-Only mode, certificate error interstitials, per-site camera/microphone/location permissions, clear-data-on-exit, and `.user.js` userscripts (`GM_addStyle`, `GM_info`).
 
 ### Reading and Highlights

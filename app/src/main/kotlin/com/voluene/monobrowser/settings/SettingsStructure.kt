@@ -32,6 +32,8 @@ enum class SettingsItem {
 
     // Privacy and security
     HTTPS_ONLY, STRIP_TRACKING, PERMISSIONS, FINGERPRINT, FINGERPRINT_EXCEPTIONS, CLEAR_DATA, CLEAR_ON_EXIT,
+    /** Password autofill and passkeys: opens the system's autofill settings. */
+    PASSWORDS,
     /** A row that opens the private tabs sub-page. */
     PRIVATE_TABS,
     PRIVATE_LOCK, PRIVATE_SECURE, PRIVATE_CLEAR_SHARED,
@@ -110,7 +112,7 @@ object SettingsStructure {
                 SettingsSection.WEBSITES, SettingsItem.HTTPS_ONLY, SettingsItem.STRIP_TRACKING, SettingsItem.PERMISSIONS,
                 SettingsItem.FINGERPRINT, SettingsItem.FINGERPRINT_EXCEPTIONS,
             ),
-            block(SettingsSection.DATA, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT),
+            block(SettingsSection.DATA, SettingsItem.PASSWORDS, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT),
             block(SettingsSection.ISOLATION, SettingsItem.PRIVATE_TABS, SettingsItem.IDENTITY),
         ),
         SettingsCategory.PAGES to listOf(

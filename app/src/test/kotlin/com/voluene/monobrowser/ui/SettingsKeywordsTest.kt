@@ -45,6 +45,11 @@ class SettingsKeywordsTest {
         assertFinds("font", SettingsItem.TEXT_SIZE, SettingsItem.READER_FONT)
     }
 
+    @Test fun passwordsAndPasskeysAreFound() {
+        listOf("hasła", "password", "passkey", "klucz dostępu", "autouzupełnianie", "autofill", "bitwarden")
+            .forEach { assertFinds(it, SettingsItem.PASSWORDS) }
+    }
+
     @Test fun theColoursControlIsFoundByWhatItReplaced() {
         listOf("paleta kolorów", "color palette", "motyw kolorystyczny", "color theme", "kolory", "custom")
             .forEach { assertFinds(it, SettingsItem.PALETTE) }

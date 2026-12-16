@@ -371,6 +371,22 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 MonoButton(stringResource(R.string.update_action_update), manager.adBlocker::updateListsNow, enabled = !lists.updating)
             }
         }
+        SettingsItem.PASSWORDS -> {
+            val context = LocalContext.current
+            val passkeys = remember { com.voluene.monobrowser.browser.Passkeys.current() }
+            val state = stringResource(
+                when (passkeys) {
+                    com.voluene.monobrowser.browser.PasskeySupport.SUPPORTED -> R.string.login_passkeys_supported
+                    com.voluene.monobrowser.browser.PasskeySupport.NEEDS_ANDROID_9 -> R.string.login_passkeys_old_android
+                    com.voluene.monobrowser.browser.PasskeySupport.NEEDS_WEBVIEW_UPDATE -> R.string.login_passkeys_old_webview
+                },
+            )
+            SettingRow(
+                stringResource(R.string.login_passwords_title),
+                stringResource(R.string.login_passwords_hint) + "\n" + state,
+                onClick = { com.voluene.monobrowser.browser.openAutofillSettings(context) },
+            )
+        }
         SettingsItem.PRIVATE_TABS -> SettingRow(stringResource(R.string.settings_section_private), stringResource(R.string.settings2_private_tabs_hint), onClick = { env.open(Page.PrivateTabs) })
         SettingsItem.IDENTITY -> if (manager.identitySupported) {
             SettingRow(
