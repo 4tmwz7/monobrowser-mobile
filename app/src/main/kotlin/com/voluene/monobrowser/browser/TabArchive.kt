@@ -15,7 +15,8 @@ object TabArchive {
     data class Candidate(val id: Long, val url: String, val isPrivate: Boolean, val pinned: Boolean, val lastActiveAt: Long)
 
     /**
-     * The tabs to archive: not on screen ([visible], which holds the active tab), not pinned, not private, not playing
+     * The tabs to archive: not on screen ([visible], which holds the active tab), not pinned (callers pass "never sleep"
+     * tabs as pinned: kept like pinned ones), not private, not playing
      * media ([playing]), showing a web page, and not looked at for [days] days. 0 days = never. A tab of unknown age,
      * or one "from the future" (the clock was set back), stays.
      */

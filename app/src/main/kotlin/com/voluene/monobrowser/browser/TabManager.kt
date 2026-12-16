@@ -453,7 +453,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (days <= 0) return
         val now = System.currentTimeMillis()
         val candidates = _tabs.value.filterNot { it.showsLocalDocument }.map {
-            TabArchive.Candidate(it.id, errorUrls[it.id] ?: it.url, it.isPrivate, it.pinned, lastActiveAt.getOrPut(it.id) { now })
+            TabArchive.Candidate(it.id, errorUrls[it.id] ?: it.url, it.isPrivate, it.pinned || it.neverSleep, lastActiveAt.getOrPut(it.id) { now })
         }
         // Playing (also a paused floating video), and the tabs of a workspace shared live with another device.
         val shared = handoff.state.value.session?.workspaceId
@@ -725,7 +725,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val now = System.currentTimeMillis()
         val inactive: Set<Long> = if (saved == null) emptySet() else {
             val shown = saved.splitByWorkspace[saved.currentWorkspaceId]?.takeIf { saved.activeTabId == it.leftTabId || saved.activeTabId == it.rightTabId }
-            val candidates = saved.tabs.map { TabArchive.Candidate(it.id, it.url, false, it.pinned, it.lastActiveAt) }
+            val candidates = saved.tabs.map { TabArchive.Candidate(it.id, it.url, false, it.pinned || it.neverSleep, it.lastActiveAt) }
             val visible = setOfNotNull(saved.activeTabId, shown?.leftTabId, shown?.rightTabId)
             TabArchive.select(candidates, now, settingsFile.value.archiveTabsAfterDays, visible).toSet()
         }
