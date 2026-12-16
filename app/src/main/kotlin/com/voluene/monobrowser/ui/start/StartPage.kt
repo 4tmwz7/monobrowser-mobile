@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.start
 
+import android.text.format.Formatter
 import androidx.compose.ui.draw.clip
 import com.voluene.monobrowser.ui.common.handCursor
 import com.voluene.monobrowser.ui.common.mouseButtons
@@ -305,8 +306,10 @@ private fun ColumnScope.StartSections(
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.12f)))
                 Column(Modifier.fillMaxWidth().clickable { onOpenSaved(item) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(item.title.ifBlank { item.url }, color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val minutes = if (item.hasText) stringResource(R.string.reader_minutes, item.minutes) else ""
+                    val size = if (item.hasCopy) stringResource(R.string.offline_copy_size, Formatter.formatShortFileSize(LocalContext.current, item.offlineBytes)) else ""
                     Text(
-                        if (item.hasText) "${item.site}  \u00b7  ${stringResource(R.string.reader_minutes, item.minutes)}" else item.site,
+                        listOf(item.site, minutes, size).filter { it.isNotBlank() }.joinToString("  \u00b7  "),
                         color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
