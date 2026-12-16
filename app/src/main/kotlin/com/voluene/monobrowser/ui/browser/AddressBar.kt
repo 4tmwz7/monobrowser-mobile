@@ -288,10 +288,15 @@ internal fun AddressBar(
     }
     val chrome = rememberBarChrome(frozen = { moving.value })
     if (chromeOut != null) androidx.compose.runtime.SideEffect { chromeOut.value = chrome }
-    val calls = BarCalls(
+    val calls = remember(
         onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
         onBookmarks, onToggleBookmark, onShare, onReader, blockedCount, onShowTabs,
-    )
+    ) {
+        BarCalls(
+            onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
+            onBookmarks, onToggleBookmark, onShare, onReader, blockedCount, onShowTabs,
+        )
+    }
     val insets = barInsets(toolbarTop, floating)
     // The bar's touch area: the whole docked bar, only the pill (and its side buttons) of a floating one.
     val gestures = areaModifier
@@ -547,15 +552,18 @@ internal fun BarPicture(
         bg = if (tab.isPrivate) scheme.onBackground else scheme.background,
         fg = if (tab.isPrivate) scheme.background else scheme.onBackground,
         fullAddress = fullAddress, bookmarked = false, interactive = false, chrome = chrome ?: own,
-        calls = BarCalls(onReader = {}), progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop, floating),
+        calls = PREVIEW_BAR_CALLS, progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop, floating),
         floating = floating, modifier = modifier.fillMaxWidth().clearAndSetSemantics {},
     )
 }
 
 private const val NEW_TAB_PREVIEW_ID = -1L
 
+private val PREVIEW_BAR_CALLS = BarCalls(onReader = {})
+
 /** What the elements of the bar do when tapped (the neighbour's copy has none and is not interactive). */
-internal class BarCalls(
+@androidx.compose.runtime.Immutable
+internal data class BarCalls(
     val onOpenPalette: () -> Unit = {},
     val onAddressLongPress: () -> Unit = {},
     val onSiteInfo: () -> Unit = {},

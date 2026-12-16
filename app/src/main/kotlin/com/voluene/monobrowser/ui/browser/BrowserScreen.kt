@@ -198,6 +198,8 @@ private fun AnimatedContentTransitionScope<Overlay>.overlayTransition(from: Over
     return (enter togetherWith exit using null).apply { targetContentZIndex = if (to == Overlay.None) 0f else 1f }
 }
 
+private val ZERO_INSETS = WindowInsets(0, 0, 0, 0)
+
 @Composable
 fun BrowserScreen(manager: TabManager) {
     val tabs by manager.tabs.collectAsState()
@@ -1134,19 +1136,26 @@ fun BrowserScreen(manager: TabManager) {
     }
     val untitledLabel = stringResource(R.string.tab_untitled)
     val currentWorkspace = workspaces.firstOrNull { it.id == currentWorkspaceId }
-    val stripModel = if (stripPlacement != StripPlacement.NONE) com.voluene.monobrowser.ui.tabs.TabStripModel(
-        // Locked private tabs show nothing of their page (no title, address or icon).
-        tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
-        activeId = activeId,
-        split = splitPair.takeIf { splitActive },
-        audible = audibleTabs,
-        workspaceIcon = currentWorkspace?.icon.orEmpty().ifEmpty { "•" },
-        workspaceName = workspaceNames[currentWorkspaceId].orEmpty(),
-        icons = startIcons,
-        lockedIds = lockedPrivateIds,
-        untitled = untitledLabel,
-        collapsed = settings.tabSideCollapsed,
-    ) else null
+    val stripModel = if (stripPlacement != StripPlacement.NONE) {
+        val wsIcon = currentWorkspace?.icon.orEmpty().ifEmpty { "•" }
+        val wsName = workspaceNames[currentWorkspaceId].orEmpty()
+        val shownSplit = splitPair.takeIf { splitActive }
+        remember(workspaceTabs, lockedPrivateIds, activeId, shownSplit, audibleTabs, wsIcon, wsName, startIcons, untitledLabel, settings.tabSideCollapsed) {
+            com.voluene.monobrowser.ui.tabs.TabStripModel(
+                // Locked private tabs show nothing of their page (no title, address or icon).
+                tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
+                activeId = activeId,
+                split = shownSplit,
+                audible = audibleTabs,
+                workspaceIcon = wsIcon,
+                workspaceName = wsName,
+                icons = startIcons,
+                lockedIds = lockedPrivateIds,
+                untitled = untitledLabel,
+                collapsed = settings.tabSideCollapsed,
+            )
+        }
+    } else null
     val stripCalls = remember(manager) {
         com.voluene.monobrowser.ui.tabs.TabStripCalls(
             onSwitch = { manager.switchTo(it) },
@@ -1268,8 +1277,10 @@ fun BrowserScreen(manager: TabManager) {
     val backgroundBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(manager.startBackground.peek(settings.startBackground), backgroundWanted, settings.startBackground) {
         value = if (backgroundWanted) withContext(Dispatchers.IO) { manager.startBackground.load(settings.startBackground) } else value
     }
-    val startBackgroundImage = backgroundBitmap?.takeIf { settings.startBackground > 0 }?.let {
-        StartBackgroundImage(it, StartBackground.overlayAlpha(settings.startBackgroundDim), settings.startBackgroundGrayscale)
+    val startBackgroundImage = remember(backgroundBitmap, settings.startBackground, settings.startBackgroundDim, settings.startBackgroundGrayscale) {
+        backgroundBitmap?.takeIf { settings.startBackground > 0 }?.let {
+            StartBackgroundImage(it, StartBackground.overlayAlpha(settings.startBackgroundDim), settings.startBackgroundGrayscale)
+        }
     }
     // Bottom bar: the start page's picture reaches under the status bar (the page keeps its own top padding).
     // With the top bar the status strip belongs to the bar, so the picture stays below it.
@@ -1303,36 +1314,41 @@ fun BrowserScreen(manager: TabManager) {
     // A web page is resized (once) only at the edge the bar is on, or with the keyboard up (the field just above it).
     fun webReserve(blank: Boolean) = pillPadding(floatingBar && barVisible && !pip && !blank && (pageReserve || (imeShown && !toolbarTop)))
     // The page area's vertical insets (the same for the sheet of a new tab, so nothing jumps when it becomes the page).
+    // Two fixed windowInsetsPadding slots keep status/navigation insets updating cleanly when ownsBar flips without
+    // having to tear down and recreate WebViewHost via key(startOwnsBar).
     @Composable
-    fun pageInsets(ownsBar: Boolean, picture: Boolean): Modifier =
-        // The floating bar takes no room: the page reaches the screen's edge (under the gesture area; with 3 buttons
-        // the page stops above the navigation bar like the docked one).
-        if (floatingBar && !ownsBar) {
-            (if (toolbarTop || picture) Modifier else Modifier.statusBarsPadding())
-                .then(if (buttonsNavigation) Modifier.navigationBarsPadding() else Modifier)
-        }
-        else if (toolbarTop || ownsBar) Modifier.navigationBarsPadding() else if (picture) Modifier else Modifier.statusBarsPadding()
+    fun pageInsets(ownsBar: Boolean, picture: Boolean): Modifier {
+        val wantStatus = if (floatingBar && !ownsBar) (!toolbarTop && !picture) else (!toolbarTop && !ownsBar && !picture)
+        val wantNav = if (floatingBar && !ownsBar) buttonsNavigation else (toolbarTop || ownsBar)
+        return Modifier
+            .windowInsetsPadding(if (wantStatus) WindowInsets.statusBars else ZERO_INSETS)
+            .windowInsetsPadding(if (wantNav) WindowInsets.navigationBars else ZERO_INSETS)
+    }
     // Two-pane start page: what its header row, quick settings and statistics call (same paths as the bar / Settings).
-    val startHeader = if (headerNeeded) StartHeader(
-        tabCount = workspaceTabs.size,
-        onTabs = { manager.captureThumbnail(tab.id) { overlay = Overlay.Tabs } },
-        onNewTab = { manager.openNewTab() },
-        onMenu = { overlay = Overlay.Menu },
-    ) else null
-    val startQuick = if (headerNeeded) StartQuick(
-        adblock = settings.adblockEnabled,
-        onAdblock = { v -> manager.updateSettings { it.copy(adblockEnabled = v) } },
-        httpsOnly = settings.httpsOnly,
-        onHttpsOnly = { v -> manager.updateSettings { it.copy(httpsOnly = v) } },
-        themeMode = settings.themeMode,
-        onTheme = {
-            manager.updateSettings {
-                it.copy(themeMode = when (it.themeMode) { ThemeMode.SYSTEM -> ThemeMode.LIGHT; ThemeMode.LIGHT -> ThemeMode.DARK; ThemeMode.DARK -> ThemeMode.SYSTEM })
-            }
-        },
-        onPrivateTab = { manager.openNewTab(isPrivate = true) },
-        onSettings = { overlay = Overlay.Settings },
-    ) else null
+    val startHeader = remember(headerNeeded, workspaceTabs.size, manager) {
+        if (headerNeeded) StartHeader(
+            tabCount = workspaceTabs.size,
+            onTabs = { manager.captureThumbnail(currentTabId) { overlay = Overlay.Tabs } },
+            onNewTab = { manager.openNewTab() },
+            onMenu = { overlay = Overlay.Menu },
+        ) else null
+    }
+    val startQuick = remember(headerNeeded, settings.adblockEnabled, settings.httpsOnly, settings.themeMode, manager) {
+        if (headerNeeded) StartQuick(
+            adblock = settings.adblockEnabled,
+            onAdblock = { v -> manager.updateSettings { it.copy(adblockEnabled = v) } },
+            httpsOnly = settings.httpsOnly,
+            onHttpsOnly = { v -> manager.updateSettings { it.copy(httpsOnly = v) } },
+            themeMode = settings.themeMode,
+            onTheme = {
+                manager.updateSettings {
+                    it.copy(themeMode = when (it.themeMode) { ThemeMode.SYSTEM -> ThemeMode.LIGHT; ThemeMode.LIGHT -> ThemeMode.DARK; ThemeMode.DARK -> ThemeMode.SYSTEM })
+                }
+            },
+            onPrivateTab = { manager.openNewTab(isPrivate = true) },
+            onSettings = { overlay = Overlay.Settings },
+        ) else null
+    }
     // Statistics of the two-pane start page: isolated in StartPageStatsHost so periodic refreshes do not recompose BrowserScreen.
     val statsWanted = startOwnsBar && !tab.isPrivate && overlay == Overlay.None && settings.onboardingDone
     val barBg = if (tab.isPrivate) scheme.onBackground else scheme.background
@@ -1417,29 +1433,36 @@ fun BrowserScreen(manager: TabManager) {
             pagePreviews.pageDark(t) -> Color.Black
             else -> Color.White
         }
-        val calls = PaneCalls(
-            onFocus = { focusPane(t) },
-            onOpenPalette = { focusPane(t); overlay = Overlay.Palette },
-            onAddressLongPress = { focusPane(t); addressMenuOpen = true },
-            onSiteInfo = { focusPane(t); siteInfo = manager.siteInfo(t.id) },
-            onHistory = { forward -> focusPane(t); historySteps = manager.navigationHistory(t.id, forward).takeIf { it.isNotEmpty() } },
-            onBack = { focusPane(t); manager.goBack(t.id) },
-            onForward = { focusPane(t); manager.goForward(t.id) },
-            onReloadOrStop = { focusPane(t); if (t.isLoading) manager.stop(t.id) else manager.reload(t.id) },
-            onClosePane = { manager.closePane(t.id) },
-            onReader = { focusPane(t); openReader(t.id) },
-        )
-        val shared = if (side == SplitSide.RIGHT) PaneShared(
-            tabCount = workspaceTabs.size,
-            onTabs = {
-                // Both pages as they are now (the grid shows them); the grid opens when the focused one is copied.
-                shownIds.filter { it != activeId }.forEach { manager.captureThumbnail(it) }
-                manager.captureThumbnail(activeId) { overlay = Overlay.Tabs }
-            },
-            onNewTab = { manager.openNewTab() },
-            onMenu = { overlay = Overlay.Menu },
-            onSwap = manager::swapSplit,
-        ) else null
+        val currentPaneTab by androidx.compose.runtime.rememberUpdatedState(t)
+        val calls = remember(t.id, manager) {
+            PaneCalls(
+                onFocus = { focusPane(currentPaneTab) },
+                onOpenPalette = { focusPane(currentPaneTab); overlay = Overlay.Palette },
+                onAddressLongPress = { focusPane(currentPaneTab); addressMenuOpen = true },
+                onSiteInfo = { focusPane(currentPaneTab); siteInfo = manager.siteInfo(t.id) },
+                onHistory = { forward -> focusPane(currentPaneTab); historySteps = manager.navigationHistory(t.id, forward).takeIf { it.isNotEmpty() } },
+                onBack = { focusPane(currentPaneTab); manager.goBack(t.id) },
+                onForward = { focusPane(currentPaneTab); manager.goForward(t.id) },
+                onReloadOrStop = { focusPane(currentPaneTab); if (currentPaneTab.isLoading) manager.stop(t.id) else manager.reload(t.id) },
+                onClosePane = { manager.closePane(t.id) },
+                onReader = { focusPane(currentPaneTab); openReader(t.id) },
+            )
+        }
+        val currentShownIds by androidx.compose.runtime.rememberUpdatedState(shownIds)
+        val shared = remember(side, workspaceTabs.size, manager) {
+            if (side == SplitSide.RIGHT) PaneShared(
+                tabCount = workspaceTabs.size,
+                onTabs = {
+                    // Both pages as they are now (the grid shows them); the grid opens when the focused one is copied.
+                    val focusedId = currentTabId
+                    currentShownIds.filter { it != focusedId }.forEach { manager.captureThumbnail(it) }
+                    manager.captureThumbnail(focusedId) { overlay = Overlay.Tabs }
+                },
+                onNewTab = { manager.openNewTab() },
+                onMenu = { overlay = Overlay.Menu },
+                onSwap = manager::swapSplit,
+            ) else null
+        }
         val bar: @Composable () -> Unit = {
             Box(Modifier.urlDropOn { text -> focusPane(t); manager.navigate(t.id, text) }) {
             PaneBar(
@@ -1604,13 +1627,12 @@ fun BrowserScreen(manager: TabManager) {
         // stays in the window, invisible under everything: a WebView taken out of the window counts as hidden for
         // Chromium, which then stops the playback.
         ParkedMediaHost(manager, shownIds, floatingId, pip)
-        // Keyed by the toolbar position: switching it live must rebuild the page area (otherwise the WebView keeps a stale
-        // size/offset and a blank band or an overlap with the status bar remains).
-        // Also keyed by startOwnsBar (two-pane start page without a bar): swapping the page area's insets padding in
-        // place (navigation bars <-> status bars) leaves the status-bar gap at 0 after a wide -> narrow resize.
+        // Keyed by the toolbar position / layout mode: switching them live rebuilds the page area so the WebView never
+        // keeps a stale size/offset. startFits (not startOwnsBar) stays in the key so wide <-> narrow resizes rebuild
+        // cleanly without tearing down WebViewHost on every StartPage <-> page navigation on tablets/landscape.
         androidx.compose.runtime.key(stripPlacement) { com.voluene.monobrowser.ui.tabs.TabBarChrome(stripPlacement, stripModel, stripCalls) {
         Box(Modifier.fillMaxSize()) {
-        androidx.compose.runtime.key(toolbarTop, startOwnsBar, splitActive, floatingBar) { if (splitActive) Box(Modifier.fillMaxSize()) {
+        androidx.compose.runtime.key(toolbarTop, startFits, splitActive, floatingBar) { if (splitActive) Box(Modifier.fillMaxSize()) {
             splitContent()
             if (floatingBar) {
                 // One pill for both panes, over the focused pane's tab: it floats at the window's edge.

@@ -151,7 +151,8 @@ internal fun SplitBrowserLayout(
 }
 
 /** What the pane's own buttons do (each one focuses its pane first, see BrowserScreen). */
-internal class PaneCalls(
+@androidx.compose.runtime.Immutable
+internal data class PaneCalls(
     val onFocus: () -> Unit,
     val onOpenPalette: () -> Unit,
     val onAddressLongPress: () -> Unit,
@@ -165,7 +166,8 @@ internal class PaneCalls(
 )
 
 /** The controls that exist once for the window: at the trailing end of the right pane's bar. */
-internal class PaneShared(
+@androidx.compose.runtime.Immutable
+internal data class PaneShared(
     val tabCount: Int,
     val onTabs: () -> Unit,
     val onNewTab: () -> Unit,

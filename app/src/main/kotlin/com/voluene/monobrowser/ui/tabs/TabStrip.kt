@@ -95,6 +95,7 @@ import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.launch
 
 /** What the tab bar shows (equal models let unchanged rows skip recomposition; already restricted to the current workspace; locked private tabs arrive without title / address). */
+@androidx.compose.runtime.Immutable
 data class TabStripModel(
     val tabs: List<Tab>,
     val activeId: Long,
@@ -109,6 +110,7 @@ data class TabStripModel(
 )
 
 /** What the tab bar runs. */
+@androidx.compose.runtime.Immutable
 class TabStripCalls(
     val onSwitch: (Long) -> Unit,
     /** The close button (never shown on a pinned tab). */
