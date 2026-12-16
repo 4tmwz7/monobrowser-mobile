@@ -279,6 +279,7 @@ class RustAdBlocker internal constructor(
     private companion object {
         const val MAX_BRIDGE_ARG = 200_000
         // Serialized background worker so genericCss responses return and apply in strict FIFO order.
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         val genericScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     }
 }

@@ -85,6 +85,7 @@ internal class PageCostController(
     private var capacity = CostModel.DEFAULT_CAPACITY_MAH
 
     /** Serialized background dispatcher so async WebMessage reports parse off the UI thread in arrival order. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val parseDispatcher = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
 
     init {
