@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_tabprev_style">Widok kart w panelu</string>
+    <string name="tabprev_grid">Siatka (2 kolumny)</string>
+    <string name="tabprev_large">Duże karty</string>
+    <string name="tabprev_rows">Lista z miniaturami</string>
+    <string name="tabprev_view_grid">Widok: siatka (2 kolumny)</string>
+    <string name="tabprev_view_large">Widok: duże karty</string>
+    <string name="tabprev_view_rows">Widok: lista z miniaturami</string>
+    <string name="tabprev_locked">Zablokowana karta prywatna</string>
+</resources>

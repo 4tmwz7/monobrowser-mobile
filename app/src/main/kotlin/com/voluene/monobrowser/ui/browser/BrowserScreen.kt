@@ -1230,12 +1230,12 @@ fun BrowserScreen(manager: TabManager) {
     val drawerModel = if (sidebar.visible) {
         val drawerSplit = splitPair?.takeIf { splitFits }
         val canReopen = recentlyClosed.value.isNotEmpty()
-        remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, drawerSplit, canReopen) {
+        remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, drawerSplit, canReopen, settings.tabSidebarStyle) {
             com.voluene.monobrowser.ui.tabs.DrawerModel(
                 // Locked private tabs show nothing of their page, like in the tab switcher.
                 tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
                 activeId = activeId, lockedIds = lockedPrivateIds, audible = audibleTabs, workspaces = workspaceState, icons = startIcons,
-                canReopen = canReopen, split = drawerSplit,
+                canReopen = canReopen, split = drawerSplit, style = settings.tabSidebarStyle,
             )
         }
     } else null
@@ -1264,13 +1264,15 @@ fun BrowserScreen(manager: TabManager) {
             onReopen = { sidebar.close(); manager.reopenClosedTab() },
             onCloseAll = { manager.closeAllTabs(); drawerUndo = null },
             blockedCount = { t -> blockedCounts.value[t.id] ?: t.blockedCount },
+            onSetStyle = { style -> manager.updateSettings { it.copy(tabSidebarStyle = style) } },
         )
     }
     // A swipe whose action runs when the finger is lifted (and every swipe of a split view's shared bar).
     val runGesture: (BarGesture, GestureAction) -> Unit = { gesture, action ->
         when (action) {
             GestureAction.NONE -> Unit
-            GestureAction.TAB_SIDEBAR -> sidebar.openNow()
+            // The page as it is now, before the sidebar covers it (its card shows it).
+            GestureAction.TAB_SIDEBAR -> manager.captureThumbnail(currentTabId) { sidebar.openNow() }
             GestureAction.NEW_TAB -> manager.openNewTab()
             // Nothing slides here, so the page being left is still in place and gets its preview.
             GestureAction.PREVIOUS_USED_TAB -> { manager.switchToPreviousUsed() }
@@ -1596,7 +1598,7 @@ fun BrowserScreen(manager: TabManager) {
                 // The page is slid away when the switch happens: the tab being left keeps the thumbnail taken
                 // when the swipe began (see onSwipeStart) instead of copying the neighbour from the screen.
                 onSwipeTab = swipeToTab,
-                onShowTabs = if (settings.swipeOpensTabs) ({ sidebar.openNow() }) else null,
+                onShowTabs = if (settings.swipeOpensTabs) ({ manager.captureThumbnail(tab.id) { sidebar.openNow() } }) else null,
                 onSwipeNewTab = { manager.withoutLeaveCapture { manager.openNewTab() } },
                 swipe = swipe,
                 // A finger on the bar may start a swipe: the page that will slide away is copied while it is in place.
@@ -1810,6 +1812,8 @@ fun BrowserScreen(manager: TabManager) {
         if (!pip) {
             com.voluene.monobrowser.ui.tabs.SidebarLayer(
                 sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title,
+                // Previews already in memory; none for a locked private tab (see PagePreviews above).
+                preview = pagePreviews.thumbnail,
                 // Refreshed every 2 s: passed as State so only individual cost/badge leaves recompose.
                 costs = { com.voluene.monobrowser.ui.cost.rememberCostSnapshotState(manager, settings.pageCostEnabled) },
             )

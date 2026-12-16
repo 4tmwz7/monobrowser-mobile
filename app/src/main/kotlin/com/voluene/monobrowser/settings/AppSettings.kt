@@ -41,6 +41,13 @@ enum class ToolbarPosition { BOTTOM, TOP, AUTO }
 enum class TabBarMode { OFF, TOP, SIDE }
 
 /**
+ * How the tab sidebar shows its tabs, each with a preview of its page: GRID = cards in two columns, LARGE = full-width
+ * cards in one column, ROWS = rows with a small thumbnail at the left.
+ */
+@Serializable
+enum class TabSidebarStyle { GRID, LARGE, ROWS }
+
+/**
  * The look of the whole UI: MATERIAL = the familiar rounded Android look (soft shapes, springy motion, blur, shadows,
  * few dividers); MONO = the strictly monochrome, hard-edged look (its corners can still be rounded, see
  * [AppSettings.roundedCorners]).
@@ -79,6 +86,8 @@ data class AppSettings(
     val tabBar: TabBarMode = TabBarMode.TOP,
     /** The side list is folded to an icon rail (remembered). */
     val tabSideCollapsed: Boolean = false,
+    /** Layout of the tab sidebar. Settings written before this existed read as GRID. */
+    val tabSidebarStyle: TabSidebarStyle = TabSidebarStyle.GRID,
     /** "default", a preset id or "custom" (then [customTheme] is the user's own colours; see [CustomThemes]). */
     val themeId: String = Themes.DEFAULT_ID,
     /** The user's own theme colours (desktop format); kept when another theme is selected, so switching back loses nothing. */

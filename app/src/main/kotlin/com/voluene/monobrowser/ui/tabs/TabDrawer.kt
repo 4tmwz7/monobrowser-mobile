@@ -5,9 +5,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -28,19 +26,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -69,16 +65,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onPlaced
@@ -89,7 +82,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,25 +91,20 @@ import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.browser.SplitPair
 import com.voluene.monobrowser.cost.CostSnapshot
+import com.voluene.monobrowser.settings.TabSidebarStyle
 import com.voluene.monobrowser.ui.browser.MenuEntry
 import com.voluene.monobrowser.ui.common.IconButton
 import com.voluene.monobrowser.ui.common.MonoTextField
 import com.voluene.monobrowser.ui.common.PointerMenu
 import com.voluene.monobrowser.browser.Tab
-import com.voluene.monobrowser.data.TopSites
-import androidx.compose.ui.zIndex
-import com.voluene.monobrowser.ui.browser.MenuIcons
 import com.voluene.monobrowser.ui.browser.TabsPull
 import com.voluene.monobrowser.ui.browser.SidebarMath
 import com.voluene.monobrowser.ui.common.BackGesture
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.PointerAnchor
-import com.voluene.monobrowser.ui.common.SiteMonogram
 import com.voluene.monobrowser.ui.common.handCursor
-import com.voluene.monobrowser.ui.common.mouseButtons
 import com.voluene.monobrowser.ui.common.sideSafe
 import com.voluene.monobrowser.ui.start.StartIcons
-import com.voluene.monobrowser.ui.start.rememberFavicon
 import com.voluene.monobrowser.ui.theme.BlurredViews
 import com.voluene.monobrowser.ui.theme.LocalMonoShapes
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
@@ -126,11 +113,11 @@ import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.theme.clearUiBlur
 import com.voluene.monobrowser.ui.theme.setUiBlur
 import com.voluene.monobrowser.util.UrlUtils
-import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -246,6 +233,7 @@ class DrawerModel(
     val canReopen: Boolean = false,
     /** The split view of this workspace where the window fits one: its two rows get an "L" / "R" badge. */
     val split: SplitPair? = null,
+    val style: TabSidebarStyle = TabSidebarStyle.GRID,
 )
 
 /** What the sidebar runs. */
@@ -268,6 +256,8 @@ class DrawerCalls(
     val onCloseAll: () -> Unit,
     /** Read by a row only (it changes several times a second while a page loads). */
     val blockedCount: (Tab) -> Int = { it.blockedCount },
+    /** "View: ..." in the header's menu. */
+    val onSetStyle: (TabSidebarStyle) -> Unit = {},
 )
 
 /**
@@ -275,7 +265,8 @@ class DrawerCalls(
  * sliding in from the left edge with [SidebarState.progress], and the back gesture. Nothing is composed while the
  * sidebar is gone. [undoTitle] shows the "closed - undo" strip for the tab the screen just closed. The panel is on the
  * left also in right-to-left layouts: it follows the physical "swipe right" that opens it. [costs] (what the tabs cost,
- * estimates; empty = off) is only composed, and its refreshes only read, while the sidebar is up.
+ * estimates; empty = off) is only composed, and its refreshes only read, while the sidebar is up. [preview] is a tab's
+ * page preview already in memory (null = none, or one that must not be shown); it is read by the tab's own item only.
  */
 @Composable
 fun SidebarLayer(
@@ -286,6 +277,7 @@ fun SidebarLayer(
     undoTitle: String?,
     modifier: Modifier = Modifier,
     costs: @Composable () -> androidx.compose.runtime.State<CostSnapshot> = { remember { mutableStateOf(CostSnapshot()) } },
+    preview: (Long) -> ImageBitmap? = { null },
 ) {
     val density = LocalDensity.current
     val widthPx = with(density) { widthDp.dp.toPx() }
@@ -347,14 +339,16 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, costState, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
+            DrawerContent(model, preview, costState, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
         }
         // Outside the panel: the menu and the dialogs cover the screen, not the clipped, sliding column.
         dialogs.menuAt?.let { anchor ->
             val entries = listOf(
                 MenuEntry(R.string.tab_reopen_closed, enabled = model.canReopen) { calls.onReopen() },
                 MenuEntry(R.string.tabs_close_all, enabled = TabList.closableCount(model.tabs) > 0) { dialogs.confirmCloseAll = true },
-            )
+            ) + TabSidebarStyle.entries.map { style ->
+                MenuEntry(TabSidebarLayout.menuLabel(style), current = style == model.style) { calls.onSetStyle(style) }
+            }
             PointerMenu(entries, anchor, onDismiss = { dialogs.menuAt = null })
         }
         if (dialogs.confirmCloseAll) {
@@ -393,8 +387,6 @@ fun SidebarBlurEffect(state: SidebarState, targets: () -> List<View>) {
     }
 }
 
-private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-
 /**
  * The sidebar: what the tab switcher has, as a column. A header with the rarer actions in its menu, the workspaces, the
  * filter, the tabs of the current workspace and "new tab" at the bottom.
@@ -402,6 +394,7 @@ private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatur
 @Composable
 private fun DrawerContent(
     model: DrawerModel,
+    preview: (Long) -> ImageBitmap?,
     costState: androidx.compose.runtime.State<CostSnapshot>,
     calls: DrawerCalls,
     undoTitle: String?,
@@ -412,18 +405,19 @@ private fun DrawerContent(
 ) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
-    // A list of its own per workspace (switching keeps the sidebar up).
-    val list = key(model.workspaces.currentId) {
-        rememberLazyListState(initialFirstVisibleItemIndex = (model.tabs.indexOfFirst { it.id == model.activeId } - 2).coerceAtLeast(0))
+    val columns = TabSidebarLayout.columns(model.style)
+    // The filter searches the current workspace and does not carry over to another one.
+    var query by remember(model.workspaces.currentId) { mutableStateOf("") }
+    val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
+    // A list of its own per workspace (switching keeps the sidebar up) and per view, opened at the active tab.
+    val grid = key(model.workspaces.currentId, model.style) {
+        rememberLazyGridState(initialFirstVisibleItemIndex = TabSidebarLayout.initialIndex(shown.indexOfFirst { it.id == model.activeId }))
     }
     val drag = remember { TabDragState() }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val moveTab by rememberUpdatedState(calls.onMoveTab)
     val untitled = stringResource(R.string.tab_untitled)
-    // The filter searches the current workspace and does not carry over to another one.
-    var query by remember(model.workspaces.currentId) { mutableStateOf("") }
-    val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
     // A filtered list is not the tab order: nothing is reordered in it.
     val canReorder by rememberUpdatedState(query.isEmpty())
     val focus = LocalFocusManager.current
@@ -437,18 +431,43 @@ private fun DrawerContent(
         }
     }
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
-    fun reorderTo(p: Offset, id: Long) {
-        val slots = list.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.toFloat(), it.size.toFloat()) }
-        val target = TabStripLogic.slotAt(slots, p.y, id) as? Long ?: return
-        if (moveTab(id, target)) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    val spacing = if (model.style == TabSidebarStyle.ROWS) 6.dp else 8.dp
+    // The list opens with the active tab on top; once its size is known, what comes before it is scrolled into view
+    // as far as the tab stays fully visible (not at all in a low window).
+    LaunchedEffect(grid) {
+        val info = snapshotFlow { grid.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+        val active = info.visibleItemsInfo.firstOrNull { it.key == model.activeId } ?: return@LaunchedEffect
+        val back = TabSidebarLayout.contextScroll(
+            model.style, itemTop = active.offset.y, itemHeight = active.size.height,
+            spacing = with(density) { spacing.roundToPx() }, contentEnd = info.viewportEndOffset - info.afterContentPadding,
+        )
+        if (back > 0) grid.scrollBy(-back.toFloat())
     }
-    // Auto-scroll of the list while a row is dragged near its ends (time based, in dp/s).
-    LaunchedEffect(drag, list) {
+    fun reorderTo(p: Offset, id: Long) {
+        val target = if (columns > 1) {
+            TabDragState.tabAt(grid, p, id)
+        } else {
+            // One column: only the height counts (a finger drifting sideways still reorders).
+            val slots = grid.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.y.toFloat(), it.size.height.toFloat()) }
+            TabStripLogic.slotAt(slots, p.y, id) as? Long
+        } ?: return
+        // The grid follows the key of its first visible item: moving that one would scroll the list along with it.
+        // All three are read before the move, which may be refused (pinned / not pinned, another group): then nothing
+        // may touch the scroll, or a running auto-scroll would be cancelled on every frame.
+        val index = grid.firstVisibleItemIndex
+        val offset = grid.firstVisibleItemScrollOffset
+        val first = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+        if (!moveTab(id, target)) return
+        if (first == id || first == target) grid.requestScrollToItem(index, offset)
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+    // Auto-scroll of the list while a tab is dragged near its ends (time based, in dp/s).
+    LaunchedEffect(drag, grid) {
         snapshotFlow { drag.id != null && drag.moved }.collect { dragging ->
             if (!dragging) return@collect
             var last = 0L
             while (drag.id != null) {
-                val viewport = list.layoutInfo.viewportSize.height.toFloat()
+                val viewport = grid.layoutInfo.viewportSize.height.toFloat()
                 val speed = TabStripLogic.edgeScroll(
                     drag.pointer.y, viewport, with(density) { TabStripLogic.EDGE_DP.dp.toPx() }, with(density) { TabStripLogic.EDGE_SPEED_DP_PER_S.dp.toPx() },
                 )
@@ -458,7 +477,7 @@ private fun DrawerContent(
                     d
                 }
                 if (speed != 0f && dt > 0f) {
-                    list.scrollBy(speed * dt.coerceAtMost(0.05f))
+                    grid.scrollBy(speed * dt.coerceAtMost(0.05f))
                     val id = drag.id ?: break
                     reorderTo(drag.pointer, id)
                 }
@@ -483,13 +502,16 @@ private fun DrawerContent(
         }
         if (tokens.dividers) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = list, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
-                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, costState, maxMahState, locale)
+            // The items' gestures hold on to the state they were made with: another state means other items.
+            key(grid) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(spacing), horizontalArrangement = Arrangement.spacedBy(spacing),
+                ) {
+                    items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
+                        DrawerTabItem(tab, model, calls, grid, drag, { canReorder }, ::reorderTo, untitled, preview, costState, maxMahState, locale)
+                    }
                 }
             }
             // The row the user closed last, with "Undo" (the screen's message bar is behind the sidebar).
@@ -562,155 +584,4 @@ private fun DrawerPrivateButton(onClick: () -> Unit, modifier: Modifier) {
             horizontalPadding = DRAWER_BUTTON_PADDING, maxLines = 1,
         )
     }
-}
-
-/** One tab: its mark, title and address, the close control; swipe = close, long press = menu / drag to reorder. */
-@Composable
-private fun DrawerRow(
-    tab: Tab,
-    model: DrawerModel,
-    calls: DrawerCalls,
-    list: androidx.compose.foundation.lazy.LazyListState,
-    drag: TabDragState,
-    canReorder: () -> Boolean,
-    reorderTo: (Offset, Long) -> Unit,
-    untitled: String,
-    costState: androidx.compose.runtime.State<CostSnapshot>,
-    maxMahState: androidx.compose.runtime.State<Double>,
-    locale: java.util.Locale,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val tokens = LocalUiTokens.current
-    val active = tab.id == model.activeId
-    val locked = tab.id in model.lockedIds
-    val currentTab by rememberUpdatedState(tab)
-    val dragged = drag.id == tab.id && drag.moved
-    val host = tab.shortLabel.substringBefore('/')
-    val label = TabStripLogic.label(tab.title, host, untitled)
-    val fillActive = if (tokens.isMaterial) accent.fill.copy(alpha = 0.12f) else accent.fill
-    val fg = if (active && !tokens.isMaterial) accent.on else scheme.onBackground
-    val shape = MonoShape.medium
-    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    fun anchor(): PointerAnchor = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
-        ?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
-    val slotOf = remember(list) {
-        { id: Long -> list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { Offset(0f, it.offset.toFloat()) } }
-    }
-    val closeLabel = stringResource(R.string.tab_close)
-    val haptics = LocalHapticFeedback.current
-    Box(
-        (if (dragged) Modifier.zIndex(1f) else Modifier)
-            // Outside the graphics layer that moves the dragged row: inside it the pointer's position would shift with
-            // the row and the drag would jump back and forth every frame.
-            .tabReorderGesture(
-                tabId = tab.id, slotOf = slotOf, state = drag, canReorder = canReorder,
-                onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                onMenu = { calls.onTabMenu(currentTab, anchor()) },
-                onPointer = { p -> reorderTo(p, tab.id) }, onDragEnd = {},
-            )
-            .mouseButtons(onSecondary = { calls.onTabMenu(currentTab, anchor()) }, onMiddle = { calls.onClose(currentTab) })
-            .graphicsLayer { translationY = drag.translation(slotOf(tab.id), tab.id).y },
-    ) {
-        SwipeToClose(onClose = { calls.onClose(currentTab) }, label = closeLabel, confirmFirst = tab.pinned) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape)
-                    .background(if (active) fillActive else if (tab.isPrivate) scheme.onBackground.copy(alpha = 0.08f) else Color.Transparent)
-                    .then(if (!active && !tokens.isMaterial) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-                    .onPlaced { coords[0] = it }
-                    .clickable(onClickLabel = label) { calls.onSwitch(currentTab.id) }
-                    .handCursor()
-                    .padding(start = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DrawerTabMark(tab, model, fg, locked)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(
-                        label, color = fg.copy(alpha = if (tab.sleeping && !active) 0.65f else 1f), fontSize = 14.sp,
-                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal, fontStyle = if (tab.isPrivate) FontStyle.Italic else null,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (host.isNotBlank() && !locked) {
-                        Text(host, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    DrawerRowBadges(tab, locked, calls, costState, fg)
-                    DrawerRowCost(tab.id, locked, costState, maxMahState, locale, fg)
-                }
-                model.split?.sideOf(tab.id)?.let { side -> SplitBadge(side, active, fg, if (fg == scheme.background) scheme.onBackground else scheme.background) }
-                if (tab.id in model.audible || tab.muted) {
-                    val muteLabel = stringResource(if (tab.muted) R.string.tab_unmute else R.string.tab_mute)
-                    Box(
-                        Modifier.size(40.dp).clickable(onClickLabel = muteLabel) { calls.onToggleMute(currentTab) }.handCursor(),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(if (tab.muted) MenuIcons.VolumeOff else MenuIcons.VolumeUp, muteLabel, tint = fg, modifier = Modifier.size(16.dp)) }
-                }
-                if (tab.pinned) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        Icon(MenuIcons.Pin, stringResource(R.string.tab_pinned_badge), tint = fg, modifier = Modifier.size(16.dp))
-                    }
-                } else {
-                    Box(
-                        Modifier.size(40.dp).clickable(onClickLabel = closeLabel) { calls.onClose(currentTab) }.handCursor()
-                            .semantics { contentDescription = closeLabel },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Default.Close, null, tint = fg, modifier = Modifier.size(18.dp)) }
-                }
-            }
-        }
-    }
-}
-
-/** The tab's mark: the lock of a private tab, the site's icon, else its letter tile. */
-@Composable
-private fun DrawerTabMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boolean) {
-    if (tab.isPrivate) {
-        Icon(Icons.Default.Lock, null, tint = fg, modifier = Modifier.size(24.dp).padding(2.dp))
-        return
-    }
-    val host = TopSites.hostKey(tab.url)
-    val icon = if (!locked && host != null && model.icons.show) rememberFavicon(model.icons.store, host) else null
-    if (icon != null) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Image(icon, null, contentScale = ContentScale.Fit, colorFilter = if (model.icons.grayscale) GreyScale else null, modifier = Modifier.size(20.dp))
-        }
-    } else {
-        SiteMonogram(tab.url, size = 24.dp, color = fg)
-    }
-}
-
-/** Narrowly scoped badge line so per-tab adblock/throttle ticks only recompose this row's badge. */
-@Composable
-private fun DrawerRowBadges(
-    tab: Tab,
-    locked: Boolean,
-    calls: DrawerCalls,
-    costState: androidx.compose.runtime.State<CostSnapshot>,
-    fg: Color,
-) {
-    val blocked by remember(tab, calls) { androidx.compose.runtime.derivedStateOf { calls.blockedCount(tab) } }
-    val slowed by remember(tab.id, locked, costState) {
-        androidx.compose.runtime.derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
-    }
-    val badges = TabList.rowBadges(tab, slowed, blocked)
-    if (badges.isNotEmpty()) {
-        Text(
-            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp, maxLines = 2,
-        )
-    }
-}
-
-/** Narrowly scoped cost line so 2 s cost refreshes only recompose rows whose formatted cost changed. */
-@Composable
-private fun DrawerRowCost(
-    tabId: Long,
-    locked: Boolean,
-    costState: androidx.compose.runtime.State<CostSnapshot>,
-    maxMahState: androidx.compose.runtime.State<Double>,
-    locale: java.util.Locale,
-    fg: Color,
-) {
-    val cost by remember(tabId, locked, costState, maxMahState, locale) {
-        androidx.compose.runtime.derivedStateOf { if (locked) null else cardCost(tabId, costState.value, maxMahState.value, locale) }
-    }
-    if (cost != null) CostLine(cost!!, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
 }

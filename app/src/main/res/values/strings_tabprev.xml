@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_tabprev_style">Tab sidebar view</string>
+    <string name="tabprev_grid">Grid (2 columns)</string>
+    <string name="tabprev_large">Large cards</string>
+    <string name="tabprev_rows">List with thumbnails</string>
+    <string name="tabprev_view_grid">View: grid (2 columns)</string>
+    <string name="tabprev_view_large">View: large cards</string>
+    <string name="tabprev_view_rows">View: list with thumbnails</string>
+    <string name="tabprev_locked">Locked private tab</string>
+</resources>
