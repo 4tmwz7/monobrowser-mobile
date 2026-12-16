@@ -31,7 +31,7 @@ class SettingsStructureTest {
         check(SettingsCategory.APPEARANCE, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.ROUNDED_CORNERS)
         check(SettingsCategory.BAR_GESTURES, SettingsItem.BAR_LAYOUT, SettingsItem.MENU_LAYOUT, SettingsItem.GESTURES, SettingsItem.GESTURE_TIPS)
         check(SettingsCategory.ADBLOCK, SettingsItem.ADBLOCK, SettingsItem.ADBLOCK_CARD, SettingsItem.ADBLOCK_WIFI_ONLY, SettingsItem.RESET_STATS)
-        check(SettingsCategory.PRIVACY, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT, SettingsItem.PRIVATE_LOCK, SettingsItem.SITE_ISOLATION)
+        check(SettingsCategory.PRIVACY, SettingsItem.PASSWORDS, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT, SettingsItem.PRIVATE_LOCK, SettingsItem.SITE_ISOLATION)
         check(SettingsCategory.PAGES, SettingsItem.SITE_THEMES, SettingsItem.READER_FONT, SettingsItem.LINK_LONG_PRESS, SettingsItem.USERSCRIPTS)
         check(SettingsCategory.PERFORMANCE, SettingsItem.PAGE_COST, SettingsItem.THROTTLE_BACKGROUND, SettingsItem.PAGE_COST_RESET)
         check(SettingsCategory.ABOUT, SettingsItem.UPDATE_CARD, SettingsItem.ONBOARDING_AGAIN)

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_passwords_title">Hasła i klucze dostępu</string>
+    <string name="login_passwords_hint">Menedżer haseł uzupełnia loginy na stronach. Dotknij, aby wybrać go w ustawieniach Androida.</string>
+    <string name="login_passkeys_supported">Klucze dostępu: obsługiwane na tym urządzeniu. Menedżer haseł musi też ufać tej przeglądarce.</string>
+    <string name="login_passkeys_old_android">Klucze dostępu: wymagają Androida 9 lub nowszego.</string>
+    <string name="login_passkeys_old_webview">Klucze dostępu: ta wersja Android System WebView ich nie obsługuje.</string>
+</resources>
