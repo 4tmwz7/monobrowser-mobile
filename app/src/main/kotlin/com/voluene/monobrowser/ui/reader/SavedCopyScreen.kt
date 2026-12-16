@@ -3,6 +3,7 @@ package com.voluene.monobrowser.ui.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -54,8 +55,12 @@ fun SavedCopyScreen(item: SavedArticleInfo, file: File, textZoom: Int, onOpenLiv
         HairLine()
         key(file.path) {
             AndroidView(
-                factory = { context -> savedCopyWebView(context, file, textZoom, { openLive.value(it) }, { close.value() }) },
-                onRelease = { it.destroy() },
+                factory = { context ->
+                    // Without a working system WebView there is nothing to show it in: close instead of crashing.
+                    runCatching<View> { savedCopyWebView(context, file, textZoom, { openLive.value(it) }, { close.value() }) }
+                        .getOrElse { View(context).apply { post { close.value() } } }
+                },
+                onRelease = { (it as? WebView)?.destroy() },
                 modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
             )
         }
