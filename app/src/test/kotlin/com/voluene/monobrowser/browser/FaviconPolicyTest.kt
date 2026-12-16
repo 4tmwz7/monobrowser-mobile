@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 class FaviconPolicyTest {
     @Test fun fileNameIsAPlainHostOrNothing() {
@@ -63,8 +65,32 @@ class FaviconPolicyTest {
         assertEquals(4, FaviconPolicy.sampleSize(512))
     }
 
+    @Test fun aNoteOfAnOlderVersionDoesNotBlockTheFirstSharperFetch() {
+        val dir = createTempDirectory("favicons").toFile()
+        try {
+            // Left by the version that skipped SVG: written a moment ago.
+            val old = File(dir, "example.com.try").apply { writeText("") }
+            val store = FaviconStore(dir)
+            assertTrue(store.fetchDue("example.com"))
+            assertTrue(store.claimFetch("example.com", store.version.value))
+            assertFalse(store.fetchDue("example.com"))
+            assertFalse(store.claimFetch("example.com", store.version.value))
+            assertTrue(FaviconPolicy.isDeadMarker(old.name, old.lastModified(), System.currentTimeMillis()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun deadMarkers() {
+        val now = 10L * FaviconPolicy.REFRESH_MS
+        assertTrue(FaviconPolicy.isDeadMarker("a.com.try", now, now))
+        assertFalse(FaviconPolicy.isDeadMarker("a.com.try2", now - 1000, now))
+        assertTrue(FaviconPolicy.isDeadMarker("a.com.try2", now - FaviconPolicy.REFRESH_MS - 1, now))
+        assertFalse(FaviconPolicy.isDeadMarker("a.com.png", 0, now))
+    }
+
     @Test fun markerNamesAndSharpness() {
-        assertEquals("example.com.try", FaviconPolicy.markerName("example.com"))
+        assertEquals("example.com.try2", FaviconPolicy.markerName("example.com"))
         assertNull(FaviconPolicy.markerName("a/b"))
         assertFalse(FaviconPolicy.isSharpEnough(16, 16))
         assertTrue(FaviconPolicy.isSharpEnough(32, 20))

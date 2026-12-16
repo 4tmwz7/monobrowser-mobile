@@ -44,8 +44,18 @@ object FaviconPolicy {
         return maxOf(1, (width * factor).toInt()) to maxOf(1, (height * factor).toInt())
     }
 
+    /**
+     * The ending of the "looked at" notes. Raise the number when the fetcher learns to find better icons: the notes of an
+     * older version then block nothing, and each site is looked at again on its next visit. 2 = SVG icons.
+     */
+    const val MARKER_SUFFIX = ".try2"
+
     /** The file noting when a sharper icon of a host was last looked for (see [FaviconStore.claimFetch]). */
-    fun markerName(host: String): String? = fileName(host)?.removeSuffix(".png")?.plus(".try")
+    fun markerName(host: String): String? = fileName(host)?.removeSuffix(".png")?.plus(MARKER_SUFFIX)
+
+    /** A file of the cache directory that can go: a note of an older version, or one that blocks nothing any more. */
+    fun isDeadMarker(name: String, lastModified: Long, now: Long): Boolean =
+        name.endsWith(".try") || (name.endsWith(MARKER_SUFFIX) && !isFresh(lastModified, now))
 
     /**
      * Whether an icon whose longer side is [newSize] takes the place of the stored one ([storedSize] 0 = none): a bigger
@@ -217,7 +227,7 @@ class FaviconStore(private val dir: File) {
     private fun prune() {
         // Old "looked at" notes mean nothing any more.
         val now = System.currentTimeMillis()
-        dir.listFiles { f -> f.name.endsWith(".try") && !FaviconPolicy.isFresh(f.lastModified(), now) }?.forEach { it.delete() }
+        dir.listFiles { f -> FaviconPolicy.isDeadMarker(f.name, f.lastModified(), now) }?.forEach { it.delete() }
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return
         FaviconPolicy.toPrune(files.map { FaviconPolicy.Entry(it.name, it.lastModified()) }).forEach { name ->
             File(dir, name).delete()
