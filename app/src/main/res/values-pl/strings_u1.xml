@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="address_show_tabs">Pokaż karty</string>
+    <string name="settings_bar_layout_tabs_swipe">Przesunięcie w prawo po pasku adresu otwiera karty, więc przycisku kart nie ma na pasku. Włącz go, jeśli chcesz go zachować.</string>
+</resources>

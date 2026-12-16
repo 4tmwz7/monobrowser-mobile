@@ -72,17 +72,54 @@ class BarLayoutTest {
         assertEquals(broken.barLayout, SettingsCodec.decode(SettingsCodec.encode(broken))!!.barLayout)
     }
 
-    @Test fun limitKeepsMandatoryThenTabsInOrder() {
-        // Default row, 2 buttons: the menu and the tab counter stay, in their places.
-        assertEquals(listOf(BarItem.ADDRESS, BarItem.MENU, BarItem.TABS), BarLayout.limit(BarLayout.DEFAULT, 2))
-        // 4 buttons: the user's first optional buttons follow (back, forward), reload gives way.
-        assertEquals(
-            listOf(BarItem.BACK, BarItem.FORWARD, BarItem.ADDRESS, BarItem.MENU, BarItem.TABS),
-            BarLayout.limit(BarLayout.DEFAULT, 4),
-        )
+    @Test fun limitKeepsNavigationAndTabsInOrder() {
+        val navigation = listOf(BarItem.BACK, BarItem.FORWARD, BarItem.ADDRESS, BarItem.MENU, BarItem.TABS)
+        // Default row: back, forward, the menu and the tab counter stay however few buttons fit; reload gives way.
+        assertEquals(navigation, BarLayout.limit(BarLayout.DEFAULT, 2))
+        assertEquals(navigation, BarLayout.limit(BarLayout.DEFAULT, 4))
         // Enough room: unchanged.
         assertSame(BarLayout.DEFAULT, BarLayout.limit(BarLayout.DEFAULT, Int.MAX_VALUE))
         // Never below the mandatory items, even for 0.
         assertEquals(listOf(BarItem.ADDRESS, BarItem.MENU), BarLayout.limit(listOf(BarItem.SHARE, BarItem.ADDRESS, BarItem.MENU), 0))
+    }
+
+    @Test fun theSwipeReplacesTheTabButtonUnlessTheUserChoseIt() {
+        val without = BarLayout.DEFAULT - BarItem.TABS
+        assertEquals(without, BarLayout.shown(BarLayout.DEFAULT, swipeOpensTabs = true, tabsChosen = false))
+        assertSame(BarLayout.DEFAULT, BarLayout.shown(BarLayout.DEFAULT, swipeOpensTabs = true, tabsChosen = true))
+        assertSame(BarLayout.DEFAULT, BarLayout.shown(BarLayout.DEFAULT, swipeOpensTabs = false, tabsChosen = false))
+    }
+
+    @Test fun thePresetDecidesAboutTheTabButton() {
+        val swipe = AppSettings(gesturePreset = GesturePreset.NEW)
+        assertTrue(swipe.swipeOpensTabs)
+        assertFalse(BarItem.TABS in swipe.shownBarLayout)
+        val classic = GestureBindings.apply(swipe, GesturePreset.CLASSIC)
+        assertFalse(classic.swipeOpensTabs)
+        assertTrue(BarItem.TABS in classic.shownBarLayout)
+        // The saved row is untouched, and the choice survives a save.
+        assertEquals(BarLayout.DEFAULT, swipe.barLayout)
+        val chosen = swipe.copy(tabsButtonChosen = true)
+        assertTrue(BarItem.TABS in SettingsCodec.decode(SettingsCodec.encode(chosen))!!.shownBarLayout)
+    }
+
+    @Test fun theEditorsSwitchActsOnWhatIsShown() {
+        val hidden = BarLayout.Choice(BarLayout.DEFAULT, tabsChosen = false)
+        // Hidden by the swipe: it reads as off, and switching it on keeps it.
+        val on = BarLayout.toggle(hidden, BarItem.TABS, swipeOpensTabs = true)
+        assertEquals(BarLayout.Choice(BarLayout.DEFAULT, true), on)
+        val off = BarLayout.toggle(on, BarItem.TABS, swipeOpensTabs = true)
+        assertEquals(BarLayout.Choice(BarLayout.DEFAULT - BarItem.TABS, false), off)
+        // Another element's switch leaves the choice alone.
+        assertEquals(on.tabsChosen, BarLayout.toggle(on, BarItem.RELOAD, swipeOpensTabs = true).tabsChosen)
+        // With the classic gestures the switch is a plain one.
+        assertEquals(off.items, BarLayout.toggle(hidden, BarItem.TABS, swipeOpensTabs = false).items)
+    }
+
+    @Test fun movingKeepsTheHiddenElementInPlace() {
+        val items = listOf(BarItem.BACK, BarItem.TABS, BarItem.ADDRESS, BarItem.MENU)
+        val visible = items - BarItem.TABS
+        assertEquals(listOf(BarItem.ADDRESS, BarItem.TABS, BarItem.BACK, BarItem.MENU), BarLayout.moveShown(items, visible, BarItem.BACK, 1))
+        assertEquals(BarLayout.move(items, 0, 1), BarLayout.moveShown(items, items, BarItem.BACK, 1))
     }
 }

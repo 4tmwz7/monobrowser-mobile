@@ -140,6 +140,8 @@ data class AppSettings(
     val showStartBookmarks: Boolean = true,
     /** Elements of the address bar's row in order (names of [BarItem]); see [BarLayout]. A missing field = the default layout. */
     val barItems: List<String> = BarLayout.DEFAULT_IDS,
+    /** The user put the tab counter on the bar themselves: it stays also where a swipe opens the tabs (see [BarLayout.shown]). */
+    val tabsButtonChosen: Boolean = false,
     /** Main menu: order of the entries (names of [MenuId]); empty = default, ids missing here are appended. See [MenuLayout]. */
     val menuOrder: List<String> = emptyList(),
     /** Main menu entries the user hid (names of [MenuId]); Settings can never be hidden. */
@@ -206,6 +208,14 @@ data class AppSettings(
     /** The address bar's row as a valid layout. */
     val barLayout: List<BarItem>
         get() = BarLayout.parse(barItems)
+
+    /** A swipe to the right on the address bar opens the tab sidebar (the NEW gestures): it replaces the tab counter. */
+    val swipeOpensTabs: Boolean
+        get() = GestureBindings.resolve(this)[BarGesture.SWIPE_RIGHT] == GestureAction.TAB_SIDEBAR
+
+    /** The elements the bar draws (see [BarLayout.shown]). */
+    val shownBarLayout: List<BarItem>
+        get() = BarLayout.shown(barLayout, swipeOpensTabs, tabsButtonChosen)
 
     /** URL loaded into a new tab, or null for a blank tab. */
     val newTabUrl: String?

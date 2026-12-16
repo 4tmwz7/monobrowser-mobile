@@ -106,28 +106,39 @@ private fun menuTileSizeLabel(size: com.voluene.monobrowser.settings.MenuTileSiz
 internal fun BarLayoutPage(manager: TabManager, onBack: () -> Unit) {
     val settings by manager.settings.collectAsState()
     val layout = settings.barLayout
+    // What the bar draws: a tab counter replaced by the swipe reads as off here (turning it on keeps it).
+    val visible = settings.shownBarLayout
     val tabs by manager.tabs.collectAsState()
     val workspace by manager.currentWorkspaceId.collectAsState()
     val tabCount = tabs.count { it.workspaceId == workspace }.coerceAtLeast(1)
-    val entries = layout.map { EditorEntry(it.name, barItemLabel(it), enabled = true, locked = it.mandatory) } +
-        BarLayout.available(layout).map { EditorEntry(it.name, barItemLabel(it), enabled = false, movable = false) }
-    fun set(next: List<BarItem>) = manager.updateSettings { it.copy(barItems = BarLayout.ids(next)) }
+    val entries = visible.map { EditorEntry(it.name, barItemLabel(it), enabled = true, locked = it.mandatory) } +
+        BarLayout.available(visible).map { EditorEntry(it.name, barItemLabel(it), enabled = false, movable = false) }
     ScreenScaffold(stringResource(R.string.settings_bar_layout), onBack) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             OrderedListEditor(
                 entries = entries,
                 onToggle = { id ->
-                    val item = BarItem.valueOf(id)
-                    if (item in layout) set(BarLayout.remove(layout, item)) else set(BarLayout.add(layout, item))
+                    manager.updateSettings {
+                        val next = BarLayout.toggle(BarLayout.Choice(it.barLayout, it.tabsButtonChosen), BarItem.valueOf(id), it.swipeOpensTabs)
+                        it.copy(barItems = BarLayout.ids(next.items), tabsButtonChosen = next.tabsChosen)
+                    }
                 },
-                onMove = { id, delta -> set(BarLayout.move(layout, layout.indexOf(BarItem.valueOf(id)), delta)) },
-                onReset = { set(BarLayout.DEFAULT) },
+                onMove = { id, delta ->
+                    manager.updateSettings { it.copy(barItems = BarLayout.ids(BarLayout.moveShown(layout, visible, BarItem.valueOf(id), delta))) }
+                },
+                onReset = { manager.updateSettings { it.copy(barItems = BarLayout.DEFAULT_IDS, tabsButtonChosen = false) } },
                 header = {
-                    BarPreview(layout, tabCount)
+                    BarPreview(visible, tabCount)
                     Text(
                         stringResource(R.string.settings_bar_layout_hint, BarLayout.MAX_BUTTONS), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                    if (settings.swipeOpensTabs) {
+                        Text(
+                            stringResource(R.string.settings_bar_layout_tabs_swipe), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                            fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        )
+                    }
                 },
             )
         }

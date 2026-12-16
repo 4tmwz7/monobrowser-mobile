@@ -29,6 +29,8 @@ data class MiniSpec(
     val barAtTop: Boolean,
     val floating: Boolean,
     val nav: NavigationMode,
+    /** The bar has the tab counter (not where a swipe opens the tabs). */
+    val counter: Boolean = true,
 )
 
 private class MiniColors(val bg: Color, val fg: Color)
@@ -181,18 +183,19 @@ private fun DrawScope.drawBar(spec: MiniSpec, c: MiniColors) {
     val gap = w * 0.02f
     if (spec.floating) {
         // A pill with a counter and a menu button beside it.
-        val pillW = w - side * 2 - 2 * (btn + gap)
+        val aside = if (spec.counter) 2 else 1
+        val pillW = w - side * 2 - aside * (btn + gap)
         val pillR = if (spec.material || spec.rounded) CornerRadius(barH / 2, barH / 2) else CornerRadius.Zero
         drawBarShape(spec, c, Offset(side, top), Size(pillW, barH), pillR)
         drawBarContent(c, side, top, pillW, barH, withButtons = false)
-        for (i in 0..1) {
+        for (i in 0 until aside) {
             val x = side + pillW + gap + i * (btn + gap)
             drawBarShape(spec, c, Offset(x, top), Size(btn, barH), pillR)
             drawLine(c, x + btn * 0.3f, top + barH / 2 - h * 0.004f, btn * 0.4f, 0.5f)
         }
     } else {
         drawBarShape(spec, c, Offset(0f, top), Size(w, barH), CornerRadius.Zero, docked = true)
-        drawBarContent(c, side, top, w - side * 2, barH, withButtons = true)
+        drawBarContent(c, side, top, w - side * 2, barH, withButtons = true, counter = spec.counter)
     }
 }
 
@@ -215,14 +218,14 @@ private fun DrawScope.drawBarShape(spec: MiniSpec, c: MiniColors, topLeft: Offse
     }
 }
 
-private fun DrawScope.drawBarContent(c: MiniColors, x: Float, top: Float, width: Float, barH: Float, withButtons: Boolean) {
+private fun DrawScope.drawBarContent(c: MiniColors, x: Float, top: Float, width: Float, barH: Float, withButtons: Boolean, counter: Boolean = true) {
     val cy = top + barH / 2
     val dot = barH * 0.16f
     drawCircle(c.fg.copy(alpha = 0.5f), dot, Offset(x + barH * 0.45f, cy))
     drawLine(c, x + barH * 0.85f, cy - size.height * 0.004f, width * (if (withButtons) 0.45f else 0.55f), 0.45f)
     if (withButtons) {
         val bx = x + width - barH * 1.7f
-        drawRoundRect(c.fg.copy(alpha = 0.5f), Offset(bx, cy - barH * 0.2f), Size(barH * 0.4f, barH * 0.4f), CornerRadius(barH * 0.08f), style = Stroke(1.dp.toPx()))
+        if (counter) drawRoundRect(c.fg.copy(alpha = 0.5f), Offset(bx, cy - barH * 0.2f), Size(barH * 0.4f, barH * 0.4f), CornerRadius(barH * 0.08f), style = Stroke(1.dp.toPx()))
         drawCircle(c.fg.copy(alpha = 0.5f), dot * 0.8f, Offset(bx + barH * 1.1f, cy - barH * 0.2f))
         drawCircle(c.fg.copy(alpha = 0.5f), dot * 0.8f, Offset(bx + barH * 1.1f, cy))
         drawCircle(c.fg.copy(alpha = 0.5f), dot * 0.8f, Offset(bx + barH * 1.1f, cy + barH * 0.2f))

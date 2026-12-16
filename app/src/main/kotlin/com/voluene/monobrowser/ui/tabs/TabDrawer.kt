@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -78,7 +81,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -91,9 +96,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.browser.SplitPair
+import com.voluene.monobrowser.cost.CostSnapshot
+import com.voluene.monobrowser.ui.browser.MenuEntry
+import com.voluene.monobrowser.ui.common.IconButton
+import com.voluene.monobrowser.ui.common.MonoTextField
+import com.voluene.monobrowser.ui.common.PointerMenu
 import com.voluene.monobrowser.browser.Tab
 import com.voluene.monobrowser.data.TopSites
-import com.voluene.monobrowser.data.WorkspaceOps
 import androidx.compose.ui.zIndex
 import com.voluene.monobrowser.ui.browser.MenuIcons
 import com.voluene.monobrowser.ui.browser.TabsPull
@@ -230,6 +240,12 @@ class DrawerModel(
     val audible: Set<Long>,
     val workspaces: WorkspaceUiState,
     val icons: StartIcons,
+    /** "Reopen closed tab" has something to bring back. */
+    val canReopen: Boolean = false,
+    /** The split view of this workspace where the window fits one: its two rows get an "L" / "R" badge. */
+    val split: SplitPair? = null,
+    /** What the tabs cost (estimates): a small label and bar per row. Empty = off. */
+    val costs: CostSnapshot = CostSnapshot(),
 )
 
 /** What the sidebar runs. */
@@ -248,6 +264,10 @@ class DrawerCalls(
     val onEditWorkspace: (id: String, name: String, icon: String) -> Unit,
     val onMoveWorkspace: (id: String, delta: Int) -> Unit,
     val onDeleteWorkspace: (id: String, closeTabs: Boolean) -> Unit,
+    val onReopen: () -> Unit,
+    val onCloseAll: () -> Unit,
+    /** Read by a row only (it changes several times a second while a page loads). */
+    val blockedCount: (Tab) -> Int = { it.blockedCount },
 )
 
 /**
@@ -324,62 +344,31 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, calls, undoTitle, closeDrag, dialogs)
+            DrawerContent(model, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
         }
-        // Outside the panel: the dialogs cover the screen, not the clipped, sliding column.
-        SidebarWorkspaceDialogs(dialogs, model, calls)
+        // Outside the panel: the menu and the dialogs cover the screen, not the clipped, sliding column.
+        dialogs.menuAt?.let { anchor ->
+            val entries = listOf(
+                MenuEntry(R.string.tab_reopen_closed, enabled = model.canReopen) { calls.onReopen() },
+                MenuEntry(R.string.tabs_close_all, enabled = TabList.closableCount(model.tabs) > 0) { dialogs.confirmCloseAll = true },
+            )
+            PointerMenu(entries, anchor, onDismiss = { dialogs.menuAt = null })
+        }
+        if (dialogs.confirmCloseAll) {
+            CloseAllTabsDialog(model.tabs, onConfirm = calls.onCloseAll, onDismiss = { dialogs.confirmCloseAll = false })
+        }
+        WorkspaceDialogs(
+            dialogs.workspaces, model.workspaces, calls.onCreateWorkspace, calls.onEditWorkspace, calls.onMoveWorkspace, calls.onDeleteWorkspace,
+        )
     }
 }
 
-/** Which workspace dialog the sidebar has open. */
+/** What the sidebar has open above itself. */
 @Stable
 private class SidebarDialogs {
-    var options by mutableStateOf<String?>(null)
-    var editing by mutableStateOf<String?>(null)
-    var creating by mutableStateOf(false)
-    var deleting by mutableStateOf<String?>(null)
-}
-
-/** The same workspace dialogs as the tab switcher's. */
-@Composable
-private fun SidebarWorkspaceDialogs(dialogs: SidebarDialogs, model: DrawerModel, calls: DrawerCalls) {
-    fun byId(id: String?) = model.workspaces.workspaces.firstOrNull { it.id == id }
-    val optionsId = dialogs.options
-    val optionsWorkspace = byId(optionsId)
-    if (optionsId != null && optionsWorkspace != null) {
-        val index = model.workspaces.workspaces.indexOfFirst { it.id == optionsId }
-        WorkspaceOptionsDialog(
-            workspace = optionsWorkspace, name = model.workspaces.names[optionsId].orEmpty(),
-            canMoveLeft = index > 0, canMoveRight = index < model.workspaces.workspaces.lastIndex,
-            onEdit = { dialogs.editing = optionsId }, onMove = { delta -> calls.onMoveWorkspace(optionsId, delta) },
-            onDelete = { dialogs.deleting = optionsId }, onDismiss = { dialogs.options = null },
-        )
-    }
-    if (dialogs.creating) {
-        WorkspaceEditorDialog(
-            title = stringResource(R.string.workspace_new), initial = null, initialName = "", confirmLabel = stringResource(R.string.workspace_create),
-            onConfirm = calls.onCreateWorkspace, onDismiss = { dialogs.creating = false },
-        )
-    }
-    dialogs.editing?.let { id ->
-        val workspace = byId(id)
-        if (workspace == null) LaunchedEffect(id) { dialogs.editing = null } else {
-            WorkspaceEditorDialog(
-                title = stringResource(R.string.workspace_edit), initial = workspace, initialName = model.workspaces.names[id].orEmpty(),
-                confirmLabel = stringResource(R.string.dialog_ok), onConfirm = { name, icon -> calls.onEditWorkspace(id, name, icon) },
-                onDismiss = { dialogs.editing = null },
-            )
-        }
-    }
-    dialogs.deleting?.let { id ->
-        if (byId(id) == null) LaunchedEffect(id) { dialogs.deleting = null } else {
-            WorkspaceDeleteDialog(
-                name = model.workspaces.names[id].orEmpty(), tabCount = model.workspaces.counts[id] ?: 0,
-                mainName = model.workspaces.names[WorkspaceOps.MAIN_ID].orEmpty(),
-                onDelete = { close -> calls.onDeleteWorkspace(id, close) }, onDismiss = { dialogs.deleting = null },
-            )
-        }
-    }
+    val workspaces = WorkspaceDialogsState()
+    var menuAt by mutableStateOf<PointerAnchor?>(null)
+    var confirmCloseAll by mutableStateOf(false)
 }
 
 /**
@@ -403,9 +392,20 @@ fun SidebarBlurEffect(state: SidebarState, targets: () -> List<View>) {
 
 private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
-/** The sidebar: workspaces on top, the tabs of the current one below, "new tab" at the bottom. */
+/**
+ * The sidebar: what the tab switcher has, as a column. A header with the rarer actions in its menu, the workspaces, the
+ * filter, the tabs of the current workspace and "new tab" at the bottom.
+ */
 @Composable
-private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: String?, closeDrag: Modifier, dialogs: SidebarDialogs) {
+private fun DrawerContent(
+    model: DrawerModel,
+    calls: DrawerCalls,
+    undoTitle: String?,
+    closeDrag: Modifier,
+    dialogs: SidebarDialogs,
+    open: Boolean,
+    onClose: () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     // A list of its own per workspace (switching keeps the sidebar up).
@@ -417,6 +417,16 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
     val haptics = LocalHapticFeedback.current
     val moveTab by rememberUpdatedState(calls.onMoveTab)
     val untitled = stringResource(R.string.tab_untitled)
+    var query by remember { mutableStateOf("") }
+    val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
+    // A filtered list is not the tab order: nothing is reordered in it.
+    val canReorder by rememberUpdatedState(query.isEmpty())
+    val focus = LocalFocusManager.current
+    var filtering by remember { mutableStateOf(false) }
+    // The keyboard of the filter goes with the sidebar.
+    LaunchedEffect(open) { if (!open && filtering) focus.clearFocus() }
+    val maxMah = remember(model.tabs, model.costs) { model.tabs.maxOfOrNull { model.costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     fun reorderTo(p: Offset, id: Long) {
         val slots = list.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.toFloat(), it.size.toFloat()) }
         val target = TabStripLogic.slotAt(slots, p.y, id) as? Long ?: return
@@ -445,11 +455,19 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
             }
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.sideSafe.only(WindowInsetsSides.Left))) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.sideSafe.only(WindowInsetsSides.Left)).imePadding()) {
+        DrawerHeader(model.tabs.size, onMenu = { dialogs.menuAt = it }, onClose = onClose, modifier = closeDrag)
         // Workspaces: the switcher's chips (tap = switch, long press = options, "+" = create).
         Box(closeDrag) {
             WorkspaceBar(
-                state = model.workspaces, onSwitch = calls.onSwitchWorkspace, onOptions = { dialogs.options = it }, onCreate = { dialogs.creating = true },
+                state = model.workspaces, onSwitch = calls.onSwitchWorkspace,
+                onOptions = { dialogs.workspaces.options = it }, onCreate = { dialogs.workspaces.creating = true },
+            )
+        }
+        if (TabList.showsFilter(model.tabs.size, query)) {
+            MonoTextField(
+                query, { query = it }, stringResource(R.string.tabs_filter_hint),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).onFocusChanged { filtering = it.isFocused },
             )
         }
         if (tokens.dividers) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
@@ -459,8 +477,8 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(model.tabs, key = { it.id }, contentType = { "tab" }) { tab ->
-                    DrawerRow(tab, model, calls, list, drag, ::reorderTo, untitled)
+                items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
+                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, cardCost(tab.id, model.costs, maxMah, locale))
                 }
             }
             // The row the user closed last, with "Undo" (the screen's message bar is behind the sidebar).
@@ -493,6 +511,25 @@ private fun DrawerContent(model: DrawerModel, calls: DrawerCalls, undoTitle: Str
 
 private val DRAWER_BUTTON_PADDING = 8.dp
 
+/** "Tabs" and their number, the menu of the rarer actions, close. */
+@Composable
+private fun DrawerHeader(count: Int, onMenu: (PointerAnchor) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.tabs_title), color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            count.toString(), color = scheme.onBackground.copy(alpha = 0.55f), fontSize = 20.sp,
+            modifier = Modifier.padding(start = 8.dp).weight(1f),
+        )
+        IconButton(
+            onClick = { onMenu(bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)) },
+            modifier = Modifier.onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+        ) { Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground) }
+        IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.tab_sidebar_close), tint = scheme.onBackground) }
+    }
+}
+
 /** "New private tab" on one line: where it does not fit (a narrow sidebar), the short label, spoken in full. */
 @Composable
 private fun DrawerPrivateButton(onClick: () -> Unit, modifier: Modifier) {
@@ -518,8 +555,10 @@ private fun DrawerRow(
     calls: DrawerCalls,
     list: androidx.compose.foundation.lazy.LazyListState,
     drag: TabDragState,
+    canReorder: () -> Boolean,
     reorderTo: (Offset, Long) -> Unit,
     untitled: String,
+    cost: CardCost?,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
@@ -544,7 +583,7 @@ private fun DrawerRow(
             // Outside the graphics layer that moves the dragged row: inside it the pointer's position would shift with
             // the row and the drag would jump back and forth every frame.
             .tabReorderGesture(
-                tabId = tab.id, slotOf = slotOf, state = drag, canReorder = { true },
+                tabId = tab.id, slotOf = slotOf, state = drag, canReorder = canReorder,
                 onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                 onMenu = { calls.onTabMenu(currentTab, anchor()) },
                 onPointer = { p -> reorderTo(p, tab.id) }, onDragEnd = {},
@@ -573,7 +612,17 @@ private fun DrawerRow(
                     if (host.isNotBlank() && !locked) {
                         Text(host, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    val blocked = calls.blockedCount(tab)
+                    val badges = TabList.rowBadges(tab, cost?.slowed == true, blocked)
+                    if (badges.isNotEmpty()) {
+                        Text(
+                            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp, maxLines = 2,
+                        )
+                    }
+                    if (cost != null) CostLine(cost, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
+                model.split?.sideOf(tab.id)?.let { side -> SplitBadge(side, active, fg, if (fg == scheme.background) scheme.onBackground else scheme.background) }
                 if (tab.id in model.audible || tab.muted) {
                     val muteLabel = stringResource(if (tab.muted) R.string.tab_unmute else R.string.tab_mute)
                     Box(

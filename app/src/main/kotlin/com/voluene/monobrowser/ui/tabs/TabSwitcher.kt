@@ -98,7 +98,6 @@ import com.voluene.monobrowser.browser.SplitSide
 import com.voluene.monobrowser.browser.Tab
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.voluene.monobrowser.data.WorkspaceOps
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.util.UrlUtils
 
@@ -153,11 +152,7 @@ fun TabSwitcher(
 ) {
     val scheme = MaterialTheme.colorScheme
     var optionsFor by remember { mutableStateOf<Long?>(null) }
-    var workspaceOptions by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<String?>(null) }
-    fun byId(id: String?) = workspaces.workspaces.firstOrNull { it.id == id }
+    val dialogs = remember { WorkspaceDialogsState() }
     var query by remember { mutableStateOf("") }
     var confirmCloseAll by remember { mutableStateOf(false) }
     var confirmClosePinned by remember { mutableStateOf<Long?>(null) }
@@ -166,10 +161,7 @@ fun TabSwitcher(
     var undoKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
     val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
-    val shown = remember(tabs, query) {
-        val words = splitQueryWords(query)
-        if (words.isEmpty()) tabs else tabs.filter { tabMatchesWords(it, words) }
-    }
+    val shown = remember(tabs, query) { TabList.filter(tabs, query) }
     val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (tabs.indexOfFirst { it.id == activeId } - 2).coerceAtLeast(0))
     val untitled = stringResource(R.string.tab_untitled)
@@ -237,7 +229,7 @@ fun TabSwitcher(
                 )
             }
             // Pinned tabs stay on "Close all": with nothing else open there is nothing to close.
-            val canCloseAll = tabs.any { !it.pinned }
+            val canCloseAll = TabList.closableCount(tabs) > 0
             IconButton(onClick = { confirmCloseAll = true }, enabled = canCloseAll) {
                 Icon(
                     Icons.Default.Delete, stringResource(R.string.tabs_close_all),
@@ -251,10 +243,10 @@ fun TabSwitcher(
         WorkspaceBar(
             workspaces,
             onSwitch = onSwitchWorkspace,
-            onOptions = { workspaceOptions = it },
-            onCreate = { creating = true },
+            onOptions = { dialogs.options = it },
+            onCreate = { dialogs.creating = true },
         )
-        if (tabs.size >= FILTER_MIN_TABS || query.isNotEmpty()) {
+        if (TabList.showsFilter(tabs.size, query)) {
             MonoTextField(query, { query = it }, stringResource(R.string.tabs_filter_hint), Modifier.maxWidth(window.contentMaxWidthDp).padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         }
         // Cards of ~170-240 dp: 2 on a phone, 3-4 on the unfolded Fold / tablets, up to 8 on a DeX monitor.
@@ -305,9 +297,7 @@ fun TabSwitcher(
                                 thumbnail = thumbnails[tab.id],
                                 untitled = untitled,
                                 audible = tab.id in audible,
-                                cost = costs.tabs[tab.id]?.let { view ->
-                                    CardCost(com.voluene.monobrowser.cost.CostFormat.tabLine(view, costs.capacityMah, costLocale), com.voluene.monobrowser.cost.CostFormat.barFraction(view.totalMah, maxMah), view.slowed)
-                                },
+                                cost = cardCost(tab.id, costs, maxMah, costLocale),
                                 lifted = dragged,
                                 onClick = { onSwitch(tab.id) },
                                 onClose = { close(tab) },
@@ -369,61 +359,55 @@ fun TabSwitcher(
     }
 
     if (confirmCloseAll) {
-        val closable = tabs.count { !it.pinned }
-        ConfirmDialog(
-            stringResource(R.string.tabs_close_all),
-            stringResource(R.string.tabs_close_all_message, closable),
-            stringResource(R.string.tabs_close_all_confirm),
-            onConfirm = { onCloseAll(); undoTitle = null },
-            onDismiss = { confirmCloseAll = false },
+        CloseAllTabsDialog(tabs, onConfirm = { onCloseAll(); undoTitle = null }, onDismiss = { confirmCloseAll = false })
+    }
+
+    WorkspaceDialogs(dialogs, workspaces, onCreateWorkspace, onEditWorkspace, onMoveWorkspace, onDeleteWorkspace)
+}
+
+/** "Close all tabs?" (pinned tabs stay), asked by the tab switcher and the sidebar. */
+@Composable
+internal fun CloseAllTabsDialog(tabs: List<Tab>, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    ConfirmDialog(
+        stringResource(R.string.tabs_close_all),
+        stringResource(R.string.tabs_close_all_message, TabList.closableCount(tabs)),
+        stringResource(R.string.tabs_close_all_confirm),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The words a card or a row is marked with. */
+@Composable
+internal fun tabBadgeText(badges: List<TabBadge>, blocked: Int): String = badges.map { badge ->
+    when (badge) {
+        TabBadge.PINNED -> stringResource(R.string.tab_pinned_badge)
+        TabBadge.PRIVATE -> stringResource(R.string.tab_private_badge)
+        TabBadge.DESKTOP -> stringResource(R.string.tab_desktop_badge)
+        TabBadge.NEVER_SLEEP -> stringResource(R.string.tab_never_sleep_badge)
+        TabBadge.SLEEPING -> stringResource(R.string.tab_sleeping_badge)
+        TabBadge.SLOWED -> stringResource(R.string.tab_slowed_badge)
+        TabBadge.BLOCKED -> stringResource(R.string.tab_blocked_count, blocked).uppercase()
+    }
+}.joinToString("  \u00b7  ")
+
+/** What the tab [id] has cost, ready to draw; null while nothing is known (or the estimate is off). */
+internal fun cardCost(id: Long, costs: com.voluene.monobrowser.cost.CostSnapshot, maxMah: Double, locale: java.util.Locale): CardCost? =
+    costs.tabs[id]?.let { view ->
+        CardCost(
+            com.voluene.monobrowser.cost.CostFormat.tabLine(view, costs.capacityMah, locale),
+            com.voluene.monobrowser.cost.CostFormat.barFraction(view.totalMah, maxMah), view.slowed,
         )
     }
 
-    workspaceOptions?.let { id ->
-        byId(id)?.let { workspace ->
-            val index = workspaces.workspaces.indexOf(workspace)
-            WorkspaceOptionsDialog(
-                workspace = workspace,
-                name = workspaces.names[id].orEmpty(),
-                canMoveLeft = index > 0,
-                canMoveRight = index < workspaces.workspaces.lastIndex,
-                onEdit = { editing = id },
-                onMove = { onMoveWorkspace(id, it) },
-                onDelete = { deleting = id },
-                onDismiss = { workspaceOptions = null },
-            )
+/** The cost line with its bar against the dearest tab. */
+@Composable
+internal fun CostLine(cost: CardCost, fg: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(cost.text, color = fg.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(2.dp).background(fg.copy(alpha = 0.2f))) {
+            Box(Modifier.fillMaxWidth(cost.fraction.coerceIn(0f, 1f)).height(2.dp).background(fg))
         }
-    }
-    editing?.let { id ->
-        byId(id)?.let { workspace ->
-            WorkspaceEditorDialog(
-                title = stringResource(R.string.workspace_edit),
-                initial = workspace,
-                initialName = workspace.name.ifBlank { if (workspace.id == WorkspaceOps.MAIN_ID) workspaces.names[id].orEmpty() else "" },
-                confirmLabel = stringResource(R.string.workspace_save),
-                onConfirm = { name, icon -> onEditWorkspace(id, name, icon) },
-                onDismiss = { editing = null },
-            )
-        }
-    }
-    if (creating) {
-        WorkspaceEditorDialog(
-            title = stringResource(R.string.workspace_new),
-            initial = null,
-            initialName = "",
-            confirmLabel = stringResource(R.string.workspace_create),
-            onConfirm = { name, icon -> onCreateWorkspace(name, icon) },
-            onDismiss = { creating = false },
-        )
-    }
-    deleting?.let { id ->
-        WorkspaceDeleteDialog(
-            name = workspaces.names[id].orEmpty(),
-            tabCount = workspaces.counts[id] ?: 0,
-            mainName = workspaces.names[WorkspaceOps.MAIN_ID].orEmpty(),
-            onDelete = { close -> onDeleteWorkspace(id, close) },
-            onDismiss = { deleting = null },
-        )
     }
 }
 
@@ -431,7 +415,6 @@ private const val UNDO_MS = 4_000L
 /** Auto-scroll while dragging a card: within this distance of the grid's top / bottom edge, up to this speed. */
 private const val REORDER_EDGE_DP = 72
 private const val REORDER_SCROLL_DP_PER_S = 900
-private const val FILTER_MIN_TABS = 6
 private val WORD_BREAK = Regex("\\s+")
 
 private fun splitQueryWords(query: String): List<String> =
@@ -569,20 +552,7 @@ private fun TabCard(
                 tab.title.ifBlank { host.ifBlank { untitled } }, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
-            if (splitSide != null) {
-                // Shown in the split view: its pane (the focused one is filled).
-                val paneLabel = stringResource(if (splitSide == SplitSide.LEFT) R.string.split_left_pane else R.string.split_right_pane)
-                Box(
-                    Modifier.padding(end = 4.dp).size(20.dp).background(if (active) fg else bg, com.voluene.monobrowser.ui.theme.MonoShape.small).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.small)
-                        .semantics { contentDescription = paneLabel },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        stringResource(if (splitSide == SplitSide.LEFT) R.string.split_left_badge else R.string.split_right_badge),
-                        color = if (active) bg else fg, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
+            if (splitSide != null) SplitBadge(splitSide, active, fg, bg)
             if (audible || tab.muted) {
                 // Sound: tap mutes / unmutes the tab.
                 val label = stringResource(if (tab.muted) R.string.tab_unmute else R.string.tab_mute)
@@ -623,18 +593,10 @@ private fun TabCard(
                     }
                 }
             }
-            val badges = buildList {
-                if (tab.pinned) add(stringResource(R.string.tab_pinned_badge))
-                if (tab.isPrivate) add(stringResource(R.string.tab_private_badge))
-                if (tab.desktopMode) add(stringResource(R.string.tab_desktop_badge))
-                if (tab.neverSleep) add(stringResource(R.string.tab_never_sleep_badge))
-                if (tab.sleeping) add(stringResource(R.string.tab_sleeping_badge))
-                if (cost?.slowed == true) add(stringResource(R.string.tab_slowed_badge))
-                if (tab.blockedCount > 0) add(stringResource(R.string.tab_blocked_count, tab.blockedCount).uppercase())
-            }
+            val badges = TabList.badges(tab, cost?.slowed == true, tab.blockedCount)
             if (badges.isNotEmpty()) {
                 Text(
-                    badges.joinToString("  ·  "), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+                    tabBadgeText(badges, tab.blockedCount), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
                     maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(fg).padding(horizontal = 5.dp, vertical = 2.dp),
                 )
             }
@@ -642,18 +604,30 @@ private fun TabCard(
         if (cost != null) {
             // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
             Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
-                Text(cost.text, color = fg.copy(alpha = 0.85f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(2.dp).background(fg.copy(alpha = 0.2f))) {
-                    Box(Modifier.fillMaxWidth(cost.fraction.coerceIn(0f, 1f)).height(2.dp).background(fg))
-                }
-            }
+            CostLine(cost, fg, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp))
         }
     }
 }
 
+/** Shown in the split view: the tab's pane (the focused one is filled). */
+@Composable
+internal fun SplitBadge(side: SplitSide, focused: Boolean, fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color) {
+    val paneLabel = stringResource(if (side == SplitSide.LEFT) R.string.split_left_pane else R.string.split_right_pane)
+    val shape = com.voluene.monobrowser.ui.theme.MonoShape.small
+    Box(
+        Modifier.padding(end = 4.dp).size(20.dp).background(if (focused) fg else bg, shape).border(1.dp, fg, shape)
+            .semantics { contentDescription = paneLabel },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(if (side == SplitSide.LEFT) R.string.split_left_badge else R.string.split_right_badge),
+            color = if (focused) bg else fg, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
 /** The cost line of a tab card: its text, the length of its bar (0..1) and whether the tab is being slowed down. */
-private data class CardCost(val text: String, val fraction: Float, val slowed: Boolean)
+internal data class CardCost(val text: String, val fraction: Float, val slowed: Boolean)
 
 /** Preview of a sleeping tab (no live WebView): desaturated. */
 private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })

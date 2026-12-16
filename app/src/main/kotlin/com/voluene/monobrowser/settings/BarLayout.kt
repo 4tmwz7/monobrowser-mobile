@@ -54,18 +54,46 @@ object BarLayout {
     fun add(items: List<BarItem>, item: BarItem): List<BarItem> =
         if (item in items || !canAdd(items)) items else sanitize(items + item)
 
+    /** Buttons a narrow window or a large font never takes off the bar (besides the mandatory items). */
+    private val KEPT = setOf(BarItem.BACK, BarItem.FORWARD, BarItem.TABS)
+
     /**
      * The row as shown when at most [maxButtons] buttons fit beside the address (very large font on a narrow
-     * window): mandatory items stay, then the tab counter, then the user's other buttons in their order; the
-     * order on the bar is kept. The saved layout is not changed.
+     * window): mandatory items, back, forward and the tab counter stay, then the user's other buttons in their order;
+     * the order on the bar is kept. The saved layout is not changed.
      */
     fun limit(items: List<BarItem>, maxButtons: Int): List<BarItem> {
         val buttons = items.filter { it != BarItem.ADDRESS }
         if (buttons.size <= maxButtons) return items
-        val priority = buttons.filter { it.mandatory } + buttons.filter { it == BarItem.TABS } +
-            buttons.filter { !it.mandatory && it != BarItem.TABS }
-        val kept = priority.take(maxOf(maxButtons, buttons.count { it.mandatory })).toSet()
+        val (staying, others) = buttons.partition { it.mandatory || it in KEPT }
+        val kept = (staying + others).take(maxOf(maxButtons, staying.size)).toSet()
         return items.filter { it == BarItem.ADDRESS || it in kept }
+    }
+
+    /**
+     * The row as the bar draws it. Where a swipe opens the tab sidebar ([swipeOpensTabs]) that swipe replaces the tab
+     * counter, unless the user put the counter on the bar themselves ([tabsChosen]).
+     */
+    fun shown(items: List<BarItem>, swipeOpensTabs: Boolean, tabsChosen: Boolean): List<BarItem> =
+        if (swipeOpensTabs && !tabsChosen && BarItem.TABS in items) items - BarItem.TABS else items
+
+    /** A saved layout together with whether the user put the tab counter on the bar (see [shown]). */
+    data class Choice(val items: List<BarItem>, val tabsChosen: Boolean)
+
+    /** The editor's on / off switch of [item], applied to what the user sees (a counter hidden by [shown] reads as off). */
+    fun toggle(choice: Choice, item: BarItem, swipeOpensTabs: Boolean): Choice {
+        val (items, chosen) = choice
+        val on = item in shown(items, swipeOpensTabs, chosen)
+        val next = if (on) remove(items, item) else add(items, item)
+        // Turning the counter on is the explicit choice; turning it off takes it back.
+        return Choice(next, if (item == BarItem.TABS) !on && BarItem.TABS in next else chosen)
+    }
+
+    /** [move] as the editor shows the row ([visible]); a hidden element keeps its saved place. */
+    fun moveShown(items: List<BarItem>, visible: List<BarItem>, item: BarItem, delta: Int): List<BarItem> {
+        val moved = move(visible, visible.indexOf(item), delta).toMutableList()
+        items.forEachIndexed { index, hidden -> if (hidden !in visible) moved.add(index.coerceAtMost(moved.size), hidden) }
+        return moved
     }
 
     /** Moves the item at [index] by [delta] places (clamped to the row). */
