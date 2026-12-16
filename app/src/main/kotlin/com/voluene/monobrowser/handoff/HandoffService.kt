@@ -147,8 +147,7 @@ class HandoffService(private val app: Application) {
     private val senderLazy = lazy { Executors.newSingleThreadExecutor { r -> Thread(r, "handoff-send").apply { isDaemon = true } } }
     private val sender get() = senderLazy.value
     private val pending = ConcurrentHashMap<String, Pair<String, CompletableDeferred<Message?>>>()
-    private var pairDecision: ((Boolean) -> Unit)? = null
-    private var offer: PairingOffer? = null
+    @Volatile private var pairDecision: ((Boolean) -> Unit)? = null
     private var started = false
     private var appVisible = true
     private var suspended = false
@@ -194,13 +193,19 @@ class HandoffService(private val app: Application) {
                     refreshPeers()
                 }
             }
-        } else if (_state.value.enabled && !suspended) {
-            suspendJob = scope.launch {
-                delay(BACKGROUND_SUSPEND_MS)
-                if (appVisible || !_state.value.enabled || active != null || offer != null || pairDecision != null) return@launch
-                suspended = true
-                withContext(Dispatchers.IO) { runCatching { core?.disable() } }
-            }
+        } else {
+            scheduleBackgroundSuspend()
+        }
+    }
+
+    private fun scheduleBackgroundSuspend() {
+        if (appVisible || !_state.value.enabled || suspended) return
+        suspendJob?.cancel()
+        suspendJob = scope.launch {
+            delay(BACKGROUND_SUSPEND_MS)
+            if (appVisible || !_state.value.enabled || active != null || core?.pairingOpen == true || pairDecision != null) return@launch
+            suspended = true
+            withContext(Dispatchers.IO) { runCatching { core?.disable() } }
         }
     }
 
@@ -264,7 +269,6 @@ class HandoffService(private val app: Application) {
         }
         pairDecision?.invoke(false)
         pairDecision = null
-        offer = null
         _state.update {
             it.copy(enabled = false, peers = emptyList(), pairing = null, pairRequest = null, pairingProgress = null, offers = emptyList(), invites = emptyList(), inviteSentTo = null)
         }
@@ -287,7 +291,6 @@ class HandoffService(private val app: Application) {
     suspend fun startPairing(): PairingUi? = withContext(Dispatchers.IO) {
         val m = core?.takeIf { it.enabled } ?: return@withContext null
         val made = m.startPairing()
-        offer = made
         val ui = PairingUi(made.toUri(), Pairing.formatCode(made.code), System.currentTimeMillis() + PAIRING_WINDOW_MS)
         _state.update { it.copy(pairing = ui, pairingOutcome = null) }
         ui
@@ -296,6 +299,7 @@ class HandoffService(private val app: Application) {
     fun cancelPairing() {
         core?.cancelPairing()
         _state.update { it.copy(pairing = null) }
+        if (!appVisible) scheduleBackgroundSuspend()
     }
 
     /** The user's answer to "<device> wants to pair" on the side that shows the code. */
@@ -393,7 +397,10 @@ class HandoffService(private val app: Application) {
 
         override fun onStateChanged() {
             val m = core ?: return
-            if (!m.pairingOpen) _state.update { if (it.pairing != null) it.copy(pairing = null) else it }
+            if (!m.pairingOpen) {
+                _state.update { if (it.pairing != null) it.copy(pairing = null) else it }
+                scope.launch { scheduleBackgroundSuspend() }
+            }
         }
 
         override fun onMessage(peerId: String, message: Message) {
@@ -418,6 +425,7 @@ class HandoffService(private val app: Application) {
         override fun onPairDone(ok: Boolean, name: String) {
             pairDecision = null
             _state.update { it.copy(pairRequest = null, pairing = null, pairingOutcome = PairingOutcome(ok, name, null)) }
+            scope.launch { scheduleBackgroundSuspend() }
         }
     }
 
@@ -679,6 +687,7 @@ class HandoffService(private val app: Application) {
         if (notifyPeer) post(entry.peerId, Message.CobrowseStop(entry.sid))
         publishSession()
         _events.tryEmit(HandoffEvent.CobrowseEnded(entry.peerName, byPeer, lost))
+        if (!appVisible) scheduleBackgroundSuspend()
     }
 
     // ---- addresses ----
