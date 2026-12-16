@@ -1,12 +1,13 @@
 package com.voluene.monobrowser.ui.browser
 
 import android.content.Intent
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -204,15 +205,15 @@ private val ZERO_INSETS = WindowInsets(0, 0, 0, 0)
 fun BrowserScreen(manager: TabManager) {
     val tabs by manager.tabs.collectAsState()
     val activeId by manager.activeTabId.collectAsState()
-    val recentlyClosed by manager.recentlyClosed.collectAsState()
-    val dialogs by manager.dialogs.collectAsState()
+    val recentlyClosed = manager.recentlyClosed.collectAsState()
+    val dialogs = manager.dialogs.collectAsState()
     val find by manager.find.collectAsState()
     val barHidden by manager.barHidden.collectAsState()
     val settings by manager.settings.collectAsState()
-    val bookmarks by manager.bookmarks.collectAsState()
-    val exceptionHosts by manager.adBlocker.exceptions.hostsFlow.collectAsState()
-    val siteThemesNormal by manager.siteThemes.state.collectAsState()
-    val siteThemesPrivate by manager.siteThemes.privateState.collectAsState()
+    val bookmarks = manager.bookmarks.collectAsState()
+    val exceptionHosts = manager.adBlocker.exceptions.hostsFlow.collectAsState()
+    val siteThemesNormal = manager.siteThemes.state.collectAsState()
+    val siteThemesPrivate = manager.siteThemes.privateState.collectAsState()
     val workspaces by manager.workspaces.collectAsState()
     val currentWorkspaceId by manager.currentWorkspaceId.collectAsState()
     val glance by manager.glance.collectAsState()
@@ -224,7 +225,7 @@ fun BrowserScreen(manager: TabManager) {
     val thumbnails = manager.thumbnails.collectAsState()
     // Sharper previews for the page swipe (a tab grid preview is the fallback when a tab has none).
     val previews = manager.previews.collectAsState()
-    val readingItems by manager.readingList.items.collectAsState()
+    val readingItems = manager.readingList.items.collectAsState()
     val message by manager.message.collectAsState()
     val fullScreen by manager.fullScreen.collectAsState()
     // Floating video window: only the page (whose video fills it) is shown, no bars, sheets or dialogs.
@@ -421,14 +422,22 @@ fun BrowserScreen(manager: TabManager) {
 
     val isWeb = UrlUtils.isHttpUrl(tab.url)
     val siteHost = remember(tab.url) { HostUtils.hostOfUrl(tab.url) }
-    val exceptionHostSet = remember(exceptionHosts) { exceptionHosts.toSet() }
-    val siteExcepted = remember(siteHost, exceptionHostSet) { siteHost != null && HostUtils.isHostExcepted(siteHost, exceptionHostSet) }
-    val activeSiteThemes = if (tab.isPrivate) siteThemesPrivate else siteThemesNormal
-    val siteMatch = remember(siteHost, isWeb, activeSiteThemes) { if (siteHost != null && isWeb) SiteThemes.find(siteHost, activeSiteThemes) else null }
-    val siteOverride = siteMatch?.second
+    val exceptionHostSet = remember { androidx.compose.runtime.derivedStateOf { exceptionHosts.value.toSet() } }
+    val siteExcepted by remember(siteHost) {
+        androidx.compose.runtime.derivedStateOf { siteHost != null && HostUtils.isHostExcepted(siteHost, exceptionHostSet.value) }
+    }
+    val siteOverride by remember(siteHost, isWeb, tab.isPrivate) {
+        androidx.compose.runtime.derivedStateOf {
+            if (siteHost != null && isWeb) SiteThemes.find(siteHost, if (tab.isPrivate) siteThemesPrivate.value else siteThemesNormal.value)?.second else null
+        }
+    }
     val globalPageDark = PageThemes.isDark(settings.pageThemeMode, systemDark, null)
-    val bookmarkedUrls = remember(bookmarks) { bookmarks.bookmarks.mapTo(HashSet(bookmarks.bookmarks.size)) { it.url } }
-    val bookmarked = isWeb && tab.url in bookmarkedUrls
+    val bookmarkedUrls = remember {
+        androidx.compose.runtime.derivedStateOf { bookmarks.value.bookmarks.mapTo(HashSet(bookmarks.value.bookmarks.size)) { it.url } }
+    }
+    val bookmarked by remember(isWeb, tab.url) {
+        androidx.compose.runtime.derivedStateOf { isWeb && tab.url in bookmarkedUrls.value }
+    }
 
     fun shareText(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
@@ -585,7 +594,7 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.FIND to MenuTile(R.string.menu_find, Icons.Filled.Search, enabled = isWeb) { manager.openFind() },
             MenuId.DOWNLOADS to MenuTile(R.string.menu_downloads, MenuIcons.Download) { overlay = Overlay.Downloads },
             MenuId.READER to MenuTile(R.string.menu_reader, MenuIcons.Article, enabled = isWeb && !tab.isLoading) { openReader() },
-            MenuId.REOPEN_CLOSED to MenuTile(R.string.menu_reopen_short, MenuIcons.Restore, enabled = recentlyClosed.isNotEmpty()) { manager.reopenClosedTab() },
+            MenuId.REOPEN_CLOSED to MenuTile(R.string.menu_reopen_short, MenuIcons.Restore, enabled = recentlyClosed.value.isNotEmpty()) { manager.reopenClosedTab() },
             MenuId.NOTES to MenuTile(R.string.menu_notes, Icons.Filled.Edit) { openNotes(newNote = false) },
             MenuId.NOTE_ADD to MenuTile(R.string.menu_note_add_short, Icons.Filled.List, enabled = isWeb && !tab.isPrivate) { manager.addPageToNote(tab.id) },
             MenuId.DESKTOP_SITE to MenuTile(R.string.menu_desktop_site, MenuIcons.Desktop, enabled = isWeb, active = tab.desktopMode) { manager.toggleDesktopMode(tab.id) },
@@ -689,7 +698,7 @@ fun BrowserScreen(manager: TabManager) {
         if (tab.canGoBack) add(PaletteAction(PaletteActionId.BACK, stringResource(R.string.action_back), "wstecz back"))
         if (tab.canGoForward) add(PaletteAction(PaletteActionId.FORWARD, stringResource(R.string.action_forward), "dalej forward"))
         add(PaletteAction(PaletteActionId.CLOSE_TAB, stringResource(R.string.tab_close), "zamknij karte close tab"))
-        if (recentlyClosed.isNotEmpty()) add(PaletteAction(PaletteActionId.REOPEN_CLOSED, stringResource(R.string.tab_reopen_closed), "przywroc zamknieta karte reopen closed"))
+        if (recentlyClosed.value.isNotEmpty()) add(PaletteAction(PaletteActionId.REOPEN_CLOSED, stringResource(R.string.tab_reopen_closed), "przywroc zamknieta karte reopen closed"))
         if (tab.url.isNotBlank() && !tab.showsLocalDocument) add(PaletteAction(PaletteActionId.SHARE, stringResource(R.string.menu_share), "udostepnij share link"))
         add(PaletteAction(PaletteActionId.NEW_WORKSPACE, stringResource(R.string.workspace_new), "nowa przestrzen workspace space new"))
         devicesEntries(tab).forEach { entry ->
@@ -792,8 +801,12 @@ fun BrowserScreen(manager: TabManager) {
     val backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     fun closeCurrentTab() = runAction(PaletteAction(PaletteActionId.CLOSE_TAB, "", ""))
     // The page dialog on screen: the Glance's, else the active tab's (dialogs queued for background tabs are not shown).
-    val visibleDialog = dialogs.firstOrNull { it.tabId == glance?.id } ?: dialogs.firstOrNull { it.tabId == activeId }
-        ?: dialogs.firstOrNull { it.tabId in shownIds }
+    val hasVisibleDialog by remember(glance?.id, activeId, shownIds) {
+        androidx.compose.runtime.derivedStateOf {
+            val ds = dialogs.value
+            ds.any { it.tabId == glance?.id || it.tabId == activeId || it.tabId in shownIds }
+        }
+    }
     /**
      * Something is open on screen (a sheet, a dialog, an overlay or a dialog inside it): Escape and Alt+Left act as
      * Back, so the topmost thing closes or goes one level up - also the ones this screen does not know about
@@ -802,7 +815,7 @@ fun BrowserScreen(manager: TabManager) {
     fun somethingElseOpen(): Boolean =
         glance != null || linkMenu != null || pageMenu != null || addressMenuOpen || siteInfo != null || historySteps != null || aiSheet != null ||
             siteOptions != null || startBookmarkOptions != null || startFolderOptions != null || textSizeOpen ||
-            (pageThemeDialog && siteHost != null) || creatingWorkspace || visibleDialog != null || highlightUi != null || sidebar.open
+            (pageThemeDialog && siteHost != null) || creatingWorkspace || hasVisibleDialog || highlightUi != null || sidebar.open
     // The element picker counts for Escape / Alt+Left (they act as Back, which closes it), not for [somethingElseOpen]: that one ends it.
     fun somethingOpen(): Boolean = somethingElseOpen() || overlay != Overlay.None || manager.elementPickerUi.value != null
     fun onShortcut(shortcut: com.voluene.monobrowser.browser.Shortcut): Boolean {
@@ -917,9 +930,11 @@ fun BrowserScreen(manager: TabManager) {
     // Also while the "new tab" sheet is up: it shows the start page of the tab to come.
     val startNeedsData = newTabPull.shown ||
         if (splitActive) listOf(splitLeft!!, splitRight!!).any { it.showsStartPage() && !it.isPrivate } else showStart && !tab.isPrivate
-    val historyRevision by manager.historyRevision.collectAsState()
-    val topSites by produceState<List<TopSite>?>(null, startNeedsData, settings.showTopSites, settings.hiddenTopSites, settings.pinnedSites, historyRevision) {
-        value = if (startNeedsData && settings.showTopSites) withContext(Dispatchers.IO) { manager.topSites() } else value
+    val topSites by produceState<List<TopSite>?>(null, startNeedsData, settings.showTopSites, settings.hiddenTopSites, settings.pinnedSites) {
+        if (!startNeedsData || !settings.showTopSites) return@produceState
+        manager.historyRevision.collect {
+            value = withContext(Dispatchers.IO) { manager.topSites() }
+        }
     }
 
     // Private tabs whose page nothing may show while they are locked (no title, address or preview on any surface).
@@ -931,35 +946,37 @@ fun BrowserScreen(manager: TabManager) {
     val floatingBar = FloatingBar.isFloating(settings.barStyle, navigationMode)
     val bindings = remember(settings.gesturePreset, settings.gestureSwipeRight, settings.gestureSwipeLeft, settings.gestureSwipeUp) { GestureBindings.resolve(settings) }
     val shownBarItems = remember(settings.barItems, settings.tabsButtonChosen, bindings) { settings.shownBarLayout }
-    val usedOrder by manager.usedOrder.collectAsState()
+    val usedOrder = manager.usedOrder.collectAsState()
     // A left swipe past the last tab opens a new one (only when it is the classic neighbour swipe).
     val newTabAtEnd = BarGestureLogic.newTabAtEnd(bindings)
     // The tabs a swipe on the address bar brings (their bars slide in while it is swiped): [first] for a swipe to the right,
     // [second] for one to the left. Classic: the neighbours in the workspace; otherwise maybe the tab used before.
     // A locked private tab slides in blank (switching to it lands on the lock pane).
-    val barNeighbours = remember(workspaceTabs, activeId, lockedPrivateIds, bindings, usedOrder) {
-        val index = workspaceTabs.indexOfFirst { it.id == activeId }
-        fun shown(t: com.voluene.monobrowser.browser.Tab?) = t?.let { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
-        fun brought(gesture: BarGesture): com.voluene.monobrowser.browser.Tab? = when (BarGestureLogic.sideTarget(bindings.getValue(gesture), gesture)) {
-            BarGestureLogic.SideTarget.NEIGHBOUR ->
-                if (gesture == BarGesture.SWIPE_RIGHT) workspaceTabs.getOrNull(index - 1).takeIf { index > 0 } else workspaceTabs.getOrNull(index + 1).takeIf { index >= 0 }
-            BarGestureLogic.SideTarget.USED_BEFORE -> {
-                val id = com.voluene.monobrowser.browser.TabMru.previous(usedOrder, activeId) { id -> workspaceTabs.any { it.id == id } }
-                workspaceTabs.firstOrNull { it.id == id }
+    val barNeighbours by remember(workspaceTabs, activeId, lockedPrivateIds, bindings) {
+        androidx.compose.runtime.derivedStateOf {
+            val index = workspaceTabs.indexOfFirst { it.id == activeId }
+            fun shown(t: com.voluene.monobrowser.browser.Tab?) = t?.let { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
+            fun brought(gesture: BarGesture): com.voluene.monobrowser.browser.Tab? = when (BarGestureLogic.sideTarget(bindings.getValue(gesture), gesture)) {
+                BarGestureLogic.SideTarget.NEIGHBOUR ->
+                    if (gesture == BarGesture.SWIPE_RIGHT) workspaceTabs.getOrNull(index - 1).takeIf { index > 0 } else workspaceTabs.getOrNull(index + 1).takeIf { index >= 0 }
+                BarGestureLogic.SideTarget.USED_BEFORE -> {
+                    val id = com.voluene.monobrowser.browser.TabMru.previous(usedOrder.value, activeId) { id -> workspaceTabs.any { it.id == id } }
+                    workspaceTabs.firstOrNull { it.id == id }
+                }
+                BarGestureLogic.SideTarget.NONE -> null
             }
-            BarGestureLogic.SideTarget.NONE -> null
+            shown(brought(BarGesture.SWIPE_RIGHT)) to shown(brought(BarGesture.SWIPE_LEFT))
         }
-        shown(brought(BarGesture.SWIPE_RIGHT)) to shown(brought(BarGesture.SWIPE_LEFT))
     }
     // Other tabs' pages while the bar is swiped: previews already in memory (never a live WebView), the site's page theme.
     // The sharper swipe previews come first; the tab grid's small ones are the fallback (and all there is for tabs
     // that were not active recently).
-    val pagePreviews = remember(settings.pageThemeMode, systemDark, siteThemesNormal, siteThemesPrivate, lockedPrivateIds) {
+    val pagePreviews = remember(settings.pageThemeMode, systemDark, lockedPrivateIds) {
         PagePreviews(
             thumbnail = { id -> if (id in lockedPrivateIds) null else previews.value[id] ?: thumbnails.value[id] },
             pageDark = { t ->
                 val host = HostUtils.hostOfUrl(t.url)
-                val override = if (host != null) SiteThemes.find(host, if (t.isPrivate) siteThemesPrivate else siteThemesNormal)?.second else null
+                val override = if (host != null) SiteThemes.find(host, if (t.isPrivate) siteThemesPrivate.value else siteThemesNormal.value)?.second else null
                 PageThemes.isDark(settings.pageThemeMode, systemDark, override)
             },
         )
@@ -976,7 +993,7 @@ fun BrowserScreen(manager: TabManager) {
                     }
                 },
                 activeId = activeId,
-                canReopen = recentlyClosed.isNotEmpty(),
+                canReopen = recentlyClosed.value.isNotEmpty(),
                 onSwitch = { manager.switchTo(it); tabPicked = true; overlay = Overlay.None },
                 onClose = manager::closeTab,
                 onNewTab = { manager.openNewTab(); overlay = Overlay.None },
@@ -1117,9 +1134,6 @@ fun BrowserScreen(manager: TabManager) {
     }
     // Moving the bar rebuilds its gesture handler: a pull cut off without a release must not leave the list copy up.
     LaunchedEffect(toolbarTop) { pullJob[0]?.cancel(); pullActive[0] = false; pullShown = false; pullProgress.floatValue = 0f }
-    val startBookmarks = remember(bookmarks, settings.showStartBookmarks) {
-        if (settings.showStartBookmarks) StartBookmarks(BookmarkOps.startContent(bookmarks), bookmarks.bookmarks.isNotEmpty() || bookmarks.folders.isNotEmpty()) else null
-    }
     val startIcons = remember(settings.showFavicons, settings.faviconsGrayscale) {
         StartIcons(manager.favicons, settings.showFavicons, settings.faviconsGrayscale)
     }
@@ -1194,7 +1208,7 @@ fun BrowserScreen(manager: TabManager) {
         manager.floatingBar = floatingBar
         manager.floatingBarAtTop = toolbarTop
     }
-    val pageReserve by manager.pageReserve.collectAsState()
+    val pageReserveState = manager.pageReserve.collectAsState()
     // A page too short to scroll reports no scroll: looked at once it has loaded (and laid out).
     LaunchedEffect(activeId, tab.isLoading, floatingBar, toolbarTop, webViewGeneration, webViewsReady) {
         if (!floatingBar || tab.isLoading) return@LaunchedEffect
@@ -1209,7 +1223,7 @@ fun BrowserScreen(manager: TabManager) {
     // Kept between recompositions: the sidebar's rows are only redone when something in it changes.
     val drawerModel = if (sidebar.visible) {
         val drawerSplit = splitPair?.takeIf { splitFits }
-        val canReopen = recentlyClosed.isNotEmpty()
+        val canReopen = recentlyClosed.value.isNotEmpty()
         remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, drawerSplit, canReopen) {
             com.voluene.monobrowser.ui.tabs.DrawerModel(
                 // Locked private tabs show nothing of their page, like in the tab switcher.
@@ -1300,19 +1314,24 @@ fun BrowserScreen(manager: TabManager) {
     // --- The floating bar lies over the page: what the page gives it back, and when ---
     val buttonsNavigation = navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.BUTTONS
     val imeInsets = WindowInsets.ime
+    val pillStaticBelow = pillBottomStaticInsets()
+    val navInsets = WindowInsets.navigationBars
     val densityNow = androidx.compose.ui.platform.LocalDensity.current
-    val imeShown by remember(imeInsets, densityNow) { androidx.compose.runtime.derivedStateOf { imeInsets.getBottom(densityNow) > 0 } }
-    // The pill's room at its edge; a bottom pill also stands above the gesture area, which the page reaches. With
-    // 3 buttons the page already stops above the navigation bar, so only what the pill stands above beyond it counts.
-    val pillLift = if (toolbarTop || imeShown) 0.dp else {
-        val below = pillBottomInsets().asPaddingValues().calculateBottomPadding()
-        val padded = if (buttonsNavigation) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
-        (below - padded).coerceAtLeast(0.dp)
+    val startPillPadding = remember(toolbarTop, buttonsNavigation, pillStaticBelow, navInsets, densityNow) {
+        PillBarPaddingValues(toolbarTop, buttonsNavigation, pillStaticBelow, navInsets, densityNow)
     }
-    val pillRoom = FloatingBar.RESERVE_DP.dp + pillLift
-    fun pillPadding(on: Boolean) = if (!on) PaddingValues() else if (toolbarTop) PaddingValues(top = pillRoom) else PaddingValues(bottom = pillRoom)
+    fun startBarPadding(on: Boolean): PaddingValues = if (on) startPillPadding else PaddingValues()
     // A web page is resized (once) only at the edge the bar is on, or with the keyboard up (the field just above it).
-    fun webReserve(blank: Boolean) = pillPadding(floatingBar && barVisible && !pip && !blank && (pageReserve || (imeShown && !toolbarTop)))
+    // Read strictly in the layout phase so IME animation frames and pageReserve toggles do not recompose BrowserScreen.
+    fun Modifier.webReserve(blank: Boolean): Modifier = webReservePadding(
+        enabled = floatingBar && barVisible && !pip && !blank,
+        toolbarTop = toolbarTop,
+        buttonsNavigation = buttonsNavigation,
+        pageReserve = { pageReserveState.value },
+        ime = imeInsets,
+        below = pillStaticBelow,
+        nav = navInsets,
+    )
     // The page area's vertical insets (the same for the sheet of a new tab, so nothing jumps when it becomes the page).
     // Two fixed windowInsetsPadding slots keep status/navigation insets updating cleanly when ownsBar flips without
     // having to tear down and recreate WebViewHost via key(startOwnsBar).
@@ -1355,30 +1374,23 @@ fun BrowserScreen(manager: TabManager) {
     // The page's own colour (start page: the theme's), as TabManager.applyPageTheme paints the WebView before its first frame.
     val pageGutter = when {
         showStart -> barBg
-        pagePreviews.pageDark(tab) -> Color.Black
+        PageThemes.isDark(settings.pageThemeMode, systemDark, siteOverride) -> Color.Black
         else -> Color.White
     }
     // The status strip above a top bar: the bar's colour while the bar is there, the page's once the bar has slid away (a
-    // bar-coloured band above a page of another colour looked like a stray stripe). Read only while drawing.
-    val backdrop by manager.pageBackdrop.collectAsState()
-    val hiddenStrip = backdrop?.let { Color(it) } ?: pageGutter
-    val stripColor = androidx.compose.animation.animateColorAsState(
-        if (barVisible || startUnderStatusBar) barBg else hiddenStrip, tween(180), label = "statusStrip",
+    // bar-coloured band above a page of another colour looked like a stray stripe). Scoped below so backdrop updates do not recompose BrowserScreen.
+    val backdrop = manager.pageBackdrop.collectAsState()
+    StatusBarIconsEffect(
+        backdrop = backdrop,
+        pip = pip,
+        overlayOpen = overlay != Overlay.None,
+        startUnderStatusBar = startUnderStatusBar,
+        toolbarTop = toolbarTop,
+        barVisible = barVisible,
+        schemeBg = scheme.background,
+        barBg = barBg,
+        pageGutter = pageGutter,
     )
-    // The icons of the status bar follow whatever is behind them (an overlay screen, the strip above the bar, or the page's
-    // margin), otherwise dark icons sit on a dark page.
-    val statusBackground = when {
-        pip || overlay != Overlay.None || startUnderStatusBar -> scheme.background
-        toolbarTop -> if (barVisible) barBg else hiddenStrip
-        else -> hiddenStrip
-    }
-    val statusView = androidx.compose.ui.platform.LocalView.current
-    val lightStatusBars = statusBackground.luminance() > 0.5f
-    LaunchedEffect(statusView, lightStatusBars) {
-        (statusView.context as? android.app.Activity)?.window?.let { window ->
-            androidx.core.view.WindowCompat.getInsetsController(window, statusView).isAppearanceLightStatusBars = lightStatusBars
-        }
-    }
     val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { SWIPE_GAP.toPx() }
 
     // A pane (or the window) gives the focus to the pane of [t] before something acts on it.
@@ -1391,12 +1403,16 @@ fun BrowserScreen(manager: TabManager) {
         val ownsBar = if (preview) newStartOwnsBar else startOwnsBar
         val showStats = ownsBar && !pane && !t.isPrivate
         val stats = if (showStats) rememberLiveStartStats(manager, if (preview) !t.isPrivate else statsWanted) else null
+        val startBookmarks = if (settings.showStartBookmarks) {
+            val b = bookmarks.value
+            remember(b) { StartBookmarks(BookmarkOps.startContent(b), b.bookmarks.isNotEmpty() || b.folders.isNotEmpty()) }
+        } else null
         StartPage(
             isPrivate = t.isPrivate,
             topSites = topSites,
             showTopSites = settings.showTopSites,
-            recentlyClosed = if (t.isPrivate) emptyList() else recentlyClosed,
-            readingList = if (t.isPrivate) emptyList() else readingItems,
+            recentlyClosed = if (t.isPrivate) emptyList() else recentlyClosed.value,
+            readingList = if (t.isPrivate) emptyList() else readingItems.value,
             onOpenSaved = ::openSaved,
             onShowReadingList = { overlay = Overlay.ReadingList },
             onSearch = { focusPane(t); overlay = Overlay.Palette },
@@ -1418,7 +1434,7 @@ fun BrowserScreen(manager: TabManager) {
             pane = pane,
             // A link or text dropped on the start page loads in this tab (text that is not an address is searched).
             modifier = if (preview) Modifier else Modifier.urlDropOn { text -> focusPane(t); manager.navigate(t.id, text) },
-            barPadding = pillPadding(floatingBar && !ownsBar && !pip),
+            barPadding = startBarPadding(floatingBar && !ownsBar && !pip),
         )
     }
     // One pane of the split view: its bar (top or bottom, as the toolbar setting says), its page and, in the focused one,
@@ -1501,7 +1517,7 @@ fun BrowserScreen(manager: TabManager) {
                         webView = if (webViewsReady) manager.webViewFor(t.id) else null,
                         onRefresh = { manager.reload(t.id) },
                         lineAtBottom = !toolbarTop,
-                        modifier = Modifier.padding(webReserve(paneShowsStart)),
+                        modifier = Modifier.webReserve(paneShowsStart),
                     )
                 }
                 val problem = webViewProblem
@@ -1561,7 +1577,7 @@ fun BrowserScreen(manager: TabManager) {
                 onHistory = { forward -> historySteps = manager.navigationHistory(tab.id, forward).takeIf { it.isNotEmpty() } },
                 fullAddress = settings.showFullAddress,
                 loadProgress = { t -> loadProgress.value[t.id] ?: t.progress },
-                neighbourBookmarked = { t -> UrlUtils.isHttpUrl(t.url) && t.url in bookmarkedUrls },
+                neighbourBookmarked = { t -> UrlUtils.isHttpUrl(t.url) && t.url in bookmarkedUrls.value },
                 onReader = { openReader() },
                 blockedCount = { t -> blockedCounts.value[t.id] ?: 0 },
                 onBack = { manager.goBack(tab.id) },
@@ -1648,7 +1664,14 @@ fun BrowserScreen(manager: TabManager) {
                 // bar and the page down by the status-bar height for as long as the swipe lasts.
                 // Above the bar, which slides up under it when it hides (see CollapsingBar).
                 Box(Modifier.fillMaxWidth().windowInsetsTopHeight(topInsets).zIndex(2f)) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipe.shownOffset(tab.id) }.drawBehind { drawRect(stripColor.value) })
+                    TopStatusStripFill(
+                        backdrop = backdrop,
+                        barVisible = barVisible,
+                        startUnderStatusBar = startUnderStatusBar,
+                        barBg = barBg,
+                        pageGutter = pageGutter,
+                        translationX = { swipe.shownOffset(tab.id) },
+                    )
                     val side = swipe.shownSide(tab.id)
                     val incoming = BarSwipe.incoming(side, barNeighbours.first != null, barNeighbours.second != null, newTabAtEnd)
                     if (incoming != BarSwipe.Incoming.NONE) {
@@ -1667,16 +1690,19 @@ fun BrowserScreen(manager: TabManager) {
             // (3-button) navigation bar, also with the bar at the bottom. The gutter takes the page's colour, not the
             // theme's, so it reads as the page's margin rather than a stripe.
             // The page's own colour (once known) also around it; a bar at the bottom leaves the status bar to the page's margin.
-            val gutter = if (!toolbarTop && !barVisible) hiddenStrip else pageGutter
+            val gutterDraw = Modifier.drawBehind {
+                val c = if (!toolbarTop && !barVisible) (backdrop.value?.let { Color(it) } ?: pageGutter) else pageGutter
+                drawRect(c)
+            }
             Box(
                 // The start page's own colour also under the system bars' insets (a private start page is inverted):
                 // the paddings below would otherwise show the screen's colour in strips at the edges.
-                Modifier.weight(1f).fillMaxWidth().then(if (showStart && !pip) Modifier.background(gutter) else Modifier)
+                Modifier.weight(1f).fillMaxWidth().then(if (showStart && !pip) gutterDraw else Modifier)
                     // startOwnsBar: no bar, so no bar to take the navigation bar's inset; the start page keeps clear of the status bar itself.
                     .then(if (pip) Modifier else pageInsets(startOwnsBar, pictureUnderStatusBar))
                     // Edge to edge the window does not shrink for the keyboard, and no docked bar does it here.
                     .then(if (floatingBar && !startOwnsBar && !pip) Modifier.imePadding() else Modifier)
-                    .then(if (pip) Modifier else Modifier.background(gutter).windowInsetsPadding(WindowInsets.sideSafe)),
+                    .then(if (pip) Modifier else gutterDraw.windowInsetsPadding(WindowInsets.sideSafe)),
             ) {
                 // What the floating pill covers of the page's corner: banners and the find bar on its side keep clear of it.
                 // (The animated value is read while laying out: showing and hiding the bar does not recompose the page.)
@@ -1692,7 +1718,7 @@ fun BrowserScreen(manager: TabManager) {
                         webView = if (webViewsReady) manager.webViewFor(tab.id) else null,
                         onRefresh = { manager.reload(tab.id) },
                         lineAtBottom = !toolbarTop,
-                        modifier = (if (pipPage != null && floatingId == null) Modifier.scaledPage(pipPage) else Modifier).padding(webReserve(showStart)),
+                        modifier = (if (pipPage != null && floatingId == null) Modifier.scaledPage(pipPage) else Modifier).webReserve(showStart),
                     ) }
                     val problem = webViewProblem
                     if (problem != null) {
@@ -1839,12 +1865,12 @@ fun BrowserScreen(manager: TabManager) {
             )
             Overlay.Cost -> com.voluene.monobrowser.ui.cost.PageCostScreen(manager, onClose = { overlay = Overlay.None })
             Overlay.StartPicker -> com.voluene.monobrowser.ui.start.StartBookmarksPicker(
-                data = bookmarks,
+                data = bookmarks.value,
                 onEdit = manager::editBookmarks,
                 onClose = { overlay = Overlay.None },
             )
             Overlay.Bookmarks -> BookmarksScreen(
-                data = bookmarks,
+                data = bookmarks.value,
                 initialFolderId = bookmarksFolder,
                 host = { manager.host },
                 onEdit = manager::editBookmarks,
@@ -1907,15 +1933,15 @@ fun BrowserScreen(manager: TabManager) {
                     onSerif = { serif -> manager.updateSettings { it.copy(readerSerif = serif) } },
                     onClose = { overlay = Overlay.None }, // the article stays for the exit animation
                     // Private tabs never write to disk, so nothing is saved from them.
-                    saved = if (tab.isPrivate && !readerOffline) null else readingItems.any { it.url == article.url },
+                    saved = if (tab.isPrivate && !readerOffline) null else readingItems.value.any { it.url == article.url },
                     onToggleSave = {
-                        if (readingItems.any { it.url == article.url }) manager.readingList.remove(article.url) else manager.readingList.save(article)
+                        if (readingItems.value.any { it.url == article.url }) manager.readingList.remove(article.url) else manager.readingList.save(article)
                     },
                     onOpenOriginal = if (readerOffline) ({ overlay = Overlay.None; manager.navigate(tab.id, article.url) }) else null,
                 )
             }
             Overlay.ReadingList -> com.voluene.monobrowser.ui.reader.ReadingListScreen(
-                items = readingItems,
+                items = readingItems.value,
                 onOpen = ::openSaved,
                 onRemove = { manager.readingList.remove(it.url) },
                 onClose = { overlay = Overlay.None },
@@ -1935,9 +1961,11 @@ fun BrowserScreen(manager: TabManager) {
                     tabs = rememberEqual(tabs.filter { it.id !in lockedPrivateIds }.sortedBy { it.workspaceId != currentWorkspaceId }.map {
                         PaletteTab(it.id, it.title, it.pageUrl, it.isPrivate, if (workspaces.size > 1) workspaceNames[it.workspaceId].orEmpty() else "")
                     }),
-                    bookmarks = remember(bookmarks) {
-                        bookmarks.bookmarks.asReversed().map {
-                            PaletteLink(it.title, it.url, com.voluene.monobrowser.data.BookmarkOps.path(bookmarks, it.folderId).joinToString(" / "))
+                    bookmarks = bookmarks.value.let { bm ->
+                        remember(bm) {
+                            bm.bookmarks.asReversed().map {
+                                PaletteLink(it.title, it.url, com.voluene.monobrowser.data.BookmarkOps.path(bm, it.folderId).joinToString(" / "))
+                            }
                         }
                     },
                     actions = paletteActions(),
@@ -2145,7 +2173,7 @@ fun BrowserScreen(manager: TabManager) {
                 info = info,
                 blockedCount = blockedCounts.value[tab.id] ?: 0,
                 adblockEnabled = settings.adblockEnabled,
-                adblockOnForSite = !(host != null && HostUtils.isHostExcepted(host, exceptionHosts.toSet())),
+                adblockOnForSite = !(host != null && HostUtils.isHostExcepted(host, exceptionHostSet.value)),
                 desktopMode = tab.desktopMode,
                 onToggleAdblock = { manager.toggleAdblockForSite(tab.id) },
                 onToggleDesktop = { manager.toggleDesktopMode(tab.id) },
@@ -2249,7 +2277,7 @@ fun BrowserScreen(manager: TabManager) {
             manager, tabs, privateLocked, ::shareText,
             openNote = ::openNote,
         )
-        visibleDialog?.let { PageDialogView(it) }
+        PageDialogHost(dialogs, glance?.id, activeId, shownIds)
         Presence(devicesMenu) {
             val entries = devicesEntries(tab).map { entry -> devicesMenuEntry(entry) { runDevices(entry, tab.id) } }
             BrowserMenu(
@@ -2423,4 +2451,120 @@ private fun Modifier.edgeReserve(top: Boolean, amount: () -> androidx.compose.ui
     val px = amount().roundToPx()
     val placeable = measurable.measure(constraints.offset(vertical = -px))
     layout(placeable.width, placeable.height + px) { placeable.place(0, if (top) px else 0) }
+}
+
+/** Reserves room for the floating bar / keyboard strictly during layout so IME frames and pageReserve flips do not recompose BrowserScreen. */
+private fun Modifier.webReservePadding(
+    enabled: Boolean,
+    toolbarTop: Boolean,
+    buttonsNavigation: Boolean,
+    pageReserve: () -> Boolean,
+    ime: WindowInsets,
+    below: WindowInsets,
+    nav: WindowInsets,
+): Modifier = layout { measurable, constraints ->
+    val imeBottom = ime.getBottom(this)
+    val active = enabled && (pageReserve() || (imeBottom > 0 && !toolbarTop))
+    val reservePx = if (!active) 0 else {
+        val liftPx = if (toolbarTop || imeBottom > 0) 0 else {
+            val belowPx = below.getBottom(this)
+            val paddedPx = if (buttonsNavigation) nav.getBottom(this) else 0
+            (belowPx - paddedPx).coerceAtLeast(0)
+        }
+        FloatingBar.RESERVE_DP.dp.roundToPx() + liftPx
+    }
+    val topPad = if (toolbarTop) reservePx else 0
+    val bottomPad = if (toolbarTop) 0 else reservePx
+    val vertical = topPad + bottomPad
+    val placeable = measurable.measure(constraints.offset(vertical = -vertical))
+    val width = constraints.constrainWidth(placeable.width)
+    val height = constraints.constrainHeight(placeable.height + vertical)
+    layout(width, height) { placeable.placeRelative(0, topPad) }
+}
+
+/** Floating-pill bar padding for StartPage; its insets are read during layout inside Modifier.padding rather than in composition. */
+@androidx.compose.runtime.Stable
+private class PillBarPaddingValues(
+    private val toolbarTop: Boolean,
+    private val buttonsNavigation: Boolean,
+    private val below: WindowInsets,
+    private val nav: WindowInsets,
+    private val density: androidx.compose.ui.unit.Density,
+) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
+    override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
+    override fun calculateTopPadding() = if (toolbarTop) FloatingBar.RESERVE_DP.dp else 0.dp
+    override fun calculateBottomPadding(): androidx.compose.ui.unit.Dp {
+        if (toolbarTop) return 0.dp
+        val belowPx = below.getBottom(density)
+        val paddedPx = if (buttonsNavigation) nav.getBottom(density) else 0
+        val liftDp = with(density) { (belowPx - paddedPx).coerceAtLeast(0).toDp() }
+        return FloatingBar.RESERVE_DP.dp + liftDp
+    }
+}
+
+/** Isolated status-bar fill above a top address bar so backdrop colour updates only recompose this strip. */
+@Composable
+private fun TopStatusStripFill(
+    backdrop: androidx.compose.runtime.State<Int?>,
+    barVisible: Boolean,
+    startUnderStatusBar: Boolean,
+    barBg: Color,
+    pageGutter: Color,
+    translationX: () -> Float,
+) {
+    val hiddenStrip = backdrop.value?.let { Color(it) } ?: pageGutter
+    val stripColor = androidx.compose.animation.animateColorAsState(
+        if (barVisible || startUnderStatusBar) barBg else hiddenStrip, tween(180), label = "statusStrip",
+    )
+    Box(Modifier.fillMaxSize().graphicsLayer { this.translationX = translationX() }.drawBehind { drawRect(stripColor.value) })
+}
+
+/** Isolated system status-bar icon contrast effect so backdrop updates do not recompose BrowserScreen. */
+@Composable
+private fun StatusBarIconsEffect(
+    backdrop: androidx.compose.runtime.State<Int?>,
+    pip: Boolean,
+    overlayOpen: Boolean,
+    startUnderStatusBar: Boolean,
+    toolbarTop: Boolean,
+    barVisible: Boolean,
+    schemeBg: Color,
+    barBg: Color,
+    pageGutter: Color,
+) {
+    val statusView = androidx.compose.ui.platform.LocalView.current
+    val lightStatusBars by remember(pip, overlayOpen, startUnderStatusBar, toolbarTop, barVisible, schemeBg, barBg, pageGutter) {
+        androidx.compose.runtime.derivedStateOf {
+            val hiddenStrip = backdrop.value?.let { Color(it) } ?: pageGutter
+            val statusBackground = when {
+                pip || overlayOpen || startUnderStatusBar -> schemeBg
+                toolbarTop -> if (barVisible) barBg else hiddenStrip
+                else -> hiddenStrip
+            }
+            statusBackground.luminance() > 0.5f
+        }
+    }
+    LaunchedEffect(statusView, lightStatusBars) {
+        (statusView.context as? android.app.Activity)?.window?.let { window ->
+            androidx.core.view.WindowCompat.getInsetsController(window, statusView).isAppearanceLightStatusBars = lightStatusBars
+        }
+    }
+}
+
+/** Isolated page-dialog host so dialog queue changes do not recompose BrowserScreen. */
+@Composable
+private fun PageDialogHost(
+    dialogs: androidx.compose.runtime.State<List<com.voluene.monobrowser.browser.PageDialog>>,
+    glanceId: Long?,
+    activeId: Long,
+    shownIds: Set<Long>,
+) {
+    val visibleDialog by remember(glanceId, activeId, shownIds) {
+        androidx.compose.runtime.derivedStateOf {
+            val ds = dialogs.value
+            ds.firstOrNull { it.tabId == glanceId } ?: ds.firstOrNull { it.tabId == activeId } ?: ds.firstOrNull { it.tabId in shownIds }
+        }
+    }
+    visibleDialog?.let { PageDialogView(it) }
 }

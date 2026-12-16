@@ -22,6 +22,7 @@ import com.voluene.monobrowser.ui.theme.MonoTheme
 import com.voluene.monobrowser.util.LocaleHelper
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -36,6 +37,16 @@ private class CreateDocumentWithType : androidx.activity.result.contract.Activit
     override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
         intent.takeIf { resultCode == android.app.Activity.RESULT_OK }?.data
 }
+
+@androidx.compose.runtime.Immutable
+private data class ThemeInput(
+    val themeId: String,
+    val themeMode: com.voluene.monobrowser.settings.ThemeMode,
+    val customTheme: com.voluene.monobrowser.settings.CustomTheme?,
+    val roundedCorners: Boolean,
+    val uiStyle: com.voluene.monobrowser.settings.UiStyle,
+    val appPalette: com.voluene.monobrowser.settings.AppPalette,
+)
 
 class MainActivity : ComponentActivity(), ActivityHost {
     private companion object {
@@ -269,9 +280,18 @@ class MainActivity : ComponentActivity(), ActivityHost {
             }
         }
         setContent {
-            val settings by tabManager.settings.collectAsState()
+            val themeFlow = remember(tabManager) {
+                tabManager.settings.map {
+                    ThemeInput(it.themeId, it.themeMode, it.customTheme, it.roundedCorners, it.uiStyle, it.appPalette)
+                }.distinctUntilChanged()
+            }
+            val initialTheme = remember(tabManager) {
+                val s = tabManager.settings.value
+                ThemeInput(s.themeId, s.themeMode, s.customTheme, s.roundedCorners, s.uiStyle, s.appPalette)
+            }
+            val theme by themeFlow.collectAsState(initial = initialTheme)
             MonoTheme(
-                settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners, settings.uiStyle, settings.appPalette,
+                theme.themeId, theme.themeMode, theme.customTheme, theme.roundedCorners, theme.uiStyle, theme.appPalette,
             ) { BrowserScreen(tabManager) }
         }
         whenFirstFrameDrawn(::onFirstFrame)

@@ -520,6 +520,12 @@ internal fun pillBottomInsets(): WindowInsets =
     WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).union(WindowInsets.systemGestures)
         .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
 
+/** Non-IME bottom inset of the floating pill (gesture area / navigation bar), read in layout without IME recompositions. */
+@Composable
+internal fun pillBottomStaticInsets(): WindowInsets =
+    WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).union(WindowInsets.systemGestures)
+        .only(WindowInsetsSides.Bottom)
+
 /**
  * Insets of the bar's row. Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses); a
  * navigation bar at the side (landscape, 3-button) still keeps the row clear. Bottom: navigation bar on any side +
