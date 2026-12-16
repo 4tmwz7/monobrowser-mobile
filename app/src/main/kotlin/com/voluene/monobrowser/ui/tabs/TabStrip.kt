@@ -60,8 +60,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -283,11 +284,15 @@ private fun CollapseButton(collapsed: Boolean, calls: TabStripCalls) {
 private fun WorkspaceChip(model: TabStripModel, calls: TabStripCalls, compact: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val label = stringResource(R.string.tabstrip_workspace, model.workspaceName)
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Row(
         modifier.height(PLUS_DP.dp).border(1.dp, scheme.onBackground, com.voluene.monobrowser.ui.theme.MonoShape.medium)
-            .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
-            .clickable(onClickLabel = label) { bounds[0]?.let { b -> calls.onWorkspace(PointerAnchor.Below(b.left.toInt(), b.top.toInt(), b.bottom.toInt())) } }
+            .onPlaced { coords[0] = it }
+            .clickable(onClickLabel = label) {
+                coords[0]?.takeIf { it.isAttached }?.boundsInWindow()?.let { b ->
+                    calls.onWorkspace(PointerAnchor.Below(b.left.toInt(), b.top.toInt(), b.bottom.toInt()))
+                }
+            }
             .handCursor().semantics { contentDescription = label }
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -329,8 +334,9 @@ private fun StripTab(
     val label = TabStripLogic.label(tab.title, tab.shortLabel.substringBefore('/'), model.untitled)
     val iconOnly = layout == ItemLayout.RAIL || (layout == ItemLayout.STRIP && !TabStripLogic.showsTitle(width.value, tab.pinned))
     val widthDp = if (layout == ItemLayout.ROW) 999f else width.value
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
-    fun anchor(): PointerAnchor = bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    fun anchor(): PointerAnchor = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+        ?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
     val slotOf = remember(list, vertical) {
         { id: Long ->
             list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { if (vertical) Offset(0f, it.offset.toFloat()) else Offset(it.offset.toFloat(), 0f) }
@@ -351,7 +357,7 @@ private fun StripTab(
     ) { hovered ->
         val tapped = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
+            .onPlaced { coords[0] = it }
             .background(bg)
             .then(
                 when {

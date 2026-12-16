@@ -837,12 +837,17 @@ private fun AddressField(
         val display = AddressDisplay.of(tab.url).let { if (tab.certBypassed && it.secure == true) it.copy(secure = false) else it }
         // A narrow field keeps the address readable: the extras only take what is left beside it.
         val warningDp = if (tab.certBypassed) {
-            val words = rememberTextMeasurer().measure(
-                stringResource(R.string.site_not_secure_short),
-                style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f), fontWeight = FontWeight.Bold),
-                maxLines = 1,
+            val measurer = rememberTextMeasurer()
+            val warningText = stringResource(R.string.site_not_secure_short)
+            val density = LocalDensity.current
+            val warningStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f),
+                fontWeight = FontWeight.Bold,
             )
-            with(LocalDensity.current) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
+            remember(warningText, warningStyle, density) {
+                val words = measurer.measure(warningText, style = warningStyle, maxLines = 1)
+                with(density) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
+            }
         } else 0f
         val onReader = calls.onReader?.takeIf { tab.readerAvailable && !tab.isLoading }
         val extras = BarFit.extras(fit.fieldDp, display.secure != null, warningDp, onReader != null, fit.compact)

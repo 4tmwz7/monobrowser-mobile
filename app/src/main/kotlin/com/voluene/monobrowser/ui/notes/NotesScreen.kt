@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -268,9 +269,14 @@ private fun NoteRow(note: NoteMeta, pinned: Boolean, onOpen: () -> Unit, onToggl
                 if (note.preview.isNotBlank()) {
                     Text(note.preview, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                val config = LocalConfiguration.current
+                val metaLine = remember(note.modified, note.tags, config) {
+                    val formatted = sharedNoteDateFormat().format(Date(note.modified))
+                    if (note.tags.isEmpty()) formatted
+                    else (listOf(formatted) + note.tags.take(5).map { "#$it" }).joinToString("  ")
+                }
                 Text(
-                    (listOf(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.modified))) +
-                        note.tags.take(5).map { "#$it" }).joinToString("  "),
+                    metaLine,
                     color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -298,5 +304,16 @@ private fun UndoBar(modifier: Modifier, onUndo: () -> Unit) {
         Box(Modifier.clickable(onClick = onUndo).padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.notes_undo), color = scheme.background, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
+    }
+}
+
+private var cachedNoteDateFormat: Pair<java.util.Locale, DateFormat>? = null
+
+private fun sharedNoteDateFormat(): DateFormat {
+    val locale = java.util.Locale.getDefault()
+    val cached = cachedNoteDateFormat
+    if (cached != null && cached.first == locale) return cached.second
+    return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).also {
+        cachedNoteDateFormat = locale to it
     }
 }

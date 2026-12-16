@@ -49,6 +49,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -300,13 +301,16 @@ internal fun NoteEditor(
         }
         HairLine()
         val words = remember(value.text) { MarkdownEditing.wordCount(value.text) }
+        val config = LocalConfiguration.current
+        val timeFormat = remember(config) { DateFormat.getTimeInstance(DateFormat.SHORT) }
+        val savedAtText = remember(savedAt, timeFormat) { timeFormat.format(Date(savedAt)) }
         Row(
             Modifier.maxWidth(window.contentMaxWidthDp).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(stringResource(R.string.notes_word_count, words), color = scheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
             Text(
-                stringResource(R.string.notes_saved_at, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(savedAt))),
+                stringResource(R.string.notes_saved_at, savedAtText),
                 color = scheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp,
             )
         }

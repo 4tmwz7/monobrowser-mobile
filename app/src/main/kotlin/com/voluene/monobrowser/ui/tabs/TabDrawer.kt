@@ -79,8 +79,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -521,7 +522,7 @@ private val DRAWER_BUTTON_PADDING = 8.dp
 @Composable
 private fun DrawerHeader(count: Int, onMenu: (PointerAnchor) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.tabs_title), color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -529,8 +530,11 @@ private fun DrawerHeader(count: Int, onMenu: (PointerAnchor) -> Unit, onClose: (
             modifier = Modifier.padding(start = 8.dp).weight(1f),
         )
         IconButton(
-            onClick = { onMenu(bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)) },
-            modifier = Modifier.onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+            onClick = {
+                val rect = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                onMenu(rect?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0))
+            },
+            modifier = Modifier.onPlaced { coords[0] = it },
         ) { Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground) }
         IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.tab_sidebar_close), tint = scheme.onBackground) }
     }
@@ -542,9 +546,12 @@ private fun DrawerPrivateButton(onClick: () -> Unit, modifier: Modifier) {
     val full = stringResource(R.string.tab_new_private)
     val measurer = rememberTextMeasurer()
     val style = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val density = LocalDensity.current
+    val fullWidthPx = remember(full, style, density) { measurer.measure(full, style, maxLines = 1).size.width }
+    val padPx = with(density) { (DRAWER_BUTTON_PADDING * 2).roundToPx() }
     BoxWithConstraints(modifier) {
-        val room = constraints.maxWidth - with(LocalDensity.current) { (DRAWER_BUTTON_PADDING * 2).roundToPx() }
-        val fits = measurer.measure(full, style, maxLines = 1).size.width <= room
+        val room = constraints.maxWidth - padPx
+        val fits = fullWidthPx <= room
         MonoButton(
             if (fits) full else stringResource(R.string.tab_new_private_short), onClick,
             Modifier.fillMaxWidth().then(if (fits) Modifier else Modifier.semantics { contentDescription = full }),
@@ -577,8 +584,9 @@ private fun DrawerRow(
     val fillActive = if (tokens.isMaterial) accent.fill.copy(alpha = 0.12f) else accent.fill
     val fg = if (active && !tokens.isMaterial) accent.on else scheme.onBackground
     val shape = MonoShape.medium
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
-    fun anchor(): PointerAnchor = bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    fun anchor(): PointerAnchor = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+        ?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
     val slotOf = remember(list) {
         { id: Long -> list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { Offset(0f, it.offset.toFloat()) } }
     }
@@ -602,7 +610,7 @@ private fun DrawerRow(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape)
                     .background(if (active) fillActive else if (tab.isPrivate) scheme.onBackground.copy(alpha = 0.08f) else Color.Transparent)
                     .then(if (!active && !tokens.isMaterial) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-                    .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
+                    .onPlaced { coords[0] = it }
                     .clickable(onClickLabel = label) { calls.onSwitch(currentTab.id) }
                     .handCursor()
                     .padding(start = 12.dp),
