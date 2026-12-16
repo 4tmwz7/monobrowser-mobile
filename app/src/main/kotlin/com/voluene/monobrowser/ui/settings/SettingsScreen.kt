@@ -124,7 +124,13 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
     return words.all { haystack.contains(it) }
 }
 
-internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
+/**
+ * The settings search drew nothing: every hit hides itself inside its own row, so this is read from what the result list
+ * laid out ([sizes] of its items in view; an item without a match has no height). Nothing measured yet is not "nothing". Pure.
+ */
+internal fun searchFoundNothing(sizes: List<Int>): Boolean = sizes.isNotEmpty() && sizes.all { it == 0 }
+
+internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing, SearchShortcuts }
 
 /** Name of the category the row being drawn is listed under; shown on search hits and matched by the search. */
 private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLocalOf<String?> { null }
@@ -300,6 +306,7 @@ private fun SettingsSubPage(shown: Page, env: SettingsEnv, highlight: Highlight?
             Page.FingerprintExceptions -> FingerprintExceptionsPage(manager, back)
             Page.Backup -> BackupPage(manager, back)
             Page.Pairing -> PairingPage(manager, back)
+            Page.SearchShortcuts -> SearchShortcutsPage(manager, back)
             Page.Cost -> SubPage(stringResource(R.string.cost_title), back) { com.voluene.monobrowser.ui.cost.PageCostBody(manager) }
             Page.Tips -> SubPage(stringResource(R.string.tips_title), back) {
                 val current by manager.settings.collectAsState()
@@ -558,8 +565,19 @@ private fun CategoriesPage(
             val matchingCategories = remember(words, categoryTitles) {
                 SettingsStructure.categories.filter { settingMatchesWords(words, categoryTitles.getValue(it), null) }
             }
+            val results = androidx.compose.foundation.lazy.rememberLazyListState()
+            val nothing by remember(results) {
+                androidx.compose.runtime.derivedStateOf { searchFoundNothing(results.layoutInfo.visibleItemsInfo.map { it.size }) }
+            }
+            // Above the list, not in it: a row of its own would count as a result.
+            if (nothing) {
+                Text(
+                    stringResource(R.string.search_settings_no_results, query.trim()), color = scheme.onBackground.copy(alpha = 0.7f),
+                    fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(16.dp),
+                )
+            }
             androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query, LocalSettingsQueryWords provides words) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), state = results) {
                     items(matchingCategories, key = { "cat:${it.name}" }) { category ->
                         Column {
                             CategoryRow(categoryTitles.getValue(category), categorySummary(category), categoryIcon(category)) { open(category) }

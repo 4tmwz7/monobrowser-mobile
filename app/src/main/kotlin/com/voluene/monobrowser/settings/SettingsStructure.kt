@@ -15,7 +15,7 @@ enum class SettingsSection { SEARCH, STARTUP, NEW_TAB, BAR, GESTURES, FILTER_LIS
  */
 enum class SettingsItem {
     // General and search
-    SEARCH_ENGINE, SEARCH_SUGGESTIONS, STARTUP, LANGUAGE, DEFAULT_BROWSER,
+    SEARCH_ENGINE, SEARCH_SUGGESTIONS, SEARCH_SHORTCUTS, STARTUP, LANGUAGE, DEFAULT_BROWSER,
     NEWTAB_PAGE, NEWTAB_FOCUS, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND,
 
     // Appearance
@@ -86,7 +86,7 @@ object SettingsStructure {
 
     private val layout: Map<SettingsCategory, List<SettingsBlock>> = mapOf(
         SettingsCategory.GENERAL to listOf(
-            block(SettingsSection.SEARCH, SettingsItem.SEARCH_ENGINE, SettingsItem.SEARCH_SUGGESTIONS),
+            block(SettingsSection.SEARCH, SettingsItem.SEARCH_ENGINE, SettingsItem.SEARCH_SUGGESTIONS, SettingsItem.SEARCH_SHORTCUTS),
             block(SettingsSection.STARTUP, SettingsItem.STARTUP, SettingsItem.LANGUAGE, SettingsItem.DEFAULT_BROWSER),
             block(
                 SettingsSection.NEW_TAB, SettingsItem.NEWTAB_PAGE, SettingsItem.NEWTAB_FOCUS, SettingsItem.TOP_SITES,

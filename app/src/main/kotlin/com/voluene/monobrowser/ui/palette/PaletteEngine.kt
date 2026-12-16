@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.ui.palette
 
 import com.voluene.monobrowser.browser.InternalPages
+import com.voluene.monobrowser.search.ShortcutMatch
 import com.voluene.monobrowser.util.UrlUtils
 import java.text.Normalizer
 
@@ -41,6 +42,8 @@ data class PaletteLink(val title: String, val url: String, val folder: String = 
 sealed interface PaletteResult {
     /** First row: load the typed text as a URL or search it. */
     data class Go(val input: String, val isSearch: Boolean) : PaletteResult
+    /** The typed text is a search shortcut: it goes before [Go], which stays as the way to search the words themselves. */
+    data class Shortcut(val match: ShortcutMatch) : PaletteResult
     /** A search suggestion of the engine (right under the Go row). */
     data class Suggestion(val text: String) : PaletteResult
     data class OpenTab(val tab: PaletteTab) : PaletteResult
@@ -53,7 +56,7 @@ sealed interface PaletteResult {
 enum class PaletteSection { GO, TABS, BOOKMARKS, HISTORY, ACTIONS }
 
 fun PaletteResult.section(): PaletteSection = when (this) {
-    is PaletteResult.Go, is PaletteResult.Suggestion -> PaletteSection.GO
+    is PaletteResult.Go, is PaletteResult.Shortcut, is PaletteResult.Suggestion -> PaletteSection.GO
     is PaletteResult.OpenTab -> PaletteSection.TABS
     is PaletteResult.Bookmark -> PaletteSection.BOOKMARKS
     is PaletteResult.History -> PaletteSection.HISTORY
@@ -68,6 +71,8 @@ fun PaletteResult.section(): PaletteSection = when (this) {
  */
 object PaletteEngine {
     const val MAX_TABS = 5
+    /** "Switch to tab" rows while typing an address. */
+    const val MAX_SWITCH_TABS = 3
     const val MAX_BOOKMARKS = 5
     const val MAX_HISTORY = 5
     const val MAX_ACTIONS = 8
@@ -196,7 +201,26 @@ object PaletteEngine {
     fun slug(label: String): String = fold(label).filter { it in 'a'..'z' || it in '0'..'9' }
 
     /**
-     * What the address bar shows: an ordinary URL box (go / search, engine suggestions, matching bookmarks and
+     * The open tabs offered while typing: the title or the address contains the text (case and accents ignored), best
+     * first, at most [MAX_SWITCH_TABS]. Never the tab being typed in ([currentTabId]), blank tabs, or private tabs
+     * unless the typing happens in a private tab. Locked private tabs are not passed in at all.
+     */
+    fun matchOpenTabs(query: String, tabs: List<PaletteTab>, currentTabId: Long, inPrivateTab: Boolean): List<PaletteTab> {
+        val needle = fold(query.trim())
+        if (needle.isEmpty()) return emptyList()
+        val words = listOf(needle)
+        return tabs.mapNotNull { tab ->
+            if (tab.id == currentTabId || (tab.isPrivate && !inPrivateTab) || tab.url.isBlank() || UrlUtils.isAboutBlankUrl(tab.url)) return@mapNotNull null
+            val title = fold(tab.title)
+            val host = fold(hostFirst(tab.url))
+            // The scheme only counts when it is typed: "http" alone would match every tab.
+            val url = if (needle.contains("://")) fold(tab.url) else host
+            if (title.contains(needle) || url.contains(needle)) rank(words, title, host) to tab else null
+        }.sortedBy { it.first }.take(MAX_SWITCH_TABS).map { it.second }
+    }
+
+    /**
+     * What the address bar shows: an ordinary URL box (go / search, engine suggestions, matching open tabs, bookmarks and
      * history) unless the text starts with [COMMAND_PREFIX]; then commands (and open tabs) instead.
      */
     fun addressBar(
@@ -206,9 +230,11 @@ object PaletteEngine {
         history: List<PaletteLink>,
         actions: List<PaletteAction>,
         suggestions: List<String> = emptyList(),
+        shortcut: ShortcutMatch? = null,
+        switchTabs: List<PaletteTab> = emptyList(),
     ): List<PaletteResult> =
         if (isCommand(query)) commands(query, actions, tabs)
-        else search(query, emptyList(), bookmarks, history, emptyList(), suggestions)
+        else search(query, emptyList(), bookmarks, history, emptyList(), suggestions, shortcut, switchTabs)
 
     /**
      * Commands for `/text`: label typed without spaces first (`/nowak` -> Nowa karta), then keyword aliases
@@ -259,11 +285,15 @@ object PaletteEngine {
         history: List<PaletteLink>,
         actions: List<PaletteAction>,
         suggestions: List<String> = emptyList(),
+        shortcut: ShortcutMatch? = null,
+        /** Tabs already chosen by [matchOpenTabs], listed as they are. */
+        switchTabs: List<PaletteTab> = emptyList(),
     ): List<PaletteResult> {
         val trimmed = query.trim()
         val words = words(query)
         val out = ArrayList<PaletteResult>()
         if (trimmed.isNotEmpty()) {
+            shortcut?.let { out.add(PaletteResult.Shortcut(it)) }
             val isSearch = isSearchInput(trimmed)
             // monobrowser://...: the pages whose address starts with the text; Enter opens the first one.
             val internal = InternalPages.suggest(trimmed).map { it.address }
@@ -271,13 +301,13 @@ object PaletteEngine {
             if (internal.isEmpty() || exact) out.add(PaletteResult.Go(trimmed, isSearch)) // exact or unknown address
             internal.filter { !(exact && it.equals(trimmed.trimEnd('/'), ignoreCase = true)) }.forEach { out.add(PaletteResult.Go(it, false)) }
             // Engine suggestions only make sense for text that is going to be searched.
-            if (isSearch) {
+            if (isSearch && shortcut == null) {
                 suggestions.filter { !it.equals(trimmed, ignoreCase = true) }.distinctBy { it.lowercase() }
                     .take(MAX_SUGGESTIONS).forEach { out.add(PaletteResult.Suggestion(it)) }
             }
         }
 
-        val tabHits = filterLinks(tabs, words, { it.title }, { it.url }, MAX_TABS, { it.workspace })
+        val tabHits = switchTabs + filterLinks(tabs, words, { it.title }, { it.url }, MAX_TABS, { it.workspace })
         tabHits.forEach { out.add(PaletteResult.OpenTab(it)) }
         val seen = tabHits.map { it.url }.toMutableSet()
 

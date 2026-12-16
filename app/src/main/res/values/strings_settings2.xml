@@ -53,6 +53,7 @@
     <string name="settings2_gesture_presets_hint">New: swipe the bar right for the tab sidebar, up for a new tab. Classic: sideways switches tabs, up shows the tab grid.</string>
     <!-- Search keywords of each settings row, Polish and English together (with the names of the categories it used to be in). -->
     <string name="settings_kw_search_engine" translatable="false">wyszukiwarka, search engine, google, duckduckgo, bing, brave, startpage, szukanie, adres wyszukiwania, custom url</string>
+    <string name="settings_kw_search_shortcuts" translatable="false">skróty wyszukiwania, skrót, słowo kluczowe, bang, wyszukiwarka, search shortcuts, keyword, bangs, wikipedia, youtube</string>
     <string name="settings_kw_search_suggestions" translatable="false">podpowiedzi, sugestie, suggestions, autocomplete, wyszukiwarka, search</string>
     <string name="settings_kw_startup" translatable="false">uruchamianie, start, startup, launch, przywróć karty, restore tabs, sesja, session</string>
     <string name="settings_kw_language" translatable="false">język, language, polski, english, angielski, tłumaczenie</string>

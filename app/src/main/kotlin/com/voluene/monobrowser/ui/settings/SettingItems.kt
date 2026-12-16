@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.ListsState as State
 import com.voluene.monobrowser.browser.TabManager
+import com.voluene.monobrowser.search.SearchShortcuts
 import com.voluene.monobrowser.search.SearchSuggestions
 import com.voluene.monobrowser.settings.AppLanguage
 import com.voluene.monobrowser.settings.AppSettings
@@ -126,6 +127,14 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.SEARCH_SUGGESTIONS -> if (SearchSuggestions.url(settings.searchEngine, "x", "en") != null) {
             SwitchRow(stringResource(R.string.settings_suggestions), stringResource(R.string.settings_suggestions_hint), settings.searchSuggestions) { v -> env.update { it.copy(searchSuggestions = v) } }
+        }
+        SettingsItem.SEARCH_SHORTCUTS -> {
+            val keywords = SearchShortcuts.effective(settings.searchShortcuts).joinToString(", ") { it.keyword }
+            SettingRow(
+                stringResource(R.string.search_shortcuts),
+                keywords.ifEmpty { stringResource(R.string.search_shortcuts_empty) },
+                onClick = { env.open(Page.SearchShortcuts) },
+            )
         }
         SettingsItem.STARTUP -> SettingRow(stringResource(R.string.settings_startup), names.startup[settings.startupMode], onClick = { env.showDialog("startup") })
         SettingsItem.LANGUAGE -> SettingRow(stringResource(R.string.settings_language), names.languages[settings.language], onClick = { env.showDialog("language") })

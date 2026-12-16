@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_shortcuts">Search shortcuts</string>
+    <string name="search_shortcuts_help">Type a keyword, a space and your words in the address bar, for example \"w Warsaw\" or \"!w Warsaw\". In the address, %s stands for the words and {lang} for the app language.</string>
+    <string name="search_shortcuts_add">Add shortcut</string>
+    <string name="search_shortcuts_edit">Edit shortcut</string>
+    <string name="search_shortcuts_delete">Delete shortcut</string>
+    <string name="search_shortcuts_empty">No shortcuts</string>
+    <string name="search_shortcuts_restore">Restore default shortcuts</string>
+    <string name="search_shortcuts_restore_message">Your own shortcuts and changes will be removed.</string>
+    <string name="search_shortcuts_restore_confirm">Restore</string>
+    <string name="search_shortcuts_keyword">Keyword, e.g. w</string>
+    <string name="search_shortcuts_name">Name (optional)</string>
+    <string name="search_shortcuts_url">https://example.com/search?q=%s</string>
+    <string name="search_shortcuts_error_keyword">Use up to 20 letters, digits, - or _</string>
+    <string name="search_shortcuts_error_taken">This keyword is already used</string>
+    <string name="search_shortcuts_error_url">Enter an http(s) address that contains %s</string>
+    <string name="search_shortcuts_row">Search %1$s for \"%2$s\"</string>
+    <string name="search_switch_to_tab">Switch to tab</string>
+    <string name="search_settings_no_results">No settings match \"%1$s\"</string>
+</resources>
