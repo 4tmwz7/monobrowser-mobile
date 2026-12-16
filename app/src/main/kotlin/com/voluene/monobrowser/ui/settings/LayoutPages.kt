@@ -105,7 +105,6 @@ private fun menuTileSizeLabel(size: com.voluene.monobrowser.settings.MenuTileSiz
 @Composable
 internal fun BarLayoutPage(manager: TabManager, onBack: () -> Unit) {
     val settings by manager.settings.collectAsState()
-    val layout = settings.barLayout
     // What the bar draws: a tab counter replaced by the swipe reads as off here (turning it on keeps it).
     val visible = settings.shownBarLayout
     val tabs by manager.tabs.collectAsState()
@@ -124,7 +123,7 @@ internal fun BarLayoutPage(manager: TabManager, onBack: () -> Unit) {
                     }
                 },
                 onMove = { id, delta ->
-                    manager.updateSettings { it.copy(barItems = BarLayout.ids(BarLayout.moveShown(layout, visible, BarItem.valueOf(id), delta))) }
+                    manager.updateSettings { it.copy(barItems = BarLayout.ids(BarLayout.moveShown(it.barLayout, it.shownBarLayout, BarItem.valueOf(id), delta))) }
                 },
                 onReset = { manager.updateSettings { it.copy(barItems = BarLayout.DEFAULT_IDS, tabsButtonChosen = false) } },
                 header = {

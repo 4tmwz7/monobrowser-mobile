@@ -244,8 +244,6 @@ class DrawerModel(
     val canReopen: Boolean = false,
     /** The split view of this workspace where the window fits one: its two rows get an "L" / "R" badge. */
     val split: SplitPair? = null,
-    /** What the tabs cost (estimates): a small label and bar per row. Empty = off. */
-    val costs: CostSnapshot = CostSnapshot(),
 )
 
 /** What the sidebar runs. */
@@ -274,7 +272,8 @@ class DrawerCalls(
  * The layer of the sidebar over the page: the scrim (it closes the sidebar by a tap or a swipe to the left), the panel
  * sliding in from the left edge with [SidebarState.progress], and the back gesture. Nothing is composed while the
  * sidebar is gone. [undoTitle] shows the "closed - undo" strip for the tab the screen just closed. The panel is on the
- * left also in right-to-left layouts: it follows the physical "swipe right" that opens it.
+ * left also in right-to-left layouts: it follows the physical "swipe right" that opens it. [costs] (what the tabs cost,
+ * estimates; empty = off) is only composed, and its refreshes only read, while the sidebar is up.
  */
 @Composable
 fun SidebarLayer(
@@ -284,6 +283,7 @@ fun SidebarLayer(
     calls: DrawerCalls,
     undoTitle: String?,
     modifier: Modifier = Modifier,
+    costs: @Composable () -> CostSnapshot = { CostSnapshot() },
 ) {
     val density = LocalDensity.current
     val widthPx = with(density) { widthDp.dp.toPx() }
@@ -299,6 +299,8 @@ fun SidebarLayer(
         }
     }
     if (!state.visible || model == null) return
+    // Locked private tabs show no cost either.
+    val snapshot = costs().let { c -> if (model.lockedIds.isEmpty()) c else c.copy(tabs = c.tabs.filterKeys { it !in model.lockedIds }) }
     val dialogs = remember { SidebarDialogs() }
     // Closing by a swipe to the left on the scrim (the page's strip beside the panel): the sidebar follows the finger back.
     val closeDrag = Modifier.pointerInput(widthPx) {
@@ -344,7 +346,7 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
+            DrawerContent(model, snapshot, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
         }
         // Outside the panel: the menu and the dialogs cover the screen, not the clipped, sliding column.
         dialogs.menuAt?.let { anchor ->
@@ -399,6 +401,7 @@ private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatur
 @Composable
 private fun DrawerContent(
     model: DrawerModel,
+    costs: CostSnapshot,
     calls: DrawerCalls,
     undoTitle: String?,
     closeDrag: Modifier,
@@ -417,7 +420,8 @@ private fun DrawerContent(
     val haptics = LocalHapticFeedback.current
     val moveTab by rememberUpdatedState(calls.onMoveTab)
     val untitled = stringResource(R.string.tab_untitled)
-    var query by remember { mutableStateOf("") }
+    // The filter searches the current workspace and does not carry over to another one.
+    var query by remember(model.workspaces.currentId) { mutableStateOf("") }
     val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
     // A filtered list is not the tab order: nothing is reordered in it.
     val canReorder by rememberUpdatedState(query.isEmpty())
@@ -425,7 +429,7 @@ private fun DrawerContent(
     var filtering by remember { mutableStateOf(false) }
     // The keyboard of the filter goes with the sidebar.
     LaunchedEffect(open) { if (!open && filtering) focus.clearFocus() }
-    val maxMah = remember(model.tabs, model.costs) { model.tabs.maxOfOrNull { model.costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val maxMah = remember(model.tabs, costs) { model.tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     fun reorderTo(p: Offset, id: Long) {
         val slots = list.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.toFloat(), it.size.toFloat()) }
@@ -467,7 +471,8 @@ private fun DrawerContent(
         if (TabList.showsFilter(model.tabs.size, query)) {
             MonoTextField(
                 query, { query = it }, stringResource(R.string.tabs_filter_hint),
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).onFocusChanged { filtering = it.isFocused },
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).onFocusChanged { filtering = it.hasFocus },
+                onDone = { focus.clearFocus() },
             )
         }
         if (tokens.dividers) Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
@@ -478,7 +483,7 @@ private fun DrawerContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
-                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, cardCost(tab.id, model.costs, maxMah, locale))
+                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, cardCost(tab.id, costs, maxMah, locale))
                 }
             }
             // The row the user closed last, with "Undo" (the screen's message bar is behind the sidebar).

@@ -1199,16 +1199,14 @@ fun BrowserScreen(manager: TabManager) {
     val barChrome = remember { mutableStateOf<BarChrome?>(null) }
     // Kept between recompositions: the sidebar's rows are only redone when something in it changes.
     val drawerModel = if (sidebar.visible) {
-        val costs = com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled)
         val drawerSplit = splitPair?.takeIf { splitFits }
         val canReopen = recentlyClosed.isNotEmpty()
-        remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, costs, drawerSplit, canReopen) {
+        remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, drawerSplit, canReopen) {
             com.voluene.monobrowser.ui.tabs.DrawerModel(
                 // Locked private tabs show nothing of their page, like in the tab switcher.
                 tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
                 activeId = activeId, lockedIds = lockedPrivateIds, audible = audibleTabs, workspaces = workspaceState, icons = startIcons,
                 canReopen = canReopen, split = drawerSplit,
-                costs = if (lockedPrivateIds.isEmpty()) costs else costs.copy(tabs = costs.tabs.filterKeys { it !in lockedPrivateIds }),
             )
         }
     } else null
@@ -1756,7 +1754,11 @@ fun BrowserScreen(manager: TabManager) {
         // The tab sidebar: over the page and the tab bar, under the full-screen overlays (the page behind it is blurred in
         // MATERIAL). Gone in picture in picture.
         if (!pip) {
-            com.voluene.monobrowser.ui.tabs.SidebarLayer(sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title)
+            com.voluene.monobrowser.ui.tabs.SidebarLayer(
+                sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title,
+                // Refreshed every 2 s: read inside the sidebar, so that only the sidebar recomposes.
+                costs = { com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled) },
+            )
             com.voluene.monobrowser.ui.tabs.SidebarBlurEffect(sidebar) { shownIds.mapNotNull { manager.liveWebView(it) } }
         }
         // "Remove element" mode: above the page and the bar, below every screen, sheet and menu (any of them, the tab

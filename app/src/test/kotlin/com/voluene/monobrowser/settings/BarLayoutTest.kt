@@ -32,7 +32,12 @@ class BarLayoutTest {
     @Test fun buttonCountIsLimitedAndMandatoryItemsSurvive() {
         val all = BarItem.entries.filter { it != BarItem.ADDRESS && it != BarItem.MENU } + listOf(BarItem.ADDRESS, BarItem.MENU)
         val result = BarLayout.sanitize(all)
-        assertEquals(BarLayout.MAX_BUTTONS, result.count { it != BarItem.ADDRESS })
+        // The tab counter is kept on top of the limit (it can be hidden); what is drawn never passes it.
+        assertEquals(BarLayout.MAX_BUTTONS, result.count { it != BarItem.ADDRESS && it != BarItem.TABS })
+        assertTrue(BarItem.TABS in result)
+        val drawn = BarLayout.shown(result, swipeOpensTabs = false, tabsChosen = false)
+        assertEquals(BarLayout.MAX_BUTTONS, drawn.count { it != BarItem.ADDRESS })
+        assertTrue(BarItem.TABS in drawn)
         assertTrue(BarItem.ADDRESS in result)
         assertTrue(BarItem.MENU in result)
         // Surplus optional items come off the end of the row.
@@ -121,5 +126,37 @@ class BarLayoutTest {
         val visible = items - BarItem.TABS
         assertEquals(listOf(BarItem.ADDRESS, BarItem.TABS, BarItem.BACK, BarItem.MENU), BarLayout.moveShown(items, visible, BarItem.BACK, 1))
         assertEquals(BarLayout.move(items, 0, 1), BarLayout.moveShown(items, items, BarItem.BACK, 1))
+    }
+
+    private fun buttons(items: List<BarItem>) = items.count { it != BarItem.ADDRESS }
+
+    @Test fun aHiddenCounterTakesNoPlaceOnTheRow() {
+        var choice = BarLayout.Choice(BarLayout.DEFAULT, tabsChosen = false)
+        choice = BarLayout.toggle(choice, BarItem.NEW_TAB, swipeOpensTabs = true)
+        choice = BarLayout.toggle(choice, BarItem.BOOKMARKS, swipeOpensTabs = true)
+        val visible = BarLayout.shown(choice.items, swipeOpensTabs = true, tabsChosen = false)
+        assertEquals(BarLayout.MAX_BUTTONS, buttons(visible))
+        assertTrue(BarItem.BOOKMARKS in visible)
+        // Full now: neither another button nor the counter goes on.
+        assertEquals(choice, BarLayout.toggle(choice, BarItem.SHARE, swipeOpensTabs = true))
+        assertEquals(choice, BarLayout.toggle(choice, BarItem.TABS, swipeOpensTabs = true))
+        // The row survives a save.
+        val saved = AppSettings(barItems = BarLayout.ids(choice.items))
+        assertEquals(choice.items, SettingsCodec.decode(SettingsCodec.encode(saved))!!.barLayout)
+        // Classic gestures draw the counter, within the limit; the last added button stays saved.
+        val classic = BarLayout.shown(choice.items, swipeOpensTabs = false, tabsChosen = false)
+        assertEquals(BarLayout.MAX_BUTTONS, buttons(classic))
+        assertTrue(BarItem.TABS in classic)
+        assertFalse(BarItem.BOOKMARKS in classic)
+        assertEquals(choice, BarLayout.toggle(choice, BarItem.BOOKMARKS, swipeOpensTabs = false))
+    }
+
+    @Test fun theCounterSwitchedWithClassicGesturesDoesNotStick() {
+        val start = BarLayout.Choice(BarLayout.DEFAULT, tabsChosen = false)
+        val off = BarLayout.toggle(start, BarItem.TABS, swipeOpensTabs = false)
+        val on = BarLayout.toggle(off, BarItem.TABS, swipeOpensTabs = false)
+        assertTrue(BarItem.TABS in on.items)
+        assertFalse(on.tabsChosen)
+        assertFalse(BarItem.TABS in BarLayout.shown(on.items, swipeOpensTabs = true, tabsChosen = on.tabsChosen))
     }
 }

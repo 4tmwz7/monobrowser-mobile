@@ -192,7 +192,7 @@ internal fun Modifier.focusOnPress(onFocus: () -> Unit): Modifier {
  * back, forward, the address, reload / stop, the pane's close; the right pane's bar ends with the shared swap, tab
  * counter and menu. The focused pane's address has a 2 dp border and an accent line on the bar's outer edge, the other
  * pane a 1 dp border and softer icons (the page itself is never dimmed). The load line sits on the page-facing edge.
- * Narrow panes drop forward (and reload) first, so the address stays readable.
+ * Back and forward are always there; a narrow pane drops reload and narrows the two, so the address stays readable.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -225,8 +225,8 @@ internal fun PaneBar(
     BoxWithConstraints(modifier.fillMaxWidth().background(bg)) {
         // The width the row has: the shared cluster takes about 130 dp of it.
         val room = maxWidth - if (shared != null) 130.dp else 0.dp
-        val showForward = room >= 300.dp
         val showReload = room >= 240.dp
+        val navWidth = BarFit.buttonDp(compact = !showReload).dp
         Column {
             if (toolbarTop) accent() else loadLine()
             Column(Modifier.fillMaxWidth().then(insets)) {
@@ -237,14 +237,12 @@ internal fun PaneBar(
                     ) {
                         BarButton(
                             Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, true,
-                            onLongClick = { calls.onHistory(false) }, onClick = calls.onBack,
+                            onLongClick = { calls.onHistory(false) }, width = navWidth, onClick = calls.onBack,
                         )
-                        if (showForward) {
-                            BarButton(
-                                Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, true,
-                                onLongClick = { calls.onHistory(true) }, onClick = calls.onForward,
-                            )
-                        }
+                        BarButton(
+                            Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, true,
+                            onLongClick = { calls.onHistory(true) }, width = navWidth, onClick = calls.onForward,
+                        )
                         PaneAddress(tab, fg, focused, fullAddress, calls, blockedCount, Modifier.weight(1f).padding(horizontal = 4.dp))
                         if (showReload) {
                             BarButton(
