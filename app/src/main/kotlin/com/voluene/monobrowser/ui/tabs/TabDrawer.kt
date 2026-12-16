@@ -117,6 +117,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -405,18 +406,18 @@ private fun DrawerContent(
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     val columns = TabSidebarLayout.columns(model.style)
+    // The filter searches the current workspace and does not carry over to another one.
+    var query by remember(model.workspaces.currentId) { mutableStateOf("") }
+    val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
     // A list of its own per workspace (switching keeps the sidebar up) and per view, opened at the active tab.
     val grid = key(model.workspaces.currentId, model.style) {
-        rememberLazyGridState(initialFirstVisibleItemIndex = TabSidebarLayout.initialIndex(model.style, model.tabs.indexOfFirst { it.id == model.activeId }))
+        rememberLazyGridState(initialFirstVisibleItemIndex = TabSidebarLayout.initialIndex(shown.indexOfFirst { it.id == model.activeId }))
     }
     val drag = remember { TabDragState() }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val moveTab by rememberUpdatedState(calls.onMoveTab)
     val untitled = stringResource(R.string.tab_untitled)
-    // The filter searches the current workspace and does not carry over to another one.
-    var query by remember(model.workspaces.currentId) { mutableStateOf("") }
-    val shown = remember(model.tabs, query) { TabList.filter(model.tabs, query) }
     // A filtered list is not the tab order: nothing is reordered in it.
     val canReorder by rememberUpdatedState(query.isEmpty())
     val focus = LocalFocusManager.current
@@ -430,6 +431,18 @@ private fun DrawerContent(
         }
     }
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+    val spacing = if (model.style == TabSidebarStyle.ROWS) 6.dp else 8.dp
+    // The list opens with the active tab on top; once its size is known, what comes before it is scrolled into view
+    // as far as the tab stays fully visible (not at all in a low window).
+    LaunchedEffect(grid) {
+        val info = snapshotFlow { grid.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+        val active = info.visibleItemsInfo.firstOrNull { it.key == model.activeId } ?: return@LaunchedEffect
+        val back = TabSidebarLayout.contextScroll(
+            model.style, itemTop = active.offset.y, itemHeight = active.size.height,
+            spacing = with(density) { spacing.roundToPx() }, contentEnd = info.viewportEndOffset - info.afterContentPadding,
+        )
+        if (back > 0) grid.scrollBy(-back.toFloat())
+    }
     fun reorderTo(p: Offset, id: Long) {
         val target = if (columns > 1) {
             TabDragState.tabAt(grid, p, id)
@@ -439,9 +452,14 @@ private fun DrawerContent(
             TabStripLogic.slotAt(slots, p.y, id) as? Long
         } ?: return
         // The grid follows the key of its first visible item: moving that one would scroll the list along with it.
-        val first = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == grid.firstVisibleItemIndex }?.key
-        if (first == id || first == target) grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
-        if (moveTab(id, target)) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        // All three are read before the move, which may be refused (pinned / not pinned, another group): then nothing
+        // may touch the scroll, or a running auto-scroll would be cancelled on every frame.
+        val index = grid.firstVisibleItemIndex
+        val offset = grid.firstVisibleItemScrollOffset
+        val first = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+        if (!moveTab(id, target)) return
+        if (first == id || first == target) grid.requestScrollToItem(index, offset)
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
     // Auto-scroll of the list while a tab is dragged near its ends (time based, in dp/s).
     LaunchedEffect(drag, grid) {
@@ -486,7 +504,6 @@ private fun DrawerContent(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // The items' gestures hold on to the state they were made with: another state means other items.
             key(grid) {
-                val spacing = if (model.style == TabSidebarStyle.ROWS) 6.dp else 8.dp
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(8.dp),

@@ -85,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -468,7 +469,8 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
         if (side != 0f) {
             Box(
                 Modifier.matchParentSize().background(scheme.surfaceVariant).padding(horizontal = 20.dp),
-                contentAlignment = if (side > 0) Alignment.CenterStart else Alignment.CenterEnd,
+                // Physical sides: the card's translation is not mirrored in right-to-left layouts.
+                contentAlignment = if (side > 0) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight,
             ) {
                 Text(label.uppercase(), color = scheme.onBackground, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             }

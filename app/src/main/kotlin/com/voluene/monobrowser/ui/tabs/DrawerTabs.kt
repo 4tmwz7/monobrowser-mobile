@@ -157,7 +157,8 @@ internal fun DrawerTabItem(
             )
             .mouseButtons(onSecondary = { calls.onTabMenu(currentTab, anchor()) }, onMiddle = { calls.onClose(currentTab) })
             .graphicsLayer {
-                val move = drag.translation(slotOf(tab.id), tab.id)
+                // Only the dragged item looks up its slot: that read would redraw every item on each scroll frame.
+                val move = if (drag.id == tab.id && drag.moved) drag.translation(slotOf(tab.id), tab.id) else Offset.Zero
                 translationY = move.y
                 if (columns > 1) translationX = move.x
             }
@@ -166,7 +167,7 @@ internal fun DrawerTabItem(
         // A card slides out inside its own cell, not over its neighbour.
         SwipeToClose(
             onClose = { calls.onClose(currentTab) }, label = closeLabel, confirmFirst = tab.pinned,
-            modifier = if (model.style == TabSidebarStyle.ROWS) Modifier else Modifier.clip(shape),
+            modifier = Modifier.clip(shape),
         ) {
             val colors = drawerTabColors(tab, active)
             val frame = Modifier.fillMaxWidth().drawerTabFrame(active, colors.surface, shape, label) { calls.onSwitch(currentTab.id) }
@@ -335,11 +336,11 @@ private fun DrawerTabMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boole
     DrawerSiteMark(tab, model, fg, locked, size)
 }
 
-/** The site's icon, else its letter tile. */
+/** The site's icon, else its letter tile. A private tab's host never reaches the favicons of the normal profile. */
 @Composable
 private fun DrawerSiteMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boolean, size: Dp) {
     val host = TopSites.hostKey(tab.url)
-    val icon = if (!locked && host != null && model.icons.show) rememberFavicon(model.icons.store, host) else null
+    val icon = if (!locked && !tab.isPrivate && host != null && model.icons.show) rememberFavicon(model.icons.store, host) else null
     if (icon != null) {
         Image(icon, null, contentScale = ContentScale.Fit, colorFilter = if (model.icons.grayscale) GreyScale else null, modifier = Modifier.size(size * 0.85f))
     } else {
@@ -357,9 +358,11 @@ private fun DrawerRowBadges(
     fg: Color,
     modifier: Modifier = Modifier,
 ) {
+    // A locked private tab tells nothing about its page: no modes, no count of what was blocked.
+    if (locked) return
     val blocked by remember(tab, calls) { derivedStateOf { calls.blockedCount(tab) } }
-    val slowed by remember(tab.id, locked, costState) {
-        derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
+    val slowed by remember(tab.id, costState) {
+        derivedStateOf { costState.value.tabs[tab.id]?.slowed == true }
     }
     val badges = TabList.rowBadges(tab, slowed, blocked)
     if (badges.isNotEmpty()) {

@@ -37,11 +37,24 @@ class TabSidebarStyleTest {
         assertEquals(listOf(2, 1, 1), TabSidebarStyle.entries.map(TabSidebarLayout::columns))
     }
 
-    @Test fun theListOpensShortlyBeforeTheActiveTab() {
-        assertEquals(listOf(5, 6, 5), TabSidebarStyle.entries.map { TabSidebarLayout.initialIndex(it, 7) })
-        for (style in TabSidebarStyle.entries) {
-            assertEquals(0, TabSidebarLayout.initialIndex(style, 0))
-            assertEquals(0, TabSidebarLayout.initialIndex(style, -1))
-        }
+    @Test fun theListOpensAtTheActiveTab() {
+        assertEquals(7, TabSidebarLayout.initialIndex(7))
+        assertEquals(0, TabSidebarLayout.initialIndex(0))
+        assertEquals(0, TabSidebarLayout.initialIndex(-1))
+    }
+
+    @Test fun thereIsContextBeforeTheActiveTabWhereItFits() {
+        assertEquals(listOf(208, 208, 416), TabSidebarStyle.entries.map { TabSidebarLayout.contextScroll(it, 0, 200, 8, 1000) })
+    }
+
+    @Test fun theActiveTabStaysFullyVisibleInALowWindow() {
+        assertEquals(50, TabSidebarLayout.contextScroll(TabSidebarStyle.GRID, 0, 200, 8, 250))
+        assertEquals(0, TabSidebarLayout.contextScroll(TabSidebarStyle.LARGE, 0, 255, 8, 200))
+    }
+
+    @Test fun nearTheEndOfTheListWhatIsInViewAlreadyCounts() {
+        // At the bottom already: scrolling back would push it out.
+        assertEquals(0, TabSidebarLayout.contextScroll(TabSidebarStyle.ROWS, 800, 200, 8, 1000))
+        assertEquals(116, TabSidebarLayout.contextScroll(TabSidebarStyle.ROWS, 300, 200, 8, 1000))
     }
 }

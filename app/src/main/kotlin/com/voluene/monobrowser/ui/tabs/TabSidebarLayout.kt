@@ -7,13 +7,20 @@ import com.voluene.monobrowser.settings.TabSidebarStyle
 object TabSidebarLayout {
     fun columns(style: TabSidebarStyle): Int = if (style == TabSidebarStyle.GRID) 2 else 1
 
+    /** The item the list opens at: the active tab (at [activeIndex] of the shown tabs; -1 = not there). */
+    fun initialIndex(activeIndex: Int): Int = activeIndex.coerceAtLeast(0)
+
     /**
-     * The item the list opens at, so that the active tab (at [activeIndex]; -1 = not there) is on screen with something
-     * of what comes before it: a row of the grid, one large card, two thumbnail rows.
+     * How far (px) to scroll back once the active tab is laid out, so that something of what comes before it is on
+     * screen too: a row of the grid, one large card, two thumbnail rows. Never so far that the tab's bottom passes
+     * [contentEnd]. [itemTop] is where the tab lies now (0 = the top; lower at the end of the list, where the grid
+     * cannot put it on top and that much is in view already).
      */
-    fun initialIndex(style: TabSidebarStyle, activeIndex: Int): Int {
-        val before = if (style == TabSidebarStyle.LARGE) 1 else 2
-        return (activeIndex - before).coerceAtLeast(0)
+    fun contextScroll(style: TabSidebarStyle, itemTop: Int, itemHeight: Int, spacing: Int, contentEnd: Int): Int {
+        val lines = if (style == TabSidebarStyle.ROWS) 2 else 1
+        val wanted = lines * (itemHeight + spacing) - itemTop
+        val room = contentEnd - itemTop - itemHeight
+        return minOf(wanted, room).coerceAtLeast(0)
     }
 
     /** The view's entry in the header's menu. */
