@@ -1993,6 +1993,8 @@ fun BrowserScreen(manager: TabManager) {
                     } else null,
                     shortcuts = com.voluene.monobrowser.search.SearchShortcuts.effective(settings.searchShortcuts),
                     language = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language,
+                    currentTabId = activeId,
+                    privateTab = tab.isPrivate,
                     onResult = { result, newTab -> runPalette(result, newTab) },
                     onDismiss = { overlay = Overlay.None },
                     focusEpoch = paletteFocusEpoch,

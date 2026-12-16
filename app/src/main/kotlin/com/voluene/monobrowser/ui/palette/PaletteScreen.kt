@@ -114,6 +114,9 @@ fun PaletteScreen(
     /** The search shortcuts in use, and the app's language for their addresses. */
     shortcuts: List<SearchShortcut>,
     language: String,
+    /** The tab the address belongs to (never offered to switch to) and whether it is private. */
+    currentTabId: Long,
+    privateTab: Boolean,
     /** [newTab]: Alt+Enter, open the page in a new tab instead of this one. */
     onResult: (PaletteResult, newTab: Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -147,8 +150,13 @@ fun PaletteScreen(
         delay(150) // debounce: only ask once typing pauses
         suggestions = lookup(query.trim())
     }
-    val results = remember(query, history, tabs, bookmarks, actions, suggestions, shortcut) {
-        PaletteEngine.addressBar(query, tabs, bookmarks, history, actions, suggestions, shortcut)
+    // Only for typed text, not for the pre-selected address of the page.
+    val switchTabs = remember(query, tabs, currentTabId, privateTab, showingInitialUrl) {
+        if (showingInitialUrl || PaletteEngine.isCommand(query)) emptyList()
+        else PaletteEngine.matchOpenTabs(query, tabs, currentTabId, privateTab)
+    }
+    val results = remember(query, history, tabs, bookmarks, actions, suggestions, shortcut, switchTabs) {
+        PaletteEngine.addressBar(query, tabs, bookmarks, history, actions, suggestions, shortcut, switchTabs)
     }
     // "Refine": the suggestion goes into the field so it can be extended.
     val refine: (String) -> Unit = { text -> field = TextFieldValue("$text ", TextRange(text.length + 1)) }
@@ -331,6 +339,7 @@ private fun ResultRow(
         is PaletteResult.Suggestion -> result.text to ""
         is PaletteResult.OpenTab -> result.tab.title.ifBlank { UrlUtils.shortUrlLabel(result.tab.url).ifBlank { stringResource(R.string.tab_untitled) } } to
             listOfNotNull(
+                stringResource(R.string.search_switch_to_tab),
                 result.tab.workspace.takeIf { it.isNotBlank() },
                 stringResource(R.string.tab_private_marker).takeIf { result.tab.isPrivate },
                 UrlUtils.shortUrlLabel(result.tab.url).takeIf { it.isNotBlank() },
