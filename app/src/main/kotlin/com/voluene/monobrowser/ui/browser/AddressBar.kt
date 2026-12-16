@@ -288,10 +288,15 @@ internal fun AddressBar(
     }
     val chrome = rememberBarChrome(frozen = { moving.value })
     if (chromeOut != null) androidx.compose.runtime.SideEffect { chromeOut.value = chrome }
-    val calls = BarCalls(
+    val calls = remember(
         onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
         onBookmarks, onToggleBookmark, onShare, onReader, blockedCount, onShowTabs,
-    )
+    ) {
+        BarCalls(
+            onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
+            onBookmarks, onToggleBookmark, onShare, onReader, blockedCount, onShowTabs,
+        )
+    }
     val insets = barInsets(toolbarTop, floating)
     // The bar's touch area: the whole docked bar, only the pill (and its side buttons) of a floating one.
     val gestures = areaModifier
@@ -515,6 +520,17 @@ internal fun pillBottomInsets(): WindowInsets =
     WindowInsets.navigationBars.union(WindowInsets.mandatorySystemGestures).union(WindowInsets.systemGestures)
         .union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
 
+/** Non-IME bottom inset of the floating pill (gesture area / navigation bar), read in layout without IME recompositions. */
+@Composable
+internal fun pillBottomStaticInsets(): WindowInsets {
+    val nav = WindowInsets.navigationBars
+    val mandatory = WindowInsets.mandatorySystemGestures
+    val gestures = WindowInsets.systemGestures
+    return remember(nav, mandatory, gestures) {
+        nav.union(mandatory).union(gestures).only(WindowInsetsSides.Bottom)
+    }
+}
+
 /**
  * Insets of the bar's row. Top: the status-bar strip is drawn by the screen (it must stay when the bar collapses); a
  * navigation bar at the side (landscape, 3-button) still keeps the row clear. Bottom: navigation bar on any side +
@@ -547,15 +563,18 @@ internal fun BarPicture(
         bg = if (tab.isPrivate) scheme.onBackground else scheme.background,
         fg = if (tab.isPrivate) scheme.background else scheme.onBackground,
         fullAddress = fullAddress, bookmarked = false, interactive = false, chrome = chrome ?: own,
-        calls = BarCalls(onReader = {}), progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop, floating),
+        calls = PREVIEW_BAR_CALLS, progress = { 0 }, newTabHint = tab.url.isBlank(), insets = barInsets(toolbarTop, floating),
         floating = floating, modifier = modifier.fillMaxWidth().clearAndSetSemantics {},
     )
 }
 
 private const val NEW_TAB_PREVIEW_ID = -1L
 
+private val PREVIEW_BAR_CALLS = BarCalls(onReader = {})
+
 /** What the elements of the bar do when tapped (the neighbour's copy has none and is not interactive). */
-internal class BarCalls(
+@androidx.compose.runtime.Immutable
+internal data class BarCalls(
     val onOpenPalette: () -> Unit = {},
     val onAddressLongPress: () -> Unit = {},
     val onSiteInfo: () -> Unit = {},
@@ -837,12 +856,17 @@ private fun AddressField(
         val display = AddressDisplay.of(tab.url).let { if (tab.certBypassed && it.secure == true) it.copy(secure = false) else it }
         // A narrow field keeps the address readable: the extras only take what is left beside it.
         val warningDp = if (tab.certBypassed) {
-            val words = rememberTextMeasurer().measure(
-                stringResource(R.string.site_not_secure_short),
-                style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f), fontWeight = FontWeight.Bold),
-                maxLines = 1,
+            val measurer = rememberTextMeasurer()
+            val warningText = stringResource(R.string.site_not_secure_short)
+            val density = LocalDensity.current
+            val warningStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                fontSize = com.voluene.monobrowser.ui.common.cappedSp(12f),
+                fontWeight = FontWeight.Bold,
             )
-            with(LocalDensity.current) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
+            remember(warningText, warningStyle, density) {
+                val words = measurer.measure(warningText, style = warningStyle, maxLines = 1)
+                with(density) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
+            }
         } else 0f
         val onReader = calls.onReader?.takeIf { tab.readerAvailable && !tab.isLoading }
         val extras = BarFit.extras(fit.fieldDp, display.secure != null, warningDp, onReader != null, fit.compact)

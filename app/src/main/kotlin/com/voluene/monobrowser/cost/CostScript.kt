@@ -23,11 +23,13 @@ package com.voluene.monobrowser.cost
  */
 object CostScript {
     const val BRIDGE = "MonoCost"
+    const val MSG_BRIDGE = "__monoCostMsg"
 
     val SOURCE: String = """
 (function(){try{
-var w=window,B=w.$BRIDGE;
-if(!B||typeof B.report!=='function'||w.__monoCostOn)return;
+var w=window,M=w.$MSG_BRIDGE,B=w.$BRIDGE;
+var hasM=!!(M&&typeof M.postMessage==='function'),hasB=!!(B&&typeof B.report==='function');
+if((!hasM&&!hasB)||w.__monoCostOn)return;
 try{Object.defineProperty(w,'__monoCostOn',{value:1})}catch(e){w.__monoCostOn=1}
 var P=w.performance,top=false;try{top=w.top===w}catch(e){}
 var doc=Math.random().toString(36).slice(2,10)+Date.now().toString(36);
@@ -48,12 +50,13 @@ obs('navigation',function(e){S.n++;S.k+=e.transferSize||0});
 obs('longtask',function(e){S.lt+=e.duration});
 obs('long-animation-frame',function(e){S.lo+=e.duration});
 var ost=w.setTimeout,osi=w.setInterval,oci=w.clearInterval,oraf=w.requestAnimationFrame,A=Array.prototype.slice,ivs={};
+function runSt(f){S.t++;return f.call(w)}
+function runStA(f,a){S.t++;return f.apply(w,a)}
 w.setTimeout=function(f,d){
 if(typeof f!=='function')return ost.apply(w,arguments);
 var dd=+d||0;if(min>dd)dd=min;
-if(arguments.length<=2)return ost(function(){S.t++;return f.call(w)},dd);
-var a=A.call(arguments,2);
-return ost(function(){S.t++;return f.apply(w,a)},dd)};
+if(arguments.length<=2)return ost(runSt,dd,f);
+return ost(runStA,dd,f,A.call(arguments,2))};
 w.setInterval=function(f,d){
 if(typeof f!=='function')return osi.apply(w,arguments);
 var last=0,hasArgs=arguments.length>2,a=hasArgs?A.call(arguments,2):null;
@@ -66,6 +69,10 @@ if(typeof f!=='function')return oraf.apply(w,arguments);
 return oraf.call(w,function(t){S.fr++;return f(t)})};
 function playing(list){for(var i=0;i<list.length;i++){var e=list[i];if(!e.paused&&!e.ended&&e.readyState>2)return true}return false}
 function changed(){return S.k!==L.k||S.e!==L.e||S.n!==L.n||S.lt!==L.lt||S.lo!==L.lo||S.t!==L.t||S.fr!==L.fr||S.v!==L.v||S.a!==L.a||S.iv!==L.iv}
+function applyReply(r){
+if(r===-1){off=1;min=0;return}
+if(typeof r==='number'&&r>=0){bg=r&1;min=r>>>1}else{min=0}}
+if(hasM){try{M.onmessage=function(e){if(e)applyReply(+e.data)}}catch(e){}}
 var last=P.now();
 function send(end){
 if(off&&!end)return;
@@ -77,9 +84,8 @@ if(!top&&sent&&!end&&!changed())return;
 sent=1;L.k=S.k;L.e=S.e;L.n=S.n;L.lt=S.lt;L.lo=S.lo;L.t=S.t;L.fr=S.fr;L.v=S.v;L.a=S.a;L.iv=S.iv;
 var pr=location.protocol,host=(top&&(pr==='http:'||pr==='https:'))?location.hostname:'';
 var o={d:doc,t:Math.round(n),top:top?1:0,h:host,hid:d.hidden?1:0,end:end?1:0,k:S.k,e:S.e,n:S.n,lt:Math.round(S.lt),lo:Math.round(S.lo),f:S.t,fr:S.fr,v:Math.round(S.v),a:Math.round(S.a),iv:S.iv};
-var r=B.report(JSON.stringify(o));
-if(r===-1){off=1;min=0;return}
-if(typeof r==='number'&&r>=0){bg=r&1;min=r>>>1}else{min=0}
+var payload=JSON.stringify(o);
+if(hasM){M.postMessage(payload)}else{applyReply(B.report(payload))}
 }catch(e){}}
 function tick(){if(off)return;send(false);if(!off)ost(tick,(bg||document.hidden)?20000:5000)}
 ost(tick,3000);

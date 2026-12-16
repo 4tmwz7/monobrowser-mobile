@@ -79,8 +79,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -284,7 +285,7 @@ fun SidebarLayer(
     calls: DrawerCalls,
     undoTitle: String?,
     modifier: Modifier = Modifier,
-    costs: @Composable () -> CostSnapshot = { CostSnapshot() },
+    costs: @Composable () -> androidx.compose.runtime.State<CostSnapshot> = { remember { mutableStateOf(CostSnapshot()) } },
 ) {
     val density = LocalDensity.current
     val widthPx = with(density) { widthDp.dp.toPx() }
@@ -300,8 +301,7 @@ fun SidebarLayer(
         }
     }
     if (!state.visible || model == null) return
-    // Locked private tabs show no cost either.
-    val snapshot = costs().let { c -> if (model.lockedIds.isEmpty()) c else c.copy(tabs = c.tabs.filterKeys { it !in model.lockedIds }) }
+    val costState = costs()
     val dialogs = remember { SidebarDialogs() }
     // Closing by a swipe to the left on the scrim (the page's strip beside the panel): the sidebar follows the finger back.
     val closeDrag = Modifier.pointerInput(widthPx) {
@@ -347,7 +347,7 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, snapshot, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
+            DrawerContent(model, costState, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
         }
         // Outside the panel: the menu and the dialogs cover the screen, not the clipped, sliding column.
         dialogs.menuAt?.let { anchor ->
@@ -402,7 +402,7 @@ private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatur
 @Composable
 private fun DrawerContent(
     model: DrawerModel,
-    costs: CostSnapshot,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
     calls: DrawerCalls,
     undoTitle: String?,
     closeDrag: Modifier,
@@ -430,7 +430,12 @@ private fun DrawerContent(
     var filtering by remember { mutableStateOf(false) }
     // The keyboard of the filter goes with the sidebar.
     LaunchedEffect(open) { if (!open && filtering) focus.clearFocus() }
-    val maxMah = remember(model.tabs, costs) { model.tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val maxMahState = remember(model.tabs, model.lockedIds, costState) {
+        androidx.compose.runtime.derivedStateOf {
+            val map = costState.value.tabs
+            model.tabs.maxOfOrNull { if (it.id in model.lockedIds) 0.0 else map[it.id]?.totalMah ?: 0.0 } ?: 0.0
+        }
+    }
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     fun reorderTo(p: Offset, id: Long) {
         val slots = list.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.toFloat(), it.size.toFloat()) }
@@ -484,7 +489,7 @@ private fun DrawerContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
-                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, cardCost(tab.id, costs, maxMah, locale))
+                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, costState, maxMahState, locale)
                 }
             }
             // The row the user closed last, with "Undo" (the screen's message bar is behind the sidebar).
@@ -521,7 +526,7 @@ private val DRAWER_BUTTON_PADDING = 8.dp
 @Composable
 private fun DrawerHeader(count: Int, onMenu: (PointerAnchor) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.tabs_title), color = scheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -529,8 +534,11 @@ private fun DrawerHeader(count: Int, onMenu: (PointerAnchor) -> Unit, onClose: (
             modifier = Modifier.padding(start = 8.dp).weight(1f),
         )
         IconButton(
-            onClick = { onMenu(bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)) },
-            modifier = Modifier.onGloballyPositioned { bounds[0] = it.boundsInWindow() },
+            onClick = {
+                val rect = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                onMenu(rect?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0))
+            },
+            modifier = Modifier.onPlaced { coords[0] = it },
         ) { Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground) }
         IconButton(onClick = onClose) { Icon(Icons.Default.Close, stringResource(R.string.tab_sidebar_close), tint = scheme.onBackground) }
     }
@@ -542,9 +550,12 @@ private fun DrawerPrivateButton(onClick: () -> Unit, modifier: Modifier) {
     val full = stringResource(R.string.tab_new_private)
     val measurer = rememberTextMeasurer()
     val style = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    val density = LocalDensity.current
+    val fullWidthPx = remember(full, style, density) { measurer.measure(full, style, maxLines = 1).size.width }
+    val padPx = with(density) { (DRAWER_BUTTON_PADDING * 2).roundToPx() }
     BoxWithConstraints(modifier) {
-        val room = constraints.maxWidth - with(LocalDensity.current) { (DRAWER_BUTTON_PADDING * 2).roundToPx() }
-        val fits = measurer.measure(full, style, maxLines = 1).size.width <= room
+        val room = constraints.maxWidth - padPx
+        val fits = fullWidthPx <= room
         MonoButton(
             if (fits) full else stringResource(R.string.tab_new_private_short), onClick,
             Modifier.fillMaxWidth().then(if (fits) Modifier else Modifier.semantics { contentDescription = full }),
@@ -564,7 +575,9 @@ private fun DrawerRow(
     canReorder: () -> Boolean,
     reorderTo: (Offset, Long) -> Unit,
     untitled: String,
-    cost: CardCost?,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
@@ -577,8 +590,9 @@ private fun DrawerRow(
     val fillActive = if (tokens.isMaterial) accent.fill.copy(alpha = 0.12f) else accent.fill
     val fg = if (active && !tokens.isMaterial) accent.on else scheme.onBackground
     val shape = MonoShape.medium
-    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
-    fun anchor(): PointerAnchor = bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    fun anchor(): PointerAnchor = coords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+        ?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)
     val slotOf = remember(list) {
         { id: Long -> list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { Offset(0f, it.offset.toFloat()) } }
     }
@@ -602,7 +616,7 @@ private fun DrawerRow(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape)
                     .background(if (active) fillActive else if (tab.isPrivate) scheme.onBackground.copy(alpha = 0.08f) else Color.Transparent)
                     .then(if (!active && !tokens.isMaterial) Modifier.border(1.dp, scheme.outline, shape) else Modifier)
-                    .onGloballyPositioned { bounds[0] = it.boundsInWindow() }
+                    .onPlaced { coords[0] = it }
                     .clickable(onClickLabel = label) { calls.onSwitch(currentTab.id) }
                     .handCursor()
                     .padding(start = 12.dp),
@@ -618,15 +632,8 @@ private fun DrawerRow(
                     if (host.isNotBlank() && !locked) {
                         Text(host, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    val blocked = calls.blockedCount(tab)
-                    val badges = TabList.rowBadges(tab, cost?.slowed == true, blocked)
-                    if (badges.isNotEmpty()) {
-                        Text(
-                            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp, maxLines = 2,
-                        )
-                    }
-                    if (cost != null) CostLine(cost, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
+                    DrawerRowBadges(tab, locked, calls, costState, fg)
+                    DrawerRowCost(tab.id, locked, costState, maxMahState, locale, fg)
                 }
                 model.split?.sideOf(tab.id)?.let { side -> SplitBadge(side, active, fg, if (fg == scheme.background) scheme.onBackground else scheme.background) }
                 if (tab.id in model.audible || tab.muted) {
@@ -668,4 +675,42 @@ private fun DrawerTabMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boole
     } else {
         SiteMonogram(tab.url, size = 24.dp, color = fg)
     }
+}
+
+/** Narrowly scoped badge line so per-tab adblock/throttle ticks only recompose this row's badge. */
+@Composable
+private fun DrawerRowBadges(
+    tab: Tab,
+    locked: Boolean,
+    calls: DrawerCalls,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    fg: Color,
+) {
+    val blocked by remember(tab, calls) { androidx.compose.runtime.derivedStateOf { calls.blockedCount(tab) } }
+    val slowed by remember(tab.id, locked, costState) {
+        androidx.compose.runtime.derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
+    }
+    val badges = TabList.rowBadges(tab, slowed, blocked)
+    if (badges.isNotEmpty()) {
+        Text(
+            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 0.5.sp, maxLines = 2,
+        )
+    }
+}
+
+/** Narrowly scoped cost line so 2 s cost refreshes only recompose rows whose formatted cost changed. */
+@Composable
+private fun DrawerRowCost(
+    tabId: Long,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
+    fg: Color,
+) {
+    val cost by remember(tabId, locked, costState, maxMahState, locale) {
+        androidx.compose.runtime.derivedStateOf { if (locked) null else cardCost(tabId, costState.value, maxMahState.value, locale) }
+    }
+    if (cost != null) CostLine(cost!!, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
 }

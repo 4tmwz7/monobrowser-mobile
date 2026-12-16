@@ -383,10 +383,12 @@ private fun SearchField(fg: Color, onSearch: () -> Unit, modifier: Modifier = Mo
 }
 
 /** Buttons of the two-pane page's header row, the ones the address bar has beside its field. */
-class StartHeader(val tabCount: Int, val onTabs: () -> Unit, val onNewTab: () -> Unit, val onMenu: () -> Unit)
+@androidx.compose.runtime.Immutable
+data class StartHeader(val tabCount: Int, val onTabs: () -> Unit, val onNewTab: () -> Unit, val onMenu: () -> Unit)
 
 /** Quick settings of the left pane: the current values and what flipping them does (the same code paths as Settings). */
-class StartQuick(
+@androidx.compose.runtime.Immutable
+data class StartQuick(
     val adblock: Boolean,
     val onAdblock: (Boolean) -> Unit,
     val httpsOnly: Boolean,
@@ -402,6 +404,7 @@ class StartQuick(
  * Numbers of the left pane. [pagesToday] and [memoryKb] null = not measured yet (shown as a dash); [blocks] holds the
  * blocked-request counters of normal tabs (today and total, with the bytes they would have cost).
  */
+@androidx.compose.runtime.Immutable
 data class StartStats(val pagesToday: Int?, val blocks: com.voluene.monobrowser.adblock.BlockSnapshot, val memoryKb: Long?)
 
 /** Search field plus the tabs counter and the menu button: what the address bar offers, for the page without a bar. */
@@ -595,13 +598,16 @@ private fun bookmarkTile(b: Bookmark, onOpen: (String) -> Unit, onOptions: () ->
 }
 
 /** Bookmarks for the start page: the chosen content, and whether any bookmark exists (for the "choose" hint). */
+@androidx.compose.runtime.Immutable
 data class StartBookmarks(val content: StartContent, val anyBookmarks: Boolean)
 
 /** How tiles draw site icons: [store] null or [show] false = letters only. */
-class StartIcons(val store: FaviconStore? = null, val show: Boolean = false, val grayscale: Boolean = true)
+@androidx.compose.runtime.Immutable
+data class StartIcons(val store: FaviconStore? = null, val show: Boolean = false, val grayscale: Boolean = true)
 
 /** The user's start page picture, decoded once; [dim] is the opacity of the veil in the theme's background colour. */
-class StartBackgroundImage(val image: ImageBitmap, val dim: Float, val grayscale: Boolean)
+@androidx.compose.runtime.Immutable
+data class StartBackgroundImage(val image: ImageBitmap, val dim: Float, val grayscale: Boolean)
 
 private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 

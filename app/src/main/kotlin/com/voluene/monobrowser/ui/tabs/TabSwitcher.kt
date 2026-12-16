@@ -23,7 +23,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import com.voluene.monobrowser.ui.browser.BrowserMenu
 import com.voluene.monobrowser.ui.browser.MenuEntry
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -147,6 +148,12 @@ fun TabSwitcher(
     onCloseSplit: () -> Unit = {},
     /** What the tabs cost (estimates): a small label and bar per card. Empty = off. */
     costs: com.voluene.monobrowser.cost.CostSnapshot = com.voluene.monobrowser.cost.CostSnapshot(),
+    /** Optional state holder for costs (read only inside leaf badge/cost composables so 2 s ticks don't recompose the grid). */
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>? = null,
+    /** Locked private tab ids whose cost should stay hidden. */
+    lockedIds: Set<Long> = emptySet(),
+    /** Live blocked-request count per tab (read inside the card's badge only so adblock ticks don't recompose the grid). */
+    blockedCount: (Tab) -> Int = { it.blockedCount },
     /** Devices rows of a tab's menu ([com.voluene.monobrowser.handoff.HandoffMenu.tabEntries]) and what a tap runs. */
     devices: (Tab) -> List<com.voluene.monobrowser.handoff.DevicesEntry> = { emptyList() },
     onDevice: (Tab, com.voluene.monobrowser.handoff.DevicesEntry) -> Unit = { _, _ -> },
@@ -163,7 +170,13 @@ fun TabSwitcher(
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
     val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     val shown = remember(tabs, query) { TabList.filter(tabs, query) }
-    val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val resolvedCosts = costState ?: rememberUpdatedState(costs)
+    val maxMahState = remember(tabs, resolvedCosts, lockedIds) {
+        derivedStateOf {
+            val map = resolvedCosts.value.tabs
+            tabs.maxOfOrNull { if (it.id in lockedIds) 0.0 else map[it.id]?.totalMah ?: 0.0 } ?: 0.0
+        }
+    }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (tabs.indexOfFirst { it.id == activeId } - 2).coerceAtLeast(0))
     val untitled = stringResource(R.string.tab_untitled)
 
@@ -298,7 +311,11 @@ fun TabSwitcher(
                                 thumbnail = thumbnails[tab.id],
                                 untitled = untitled,
                                 audible = tab.id in audible,
-                                cost = cardCost(tab.id, costs, maxMah, costLocale),
+                                costState = resolvedCosts,
+                                maxMahState = maxMahState,
+                                locked = tab.id in lockedIds,
+                                costLocale = costLocale,
+                                blockedCount = blockedCount,
                                 lifted = dragged,
                                 onClick = { onSwitch(tab.id) },
                                 onClose = { close(tab) },
@@ -439,14 +456,14 @@ internal fun tabMatches(tab: Tab, query: String): Boolean = tabMatchesWords(tab,
 internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier = Modifier, confirmFirst: Boolean = false, content: @Composable () -> Unit) {
     val confirm by rememberUpdatedState(confirmFirst)
     val scheme = MaterialTheme.colorScheme
-    val offset = remember { Animatable(0f) }
+    var offsetPx by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var width by remember { mutableIntStateOf(1) }
     val close by rememberUpdatedState(onClose)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     // Composition only sees which side is uncovered (it flips twice per gesture), not every drag step.
-    val side by remember { derivedStateOf { sign(offset.value) } }
+    val side by remember { derivedStateOf { sign(offsetPx) } }
     Box(modifier.fillMaxWidth().onSizeChanged { width = it.width.coerceAtLeast(1) }) {
         if (side != 0f) {
             Box(
@@ -458,8 +475,8 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
         }
         Box(
             Modifier.graphicsLayer {
-                translationX = offset.value
-                alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f) * 0.6f
+                translationX = offsetPx
+                alpha = 1f - (abs(offsetPx) / width).coerceIn(0f, 1f) * 0.6f
             }
                 .pointerInput(density) {
                     val tracker = VelocityTracker()
@@ -471,30 +488,37 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
                         onDragStart = {
                             settleJob?.cancel()
                             tracker.resetTracking()
-                            dragged = offset.value
+                            dragged = offsetPx
                             armed = false
                         },
                         onDragEnd = {
                             val velocity = tracker.calculateVelocity().x
                             val w = width.toFloat()
                             settleJob = scope.launch {
-                                val from = offset.value
+                                val from = offsetPx
                                 if (confirm && SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
                                     // Protected (pinned): back in place, then the question.
-                                    offset.animateTo(0f, spring())
+                                    animate(from, 0f, animationSpec = spring()) { value, _ -> offsetPx = value }
                                     close()
                                 } else if (SwipeDismiss.shouldDismiss(from, w, velocity, density)) {
                                     // shouldDismiss only accepts a fling in the drag's own direction.
                                     val target = if (from > 0) w else -w
-                                    offset.animateTo(target, tween(SwipeDismiss.flyOutMs(from, w, velocity), easing = LinearOutSlowInEasing))
+                                    animate(
+                                        from, target,
+                                        animationSpec = tween(SwipeDismiss.flyOutMs(from, w, velocity), easing = LinearOutSlowInEasing),
+                                    ) { value, _ -> offsetPx = value }
                                     close()
-                                    offset.snapTo(0f)
+                                    offsetPx = 0f
                                 } else {
-                                    offset.animateTo(0f, spring(), initialVelocity = velocity)
+                                    animate(from, 0f, initialVelocity = velocity, animationSpec = spring()) { value, _ -> offsetPx = value }
                                 }
                             }
                         },
-                        onDragCancel = { settleJob = scope.launch { offset.animateTo(0f, spring()) } },
+                        onDragCancel = {
+                            settleJob = scope.launch {
+                                animate(offsetPx, 0f, animationSpec = spring()) { value, _ -> offsetPx = value }
+                            }
+                        },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
                             // Tracked in the row's own travel, not in local coordinates (the row moves under the finger).
@@ -503,7 +527,7 @@ internal fun SwipeToClose(onClose: () -> Unit, label: String, modifier: Modifier
                             val nowArmed = SwipeDismiss.isArmed(dragged, width.toFloat(), density)
                             if (nowArmed && !armed) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                             armed = nowArmed
-                            scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) { offset.snapTo(dragged) }
+                            offsetPx = dragged
                         },
                     )
                 },
@@ -526,7 +550,11 @@ private fun TabCard(
     thumbnail: ImageBitmap?,
     untitled: String,
     audible: Boolean,
-    cost: CardCost?,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locked: Boolean,
+    costLocale: java.util.Locale,
+    blockedCount: (Tab) -> Int,
     lifted: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -594,20 +622,53 @@ private fun TabCard(
                     }
                 }
             }
-            val badges = TabList.badges(tab, cost?.slowed == true, tab.blockedCount)
-            if (badges.isNotEmpty()) {
-                Text(
-                    tabBadgeText(badges, tab.blockedCount), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
-                    maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(fg).padding(horizontal = 5.dp, vertical = 2.dp),
-                )
-            }
+            TabCardBadges(tab, locked, costState, blockedCount, bg, fg, Modifier.align(Alignment.BottomStart))
         }
-        if (cost != null) {
-            // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
-            Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
-            CostLine(cost, fg, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp))
-        }
+        TabCardCostFooter(tab.id, locked, costState, maxMahState, costLocale, fg)
     }
+}
+
+/** Narrowly scoped badge overlay so per-tab adblock/throttle updates only recompose this badge text. */
+@Composable
+private fun TabCardBadges(
+    tab: Tab,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    blockedCount: (Tab) -> Int,
+    bg: androidx.compose.ui.graphics.Color,
+    fg: androidx.compose.ui.graphics.Color,
+    modifier: Modifier,
+) {
+    val blocked by remember(tab, blockedCount) { derivedStateOf { blockedCount(tab) } }
+    val slowed by remember(tab.id, locked, costState) {
+        derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
+    }
+    val badges = TabList.badges(tab, slowed, blocked)
+    if (badges.isNotEmpty()) {
+        Text(
+            tabBadgeText(badges, blocked), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+            maxLines = 2, modifier = modifier.padding(6.dp).background(fg).padding(horizontal = 5.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** Narrowly scoped cost footer so 2 s cost refreshes only recompose cards whose displayed cost changed. */
+@Composable
+private fun TabCardCostFooter(
+    tabId: Long,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
+    fg: androidx.compose.ui.graphics.Color,
+) {
+    val cost by remember(tabId, locked, costState, maxMahState, locale) {
+        derivedStateOf { if (locked) null else cardCost(tabId, costState.value, maxMahState.value, locale) }
+    }
+    val shown = cost ?: return
+    // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
+    Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
+    CostLine(shown, fg, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp))
 }
 
 /** Shown in the split view: the tab's pane (the focused one is filled). */

@@ -8,6 +8,7 @@ package com.voluene.monobrowser.adblock
  */
 object CosmeticScript {
     const val BRIDGE_NAME = "MonoAdblock"
+    const val GENERIC_BRIDGE = "__monoAdblockMsg"
 
     /** JS string literal (double-quoted) safe to embed in a script, including inside HTML. */
     fun jsString(s: String): String {
@@ -75,7 +76,7 @@ object CosmeticScript {
     }
     if (js) {
       try { (0, eval)('(function(){try{\n' + js + '\n}catch(e){}})();'); }
-      catch (e) { if (window === window.top && b.scriptletsRefused) b.scriptletsRefused(); }
+      catch (e) { if (window === window.top && b.scriptletsRefused) b.scriptletsRefused(href); }
     }
     var hasAdopted = !!(window.CSSStyleSheet && document.adoptedStyleSheets !== undefined);
     var sheet = null, genSheet = null, fallback = null;
@@ -121,48 +122,110 @@ object CosmeticScript {
     if (genericHide) return;
     var seenC = Object.create(null), seenI = Object.create(null);
     var hasSet = typeof Set === 'function';
-    var pendingSub = hasSet ? new Set() : [], pendingAttr = hasSet ? new Set() : [], timer = 0;
-    function schedule() { if (!timer) timer = setTimeout(flush, 250); }
+    var pendingSub = hasSet ? new Set() : [], pendingAttr = hasSet ? new Set() : [], pendingChunks = [];
+    var timer = 0, idle = 0, firstFlush = true;
+    var gm = window.$GENERIC_BRIDGE;
+    var hasGm = !!(gm && typeof gm.postMessage === 'function');
+    if (hasGm) {
+      try { gm.onmessage = function (e) { if (e && e.data) applyGeneric(e.data); }; } catch (e) { hasGm = false; }
+    }
+    function runIdle() {
+      timer = 0;
+      if (!firstFlush && window.requestIdleCallback) {
+        idle = window.requestIdleCallback(flush, { timeout: 300 });
+      } else {
+        flush();
+      }
+    }
+    function schedule(fast) {
+      if (timer || idle) return;
+      if (fast) {
+        if (window.requestIdleCallback) idle = window.requestIdleCallback(flush, { timeout: 150 });
+        else timer = setTimeout(flush, 50);
+      } else {
+        timer = setTimeout(runIdle, firstFlush ? 250 : 350);
+      }
+    }
     function queueSub(n) {
       if (!n || n.nodeType !== 1) return;
       if (hasSet) pendingSub.add(n); else pendingSub.push(n);
-      schedule();
+      schedule(false);
     }
     function queueAttr(n) {
       if (!n || n.nodeType !== 1) return;
       if (hasSet) pendingAttr.add(n); else pendingAttr.push(n);
-      schedule();
+      schedule(false);
     }
+    var MAX_NODES = 2000;
     function flush() {
       timer = 0;
-      var subs = pendingSub, attrs = pendingAttr;
-      pendingSub = hasSet ? new Set() : [];
-      pendingAttr = hasSet ? new Set() : [];
-      var cs = [], is = [];
+      idle = 0;
+      firstFlush = false;
+      var cs = [], is = [], visited = 0, more = false;
       function visit(el) {
+        visited++;
         var id = el.id;
         if (id && !seenI[id]) { seenI[id] = 1; is.push(id); }
         var cl = el.classList;
-        if (cl) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (!seenC[c]) { seenC[c] = 1; cs.push(c); } }
+        if (cl && cl.length) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (!seenC[c]) { seenC[c] = 1; cs.push(c); } }
       }
-      if (hasSet) {
-        attrs.forEach(function (el) { if (!subs.has(el)) visit(el); });
-        subs.forEach(function (n) {
-          for (var p = n.parentNode; p; p = p.parentNode) { if (subs.has(p)) return; }
-          visit(n);
-          var all = n.querySelectorAll ? n.querySelectorAll('[class],[id]') : [];
-          for (var j = 0; j < all.length; j++) visit(all[j]);
-        });
-      } else {
-        for (var a = 0; a < attrs.length; a++) visit(attrs[a]);
-        for (var k = 0; k < subs.length; k++) {
-          var n = subs[k];
-          visit(n);
-          var all = n.querySelectorAll ? n.querySelectorAll('[class],[id]') : [];
-          for (var j = 0; j < all.length; j++) visit(all[j]);
+      if (pendingChunks.length) {
+        var nextChunks = [];
+        for (var c = 0; c < pendingChunks.length; c++) {
+          var pair = pendingChunks[c], list = pair[0], idx = pair[1];
+          if (visited >= MAX_NODES) { nextChunks.push(pair); more = true; continue; }
+          for (; idx < list.length; idx++) {
+            if (visited >= MAX_NODES) { nextChunks.push([list, idx]); more = true; break; }
+            if (list[idx].isConnected) visit(list[idx]);
+          }
         }
+        pendingChunks = nextChunks;
       }
-      if (cs.length || is.length) applyGeneric(b.genericCss(href, cs.join('\n'), is.join('\n')));
+      if (visited < MAX_NODES) {
+        var subs = pendingSub, attrs = pendingAttr;
+        pendingSub = hasSet ? new Set() : [];
+        pendingAttr = hasSet ? new Set() : [];
+        if (hasSet) {
+          attrs.forEach(function (el) {
+            if (visited >= MAX_NODES) { pendingAttr.add(el); more = true; return; }
+            if (el.isConnected && !subs.has(el)) visit(el);
+          });
+          subs.forEach(function (n) {
+            if (visited >= MAX_NODES) { pendingSub.add(n); more = true; return; }
+            if (!n.isConnected) return;
+            for (var p = n.parentNode; p; p = p.parentNode) { if (subs.has(p)) return; }
+            visit(n);
+            if (n.firstElementChild && n.querySelectorAll) {
+              var all = n.querySelectorAll('[class],[id]');
+              for (var j = 0; j < all.length; j++) {
+                if (visited >= MAX_NODES) { pendingChunks.push([all, j]); more = true; break; }
+                visit(all[j]);
+              }
+            }
+          });
+        } else {
+          for (var a = 0; a < attrs.length; a++) {
+            var el = attrs[a];
+            if (el.isConnected) visit(el);
+          }
+          for (var k = 0; k < subs.length; k++) {
+            var n = subs[k];
+            if (!n.isConnected) continue;
+            visit(n);
+            if (n.firstElementChild && n.querySelectorAll) {
+              var all = n.querySelectorAll('[class],[id]');
+              for (var j = 0; j < all.length; j++) visit(all[j]);
+            }
+          }
+        }
+      } else if ((hasSet ? pendingSub.size + pendingAttr.size : pendingSub.length + pendingAttr.length) > 0) {
+        more = true;
+      }
+      if (more) schedule(true);
+      if (cs.length || is.length) {
+        if (hasGm) gm.postMessage(href + '\u0000' + cs.join('\n') + '\u0000' + is.join('\n'));
+        else applyGeneric(b.genericCss(href, cs.join('\n'), is.join('\n')));
+      }
     }
     function start() {
       var root = document.documentElement;

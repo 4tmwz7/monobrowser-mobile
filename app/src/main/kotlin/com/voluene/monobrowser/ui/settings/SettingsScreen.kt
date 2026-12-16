@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -374,22 +376,31 @@ private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) ->
             query, onQuery, stringResource(R.string.settings_search),
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            if (query.isBlank()) {
+        if (query.isBlank()) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 SettingsStructure.categories.forEach { category ->
                     CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category), selected = category == selected) { open(category) }
                 }
-            } else {
-                val words = remember(query) { foldWords(query) }
-                androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query, LocalSettingsQueryWords provides words) {
-                    SettingsStructure.categories.forEach { category ->
-                        val title = categoryTitle(category)
-                        val summary = categorySummary(category)
-                        if (settingMatchesWords(words, title, null)) CategoryRow(title, summary, categoryIcon(category)) { open(category) }
+            }
+        } else {
+            val words = remember(query) { foldWords(query) }
+            val allItems = remember {
+                SettingsStructure.categories.flatMap { cat -> SettingsStructure.items(cat).map { cat to it } }
+            }
+            val categoryTitles = SettingsStructure.categories.associateWith { categoryTitle(it) }
+            val matchingCategories = remember(words, categoryTitles) {
+                SettingsStructure.categories.filter { settingMatchesWords(words, categoryTitles.getValue(it), null) }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides query, LocalSettingsQueryWords provides words) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+                    items(matchingCategories, key = { "cat:${it.name}" }) { category ->
+                        Column {
+                            CategoryRow(categoryTitles.getValue(category), categorySummary(category), categoryIcon(category)) { open(category) }
+                        }
                     }
-                    SettingsStructure.categories.forEach { category ->
-                        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsCategoryLabel provides categoryTitle(category)) {
-                            SettingsStructure.items(category).forEach { SettingItem(it, env) }
+                    items(allItems, key = { (cat, item) -> "item:${cat.name}:${item.name}" }) { (category, item) ->
+                        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsCategoryLabel provides categoryTitles.getValue(category)) {
+                            Column { SettingItem(item, env) }
                         }
                     }
                 }

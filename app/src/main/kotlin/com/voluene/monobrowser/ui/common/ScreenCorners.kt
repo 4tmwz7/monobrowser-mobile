@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.annotation.VisibleForTesting
 import android.view.RoundedCorner
 import android.view.View
+import android.view.WindowInsets as AndroidWindowInsets
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.runtime.Composable
@@ -95,14 +96,18 @@ object ConcentricCorners {
         testCorners?.let { return it(view.rootView.width, view.rootView.height) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyList()
         val insets = view.rootWindowInsets ?: return emptyList()
-        return listOf(
-            RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT,
-            RoundedCorner.POSITION_BOTTOM_RIGHT, RoundedCorner.POSITION_BOTTOM_LEFT,
-        ).map { position ->
-            insets.getRoundedCorner(position)?.takeIf { it.radius > 0 }
-                ?.let { DisplayCorner(it.center.x.toFloat(), it.center.y.toFloat(), it.radius.toFloat()) }
-        }
+        val result = ArrayList<DisplayCorner?>(4)
+        result.add(cornerAt(insets, RoundedCorner.POSITION_TOP_LEFT))
+        result.add(cornerAt(insets, RoundedCorner.POSITION_TOP_RIGHT))
+        result.add(cornerAt(insets, RoundedCorner.POSITION_BOTTOM_RIGHT))
+        result.add(cornerAt(insets, RoundedCorner.POSITION_BOTTOM_LEFT))
+        return result
     }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun cornerAt(insets: AndroidWindowInsets, position: Int): DisplayCorner? =
+        insets.getRoundedCorner(position)?.takeIf { it.radius > 0 }
+            ?.let { DisplayCorner(it.center.x.toFloat(), it.center.y.toFloat(), it.radius.toFloat()) }
 }
 
 /** A shape that follows the screen's rounded corners wherever the element touches them (see [ConcentricCorners]). */
@@ -124,15 +129,27 @@ class ScreenAwareShape internal constructor(private val view: View, frozen: () -
      */
     internal var floorPx: Float = 0f
 
+    private var cachedRadii: CornerRadii? = null
+    private var cachedFloor: Float = Float.NaN
+    private var cachedShape: Shape = RectangleShape
+    private var lastBounds: Rect? = null
+    private var lastInsets: AndroidWindowInsets? = null
+
     /** Square unless a corner reaches into a rounded screen corner (or the "Rounded corners" setting is on). */
     val shape: Shape
-        get() = radii.let {
+        get() {
+            val r = radii
             val floor = floorPx
-            if (it.isSquare && floor <= 0f) RectangleShape
-            else AbsoluteRoundedCornerShape(
-                CornerSize(maxOf(it.topLeft, floor)), CornerSize(maxOf(it.topRight, floor)),
-                CornerSize(maxOf(it.bottomRight, floor)), CornerSize(maxOf(it.bottomLeft, floor)),
-            )
+            if (r != cachedRadii || floor != cachedFloor) {
+                cachedRadii = r
+                cachedFloor = floor
+                cachedShape = if (r.isSquare && floor <= 0f) RectangleShape
+                else AbsoluteRoundedCornerShape(
+                    CornerSize(maxOf(r.topLeft, floor)), CornerSize(maxOf(r.topRight, floor)),
+                    CornerSize(maxOf(r.bottomRight, floor)), CornerSize(maxOf(r.bottomLeft, floor)),
+                )
+            }
+            return cachedShape
         }
 
     /** Put it before the background/border/clip that use [shape]. */
@@ -142,6 +159,10 @@ class ScreenAwareShape internal constructor(private val view: View, frozen: () -
         if (isFrozen()) return@onGloballyPositioned
         val bounds = coordinates.boundsInWindow()
         if (inMotion(bounds, coordinates.size)) return@onGloballyPositioned
+        val insets = view.rootWindowInsets
+        if (ConcentricCorners.testCorners == null && bounds == lastBounds && insets === lastInsets) return@onGloballyPositioned
+        lastBounds = bounds
+        lastInsets = insets
         val next = ConcentricCorners.radii(bounds, ConcentricCorners.displayCorners(view))
         if (next != radii) radii = next
     }
@@ -169,8 +190,18 @@ fun Modifier.cornerSafeHorizontalPadding(
             if (frozen()) return@onGloballyPositioned
             val rect = coordinates.boundsInWindow()
             if (inMotion(rect, coordinates.size)) return@onGloballyPositioned
+            val insets = view.rootWindowInsets
+            val marginPx = with(density) { margin.toPx() }
+            if (ConcentricCorners.testCorners == null && rect == shared.lastRect && insets === shared.lastInsets &&
+                fromBottom == shared.lastFromBottom && sampleFraction == shared.lastSampleFraction && marginPx == shared.lastMarginPx
+            ) return@onGloballyPositioned
+            shared.lastRect = rect
+            shared.lastInsets = insets
+            shared.lastFromBottom = fromBottom
+            shared.lastSampleFraction = sampleFraction
+            shared.lastMarginPx = marginPx
             val y = if (fromBottom) rect.bottom - rect.height * sampleFraction else rect.top + rect.height * sampleFraction
-            val next = ConcentricCorners.horizontalInsets(rect, ConcentricCorners.displayCorners(view), y, fromBottom, with(density) { margin.toPx() })
+            val next = ConcentricCorners.horizontalInsets(rect, ConcentricCorners.displayCorners(view), y, fromBottom, marginPx)
             if (next.first != shared.start) shared.start = next.first
             if (next.second != shared.end) shared.end = next.second
         }
@@ -182,6 +213,11 @@ fun Modifier.cornerSafeHorizontalPadding(
 class CornerInsets {
     var start by mutableStateOf(0f)
     var end by mutableStateOf(0f)
+    internal var lastRect: Rect? = null
+    internal var lastInsets: AndroidWindowInsets? = null
+    internal var lastFromBottom: Boolean = false
+    internal var lastSampleFraction: Float = Float.NaN
+    internal var lastMarginPx: Float = Float.NaN
 }
 
 /** The padding of [cornerSafeHorizontalPadding] without measuring: a copy of an element (e.g. the neighbour's bar) that sits where [shared]'s owner will. */

@@ -51,16 +51,22 @@ private const val REFRESH_MS = 2_000L
 
 /** The costs of the tabs, refreshed while the caller is composed (a tab switcher or the cost screen is open). */
 @Composable
-fun rememberCostSnapshot(manager: TabManager, enabled: Boolean = true): CostSnapshot {
-    val state: State<CostSnapshot> = produceState(CostSnapshot(), manager, enabled) {
+fun rememberCostSnapshot(manager: TabManager, enabled: Boolean = true): CostSnapshot =
+    rememberCostSnapshotState(manager, enabled).value
+
+/**
+ * State holder for the tabs' costs: callers that pass the [State] down to leaf composables (badge / cost line)
+ * avoid recomposing the whole switcher or sidebar every [REFRESH_MS].
+ */
+@Composable
+fun rememberCostSnapshotState(manager: TabManager, enabled: Boolean = true): State<CostSnapshot> =
+    produceState(CostSnapshot(), manager, enabled) {
         if (!enabled) { value = CostSnapshot(); return@produceState }
         while (true) {
             value = withContext(Dispatchers.Default) { manager.costSnapshot() }
             delay(REFRESH_MS)
         }
     }
-    return state.value
-}
 
 @Composable
 private fun currentLocale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
