@@ -92,6 +92,7 @@ import com.voluene.monobrowser.ui.palette.PaletteScreen
 import com.voluene.monobrowser.ui.palette.PaletteTab
 import com.voluene.monobrowser.ui.settings.SettingsScreen
 import com.voluene.monobrowser.settings.MenuId
+import com.voluene.monobrowser.settings.DataSaver
 import com.voluene.monobrowser.settings.MenuLayout
 import com.voluene.monobrowser.ui.tabs.TabSwitcher
 import com.voluene.monobrowser.ui.tabs.StripPlacement
@@ -160,7 +161,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.zIndex
 
-private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, StartPicker, Cost, Archive;
+private enum class Overlay { None, Tabs, Menu, History, Downloads, Settings, Bookmarks, Palette, Notes, Reader, ReadingList, SavedCopy, StartPicker, Cost, Archive;
 
     /** Belongs to the active tab (closes with a private tab's UI, see PrivateLock.dismissPrivateScoped); a saved (offline) article does not. */
     fun tabScoped(readerOffline: Boolean): Boolean = this == Menu || this == Palette || (this == Reader && !readerOffline)
@@ -283,6 +284,8 @@ fun BrowserScreen(manager: TabManager) {
     var readerArticle by remember { mutableStateOf<ReaderArticle?>(null) }
     /** The reader shows a saved copy (offline) rather than the current page. */
     var readerOffline by remember { mutableStateOf(false) }
+    /** The list entry whose saved copy is shown. */
+    var savedCopy by remember { mutableStateOf<com.voluene.monobrowser.reader.SavedArticleInfo?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var textSizeOpen by remember { mutableStateOf(false) }
     var addressMenuOpen by remember { mutableStateOf(false) }
@@ -471,7 +474,8 @@ fun BrowserScreen(manager: TabManager) {
         }
     }
 
-    fun openSaved(item: com.voluene.monobrowser.reader.SavedArticleInfo) {
+    /** A saved entry's text in reader view (works offline). */
+    fun openSavedText(item: com.voluene.monobrowser.reader.SavedArticleInfo) {
         scope.launch {
             val article = withContext(Dispatchers.IO) { manager.readingList.load(item.id) }
             if (article != null) {
@@ -479,6 +483,20 @@ fun BrowserScreen(manager: TabManager) {
                 readerOffline = true
                 overlay = Overlay.Reader
             }
+        }
+    }
+
+    fun openLive(url: String) {
+        overlay = Overlay.None
+        manager.navigate(tab.id, url)
+    }
+
+    /** The saved copy when there is one, else the reader text; an entry with neither (synced from another device) loads. */
+    fun openSaved(item: com.voluene.monobrowser.reader.SavedArticleInfo) {
+        when {
+            item.hasCopy -> { savedCopy = item; overlay = Overlay.SavedCopy }
+            item.hasText -> openSavedText(item)
+            else -> openLive(item.url)
         }
     }
 
@@ -550,8 +568,8 @@ fun BrowserScreen(manager: TabManager) {
                     openNote(request.id.takeIf { exists })
                 }
                 is com.voluene.monobrowser.browser.IncomingRequest.OpenArticle -> {
-                    val article = withContext(Dispatchers.IO) { manager.readingList.load(request.id) }
-                    if (article != null) { readerArticle = article; readerOffline = true; overlay = Overlay.Reader } else overlay = Overlay.ReadingList
+                    val item = withContext(Dispatchers.IO) { manager.readingList.info(request.id) }
+                    if (item != null) openSaved(item) else overlay = Overlay.ReadingList
                 }
                 is com.voluene.monobrowser.browser.IncomingRequest.OpenScreen -> when (request.page) {
                     InternalPage.NOTES -> openNotes(newNote = false)
@@ -605,6 +623,9 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.FIND to MenuTile(R.string.menu_find, Icons.Filled.Search, enabled = isWeb) { manager.openFind() },
             MenuId.DOWNLOADS to MenuTile(R.string.menu_downloads, MenuIcons.Download) { overlay = Overlay.Downloads },
             MenuId.READER to MenuTile(R.string.menu_reader, MenuIcons.Article, enabled = isWeb && !tab.isLoading) { openReader() },
+            MenuId.SAVE_OFFLINE to MenuTile(R.string.offline_save_short, MenuIcons.Offline, enabled = isWeb && !tab.isPrivate && !tab.isLoading) {
+                manager.saveOffline(tab.id) { overlay = Overlay.ReadingList }
+            },
             MenuId.REOPEN_CLOSED to MenuTile(R.string.menu_reopen_short, MenuIcons.Restore, enabled = recentlyClosed.value.isNotEmpty()) { manager.reopenClosedTab() },
             MenuId.NOTES to MenuTile(R.string.menu_notes, Icons.Filled.Edit) { openNotes(newNote = false) },
             MenuId.NOTE_ADD to MenuTile(R.string.menu_note_add_short, Icons.Filled.List, enabled = isWeb && !tab.isPrivate) { manager.addPageToNote(tab.id) },
@@ -628,12 +649,17 @@ fun BrowserScreen(manager: TabManager) {
             all[id]?.copy(id = id, size = MenuLayout.size(settings.menuTileSizes, id), hidden = id in hidden)
         }
     }
+    val dataSaverActive by manager.dataSaverActive.collectAsState()
+    val dataSaverAllowed by manager.dataSaverAllowed.collectAsState()
     val menuInfo: @Composable () -> List<MenuInfo> = { buildList {
         when {
             !isWeb -> Unit
             !settings.adblockEnabled -> add(MenuInfo(stringResource(R.string.menu_adblock_header_off)))
             siteExcepted -> add(MenuInfo(stringResource(R.string.menu_adblock_header_site_off), stringResource(R.string.menu_adblock_toggle_on)) { manager.toggleAdblockForSite(tab.id) })
             else -> add(MenuInfo(stringResource(R.string.menu_adblock_header, blockedCounts.value[tab.id] ?: 0), stringResource(R.string.menu_adblock_toggle_off)) { manager.toggleAdblockForSite(tab.id) })
+        }
+        if (isWeb && DataSaver.blocksImages(dataSaverActive, dataSaverAllowed[tab.id], DataSaver.site(siteHost))) {
+            add(MenuInfo(stringResource(R.string.datasaver_menu_info), stringResource(R.string.datasaver_load_images)) { manager.loadImages(tab.id) })
         }
     } }
 
@@ -1981,10 +2007,29 @@ fun BrowserScreen(manager: TabManager) {
             }
             Overlay.ReadingList -> com.voluene.monobrowser.ui.reader.ReadingListScreen(
                 items = readingItems.value,
-                onOpen = ::openSaved,
-                onRemove = { manager.readingList.remove(it.url) },
+                actions = com.voluene.monobrowser.ui.reader.SavedPageActions(
+                    open = ::openSaved,
+                    openReader = ::openSavedText,
+                    openLive = { openLive(it.url) },
+                    saveCopy = {
+                        overlay = Overlay.None // the page loads in a new tab, on screen
+                        manager.saveEntryOffline(it.url) { overlay = Overlay.ReadingList }
+                    },
+                    deleteCopy = { manager.readingList.removeCopy(it.url) },
+                    remove = { manager.readingList.remove(it.url) },
+                ),
                 onClose = { overlay = Overlay.None },
             )
+            Overlay.SavedCopy -> savedCopy?.let { item ->
+                val file = remember(item.id) { manager.readingList.copyFile(item.id) }
+                if (file != null) {
+                    com.voluene.monobrowser.ui.reader.SavedCopyScreen(
+                        item = item, file = file, textZoom = settings.textZoom,
+                        onOpenLive = ::openLive,
+                        onClose = { overlay = Overlay.None },
+                    )
+                }
+            }
             Overlay.Palette -> {
                 // The focused tab as the manager has it now (a pane's address field focuses its pane in the same moment).
                 val initial = remember {

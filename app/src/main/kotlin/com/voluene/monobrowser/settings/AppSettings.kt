@@ -221,6 +221,8 @@ data class AppSettings(
     val desktopSites: List<String> = emptyList(),
     /** Tabs not opened for this many days are archived (one of [ARCHIVE_TAB_DAYS]; 0 = never). */
     val archiveTabsAfterDays: Int = 0,
+    /** Data saver: pages without images, video only after a tap (see [DataSaver]). Older settings read as off. */
+    val dataSaver: DataSaverMode = DataSaverMode.OFF,
 ) {
     /** Template (`{query}`) used by the address bar for text that is not a URL. */
     val searchTemplate: String

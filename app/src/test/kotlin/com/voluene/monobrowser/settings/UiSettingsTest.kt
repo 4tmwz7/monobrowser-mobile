@@ -58,7 +58,7 @@ class UiSettingsTest {
     }
 
     @Test fun removeElementIsLastAndAnOldStoredOrderAppendsIt() {
-        assertEquals(MenuId.REMOVE_ELEMENT, MenuId.entries.last())
+        assertEquals(MenuId.SAVE_OFFLINE, MenuId.entries.last())
         val old = MenuLayout.order(MenuId.entries.filter { it != MenuId.REMOVE_ELEMENT }.map { it.name })
         assertEquals(MenuId.REMOVE_ELEMENT, old.last())
         assertEquals(MenuId.entries.size, old.size)

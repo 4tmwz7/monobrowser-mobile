@@ -128,6 +128,70 @@ internal class ReadingController(
         }
     }
 
+    /**
+     * "Save for offline": writes the tab's page as a web archive and attaches it to its reading list entry ([entryUrl],
+     * else the page's own), adding the entry when there is none. Never for a private tab, an error page or a file.
+     */
+    fun saveOffline(tabId: Long, entryUrl: String? = null, onShowList: () -> Unit) {
+        val tab = core.tab(tabId) ?: return
+        if (tab.isPrivate) return
+        val webView = core.webViews[tabId]
+        val pageUrl = tab.url
+        if (webView == null || !UrlUtils.isHttpUrl(pageUrl) || tabId in core.errorUrls) return core.toast(R.string.offline_failed)
+        webView.evaluateJavascript(Reader.SCRIPT) { raw ->
+            // The page moved on while it was read: what would be written is not the page that was asked for.
+            if (core.webViews[tabId] !== webView || core.tab(tabId)?.url != pageUrl) return@evaluateJavascript core.toast(R.string.offline_failed)
+            val article = Reader.parse(raw)
+            val url = entryUrl ?: article?.url?.takeIf(UrlUtils::isHttpUrl) ?: pageUrl
+            val entry = article?.copy(url = url) ?: ReaderArticle(
+                title = tab.title.ifBlank { UrlUtils.shortUrlLabel(url) }, site = HostUtils.hostOfUrl(url).orEmpty().removePrefix("www."),
+                byline = "", url = url, blocks = emptyList(),
+            )
+            val part = readingList.newCopyFile(url) ?: return@evaluateJavascript core.toast(R.string.offline_failed)
+            webView.saveWebArchive(part.absolutePath, false) { written ->
+                core.scope.launch {
+                    if (written != null && readingList.commitCopy(entry, part)) {
+                        core.showMessage(core.str(R.string.offline_saved), core.str(R.string.message_view), onShowList)
+                    } else {
+                        part.delete()
+                        core.toast(R.string.offline_failed)
+                    }
+                }
+            }
+        }
+    }
+
+    /** A tab opened to save a list entry's page: tab id -> the entry and what "View" does. */
+    private class PendingCopy(val entryUrl: String, val onShowList: () -> Unit)
+    private val pendingCopies = HashMap<Long, PendingCopy>()
+
+    /** Saves [entryUrl]'s page from [tabId], which is loading it, once it has loaded. */
+    fun saveOfflineWhenLoaded(tabId: Long, entryUrl: String, onShowList: () -> Unit) {
+        pendingCopies[tabId] = PendingCopy(entryUrl, onShowList)
+    }
+
+    /** The user took the tab somewhere else, or the load failed: nothing is saved from it. */
+    fun cancelPendingCopy(tabId: Long) {
+        pendingCopies.remove(tabId)
+    }
+
+    fun onPageFinished(tabId: Long, url: String) {
+        val pending = pendingCopies[tabId] ?: return
+        if (tabId in core.errorUrls) return cancelPendingCopy(tabId)
+        if (!UrlUtils.isHttpUrl(url)) return
+        // A moment for late content; a redirect in between is followed by its own "finished", which starts over.
+        core.mainHandler.postDelayed({
+            val tab = core.tab(tabId)
+            if (pendingCopies[tabId] !== pending || tab == null || tab.url != url || tab.isLoading) return@postDelayed
+            pendingCopies.remove(tabId)
+            // Redirected to another site (a login wall): not the entry's page.
+            if (site(url) != site(pending.entryUrl)) core.toast(R.string.offline_failed)
+            else saveOffline(tabId, pending.entryUrl, pending.onShowList)
+        }, COPY_SETTLE_MS)
+    }
+
+    private fun site(url: String): String = HostUtils.hostOfUrl(url).orEmpty().removePrefix("www.").removePrefix("m.")
+
     /** Opens the page through Google Translate, into the phone's language. */
     fun translatePage(tabId: Long) {
         val tab = core.tab(tabId) ?: return
@@ -160,5 +224,9 @@ internal class ReadingController(
             core.toast(R.string.notes_page_added, title)
         }
         return true
+    }
+
+    private companion object {
+        const val COPY_SETTLE_MS = 1_500L
     }
 }

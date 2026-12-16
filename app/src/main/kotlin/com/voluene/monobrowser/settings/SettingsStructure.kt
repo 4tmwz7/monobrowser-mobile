@@ -7,7 +7,7 @@ enum class SettingsCategory { GENERAL, APPEARANCE, BAR_GESTURES, ADBLOCK, PRIVAC
 enum class SettingsGroup { BASIC, PROTECTION, BROWSING, MORE }
 
 /** The headings inside a category page. */
-enum class SettingsSection { SEARCH, STARTUP, TABS, NEW_TAB, BAR, GESTURES, FILTER_LISTS, WEBSITES, DATA, ISOLATION, DISPLAY, READER, LINKS, VIDEO, SCRIPTS }
+enum class SettingsSection { SEARCH, STARTUP, TABS, NEW_TAB, BAR, GESTURES, FILTER_LISTS, WEBSITES, DATA, ISOLATION, DISPLAY, READER, LINKS, VIDEO, DATA_SAVING, SCRIPTS }
 
 /**
  * Every row (or small, inseparable group of rows) of the Settings screen. The screen draws a category's rows by
@@ -44,7 +44,7 @@ enum class SettingsItem {
 
     // Pages
     PAGE_THEME, DARKEN_PAGES, SITE_THEMES, TEXT_SIZE, SITE_ZOOM, READER_FONT, READER_SERIF, LINK_LONG_PRESS, PIP, PIP_PAGE, HDR_VIDEO,
-    USERSCRIPTS,
+    DATA_SAVER, USERSCRIPTS,
 
     // Performance
     PAGE_COST, PAGE_COST_MEASURE, THROTTLE_BACKGROUND, PAGE_COST_RESET,
@@ -125,6 +125,7 @@ object SettingsStructure {
             block(SettingsSection.READER, SettingsItem.READER_FONT, SettingsItem.READER_SERIF),
             block(SettingsSection.LINKS, SettingsItem.LINK_LONG_PRESS),
             block(SettingsSection.VIDEO, SettingsItem.PIP, SettingsItem.PIP_PAGE, SettingsItem.HDR_VIDEO),
+            block(SettingsSection.DATA_SAVING, SettingsItem.DATA_SAVER),
             block(SettingsSection.SCRIPTS, SettingsItem.USERSCRIPTS),
         ),
         SettingsCategory.PERFORMANCE to listOf(

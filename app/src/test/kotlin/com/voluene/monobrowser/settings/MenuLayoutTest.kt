@@ -27,7 +27,7 @@ class MenuLayoutTest {
         val legacy = MenuId.entries.map { it.name }
         assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy))
         // An older version's stored default that lacks later entries is still "the default".
-        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy.filter { it != MenuId.REMOVE_ELEMENT.name && it != MenuId.EXIT.name }))
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy.filter { it != MenuId.SAVE_OFFLINE.name && it != MenuId.REMOVE_ELEMENT.name && it != MenuId.EXIT.name }))
         // A real reordering is kept.
         val custom = listOf(MenuId.SHARE.name) + legacy.filter { it != MenuId.SHARE.name }
         assertEquals(custom, MenuLayout.sanitizeOrder(custom))

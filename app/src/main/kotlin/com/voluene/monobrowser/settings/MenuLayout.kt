@@ -46,7 +46,9 @@ enum class MenuId {
      * Element picker: tap an element of the page to hide it for good (saved as a cosmetic rule `host##selector` in the
      * personal ad-block rules). The menu skips an entry that has no action, so this one only shows once the picker exists.
      */
-    REMOVE_ELEMENT;
+    REMOVE_ELEMENT,
+    /** Keeps the page for offline use: a web archive on its reading list entry. */
+    SAVE_OFFLINE;
 
     /** Settings cannot be hidden (it is the way back to this configuration). */
     val mandatory: Boolean get() = this == SETTINGS
@@ -66,7 +68,7 @@ object MenuLayout {
     val DEFAULT_ORDER: List<MenuId> = listOf(
         MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS,
         MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.PICTURE_IN_PICTURE, MenuId.SHARE,
-        MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER,
+        MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER, MenuId.SAVE_OFFLINE,
         MenuId.READ_ALOUD, MenuId.AI_SUMMARIZE, MenuId.PAGE_THEME, MenuId.DESKTOP_SITE,
         MenuId.NOTES, MenuId.NOTE_ADD, MenuId.HIGHLIGHTS, MenuId.DEVICES,
         MenuId.SPLIT_VIEW, MenuId.SWAP_PANES, MenuId.REMOVE_ELEMENT, MenuId.EXIT,

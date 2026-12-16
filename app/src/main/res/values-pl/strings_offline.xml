@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_save">Zapisz offline</string>
+    <string name="offline_save_short">Zapisz offline</string>
+    <string name="offline_update">Zaktualizuj zapisaną kopię</string>
+    <string name="offline_saved">Zapisano stronę offline</string>
+    <string name="offline_failed">Nie udało się zapisać strony offline</string>
+    <string name="offline_delete_copy">Usuń zapisaną kopię</string>
+    <string name="offline_open_reader">Otwórz w trybie czytania</string>
+    <string name="offline_load_live">Wczytaj wersję z sieci</string>
+    <string name="offline_banner">Zapisana kopia z %1$s</string>
+    <string name="offline_copy_size">Zapisana kopia %1$s</string>
+    <string name="offline_total_size">Zapisane kopie zajmują %1$s</string>
+    <string name="offline_item_options">Opcje strony</string>
+    <string name="settings_section_data_saving">Dane</string>
+    <string name="datasaver_title">Oszczędzanie danych</string>
+    <string name="datasaver_value">%1$s · bez obrazów, wideo po dotknięciu</string>
+    <string name="datasaver_off">Wyłączone</string>
+    <string name="datasaver_mobile">Przy danych komórkowych</string>
+    <string name="datasaver_always">Zawsze</string>
+    <string name="datasaver_menu_info">Oszczędzanie danych: obrazy wstrzymane</string>
+    <string name="datasaver_load_images">Wczytaj obrazy</string>
+</resources>
