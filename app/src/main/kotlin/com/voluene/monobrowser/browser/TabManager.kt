@@ -234,6 +234,27 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** The decision per tab, so switching tabs does not resize the page twice. */
     private val reservedTabs = HashMap<Long, Boolean>()
 
+    private val _stripColors = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    /** Page background (ARGB) per tab, painted in that room; absent = unknown. Memory only (see [PageColor.strip]). */
+    val stripColors: StateFlow<Map<Long, Int>> = _stripColors.asStateFlow()
+
+    /** Reads the colour of the tab's page for the strip beside the floating bar. */
+    fun samplePageStrip(tabId: Long = _activeTabId.value) {
+        if (!floatingBar) return
+        val webView = webViews[tabId] ?: return
+        val tab = tab(tabId) ?: return
+        val dark = appearance.isPageDark(tab.isPrivate, errorUrls[tabId] ?: tab.url)
+        val darkening = dark && settingsFile.value.darkenPages && WebViewSupport.has(WebViewFeature.ALGORITHMIC_DARKENING)
+        val canvas = if (dark) PageAppearance.PAGE_BACKGROUND_DARK else PageAppearance.PAGE_BACKGROUND_LIGHT
+        runCatching {
+            webView.evaluateJavascript(PageColor.STRIP_SCRIPT) { raw ->
+                if (webViews[tabId] !== webView) return@evaluateJavascript
+                val colour = PageColor.strip(raw, canvas, darkening)
+                _stripColors.update { if (colour == null) it - tabId else it + (tabId to colour) }
+            }
+        }
+    }
+
     val tabs: StateFlow<List<Tab>> = core.tabs.asStateFlow()
     val activeTabId: StateFlow<Long> = core.activeTabId.asStateFlow()
     val workspaces: StateFlow<List<Workspace>> = core.workspaces.asStateFlow()
@@ -1018,6 +1039,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.forgetTab(id)
         pageCost.forgetTab(id)
         handoffControl.forgetTab(id)
+        _stripColors.update { it - id }
     }
 
     private fun activate(id: Long) {
@@ -1761,6 +1783,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (_blocked.value.containsKey(tabId)) _blocked.update { it - tabId }
         media.clearTab(tabId) // a new page: the old one's media is gone
         zoomControl.onPageStarted(tabId, url)
+        dropPageEndReserve(tabId) // a new document: it starts at its top, however far down the old one was
+        _stripColors.update { it - tabId }
         val bypassed = loadGuard.onPageStarted(tabId, url)
         val keepTitle = errorUrls[tabId] == url
         _loadProgress.update { it + (tabId to 0) }
@@ -1794,6 +1818,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         historyRecorder.onPageFinished(tabId, url)
         faviconFetcher.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
+        samplePageStrip(tabId)
         releaseLocalDocument(tabId, url)
         schedulePersist()
     }
@@ -1815,6 +1840,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.onHistoryUpdated(tabId, url)
         highlightControl.onHistoryUpdated(tabId, url)
         elementPicker.onNavigated(tabId, url)
+        // A single-page app swapped its view: once it has drawn, if the strip is on screen now.
+        if (tabId == _activeTabId.value && _pageReserve.value) mainHandler.postDelayed({ samplePageStrip(tabId) }, STRIP_SPA_DELAY_MS)
     }
 
     override fun onNavState(tabId: Long, url: String?, canGoBack: Boolean, canGoForward: Boolean) {
@@ -1861,7 +1888,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _loadProgress.update { it + (tabId to progress) }
         // The tab itself only changes when it starts or stops loading.
         val loading = progress < 100
-        if (tab(tabId)?.isLoading != loading) update(tabId) { it.copy(progress = if (loading) 0 else 100) }
+        if (tab(tabId)?.isLoading != loading) {
+            update(tabId) { it.copy(progress = if (loading) 0 else 100) }
+            // A load from the start page or from a short page: the room given to what was there is not the new page's.
+            if (loading && tabId == _activeTabId.value && !floatingBarAtTop) refreshPageReserve()
+        }
     }
 
     // Blocked requests are reported from network threads, often hundreds per page: count them atomically and
@@ -1891,17 +1922,29 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // A page not laid out yet has no size to judge by.
         val page = (webView as? MonoWebView)?.takeIf { it.height > 0 } ?: return _pageReserve.value
         val distance = if (floatingBarAtTop) page.scrollY.coerceAtLeast(0) else page.distanceToEnd()
-        val next = PageEndReserve.next(_pageReserve.value, distance / density)
+        val unsettled = !floatingBarAtTop && page.scrollY <= 0 && tab(_activeTabId.value)?.isLoading == true
+        val next = PageEndReserve.next(_pageReserve.value, distance / density, unsettled)
+        if (next && !_pageReserve.value) samplePageStrip() // the strip appears: the page may have changed its colour
         _pageReserve.value = next
         reservedTabs[_activeTabId.value] = next
         return next
+    }
+
+    /** Takes back the room at the page's end (bottom bar only: with a bar at the top a new page starts at that edge). */
+    private fun dropPageEndReserve(tabId: Long) {
+        if (floatingBarAtTop) return
+        reservedTabs.remove(tabId)
+        if (tabId == _activeTabId.value) _pageReserve.value = false
     }
 
     /** Looks at the active page again (it loaded, another tab came up): a page too short to scroll never reports a scroll. */
     fun refreshPageReserve() {
         if (!floatingBar) return
         val webView = webViews[_activeTabId.value] ?: return
-        if (updatePageReserve(webView, pageDensity(webView))) showBar()
+        if (updatePageReserve(webView, pageDensity(webView))) {
+            showBar()
+            samplePageStrip()
+        }
     }
 
     /** The window's density (the page's context is the application's and does not follow the app to another display). */
@@ -2545,6 +2588,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     private companion object {
         const val TAG = BROWSER_LOG_TAG
+        const val STRIP_SPA_DELAY_MS = 600L
         const val PRIVATE_PROFILE = PRIVATE_PROFILE_NAME
         const val TOP_SITES_WINDOW_MS = 90L * 24 * 60 * 60 * 1000
         const val BLOCKED_FLUSH_MS = 250L

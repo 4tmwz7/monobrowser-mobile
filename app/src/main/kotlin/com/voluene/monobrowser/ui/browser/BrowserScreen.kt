@@ -1337,7 +1337,8 @@ fun BrowserScreen(manager: TabManager) {
     fun startBarPadding(on: Boolean): PaddingValues = if (on) startPillPadding else PaddingValues()
     // A web page is resized (once) only at the edge the bar is on, or with the keyboard up (the field just above it).
     // Read strictly in the layout phase so IME animation frames and pageReserve toggles do not recompose BrowserScreen.
-    fun Modifier.webReserve(blank: Boolean): Modifier = webReservePadding(
+    val stripColors = manager.stripColors.collectAsState()
+    fun Modifier.webReserve(blank: Boolean, tabId: Long): Modifier = webReservePadding(
         enabled = floatingBar && barVisible && !pip && !blank,
         toolbarTop = toolbarTop,
         buttonsNavigation = buttonsNavigation,
@@ -1345,6 +1346,7 @@ fun BrowserScreen(manager: TabManager) {
         ime = imeInsets,
         below = pillStaticBelow,
         nav = navInsets,
+        stripColor = { stripColors.value[tabId]?.let { Color(it) } ?: scheme.background },
     )
     // The page area's vertical insets (the same for the sheet of a new tab, so nothing jumps when it becomes the page).
     // Two fixed windowInsetsPadding slots keep status/navigation insets updating cleanly when ownsBar flips without
@@ -1390,6 +1392,11 @@ fun BrowserScreen(manager: TabManager) {
         showStart -> barBg
         PageThemes.isDark(settings.pageThemeMode, systemDark, siteOverride) -> Color.Black
         else -> Color.White
+    }
+    // Another page theme repaints the page: read its colour again for the strip beside the floating bar.
+    LaunchedEffect(pageGutter, settings.darkenPages) {
+        kotlinx.coroutines.delay(500)
+        manager.samplePageStrip()
     }
     // The status strip above a top bar: the bar's colour while the bar is there, the page's once the bar has slid away (a
     // bar-coloured band above a page of another colour looked like a stray stripe). Scoped below so backdrop updates do not recompose BrowserScreen.
@@ -1531,7 +1538,7 @@ fun BrowserScreen(manager: TabManager) {
                         webView = if (webViewsReady) manager.webViewFor(t.id) else null,
                         onRefresh = { manager.reload(t.id) },
                         lineAtBottom = !toolbarTop,
-                        modifier = Modifier.webReserve(paneShowsStart),
+                        modifier = Modifier.webReserve(paneShowsStart, t.id),
                     )
                 }
                 val problem = webViewProblem
@@ -1732,7 +1739,7 @@ fun BrowserScreen(manager: TabManager) {
                         webView = if (webViewsReady) manager.webViewFor(tab.id) else null,
                         onRefresh = { manager.reload(tab.id) },
                         lineAtBottom = !toolbarTop,
-                        modifier = (if (pipPage != null && floatingId == null) Modifier.scaledPage(pipPage) else Modifier).webReserve(showStart),
+                        modifier = (if (pipPage != null && floatingId == null) Modifier.scaledPage(pipPage) else Modifier).webReserve(showStart, tab.id),
                     ) }
                     val problem = webViewProblem
                     if (problem != null) {
@@ -2506,7 +2513,10 @@ private fun Modifier.edgeReserve(top: Boolean, amount: () -> androidx.compose.ui
     layout(placeable.width, placeable.height + px) { placeable.place(0, if (top) px else 0) }
 }
 
-/** Reserves room for the floating bar / keyboard strictly during layout so IME frames and pageReserve flips do not recompose BrowserScreen. */
+/**
+ * Reserves room for the floating bar / keyboard strictly during layout so IME frames and pageReserve flips do not
+ * recompose BrowserScreen. The reserved strip is painted with [stripColor], the page's own background.
+ */
 private fun Modifier.webReservePadding(
     enabled: Boolean,
     toolbarTop: Boolean,
@@ -2515,24 +2525,36 @@ private fun Modifier.webReservePadding(
     ime: WindowInsets,
     below: WindowInsets,
     nav: WindowInsets,
-): Modifier = layout { measurable, constraints ->
-    val imeBottom = ime.getBottom(this)
-    val active = enabled && (pageReserve() || (imeBottom > 0 && !toolbarTop))
-    val reservePx = if (!active) 0 else {
-        val liftPx = if (toolbarTop || imeBottom > 0) 0 else {
-            val belowPx = below.getBottom(this)
-            val paddedPx = if (buttonsNavigation) nav.getBottom(this) else 0
-            (belowPx - paddedPx).coerceAtLeast(0)
+    stripColor: () -> Color,
+): Modifier {
+    fun androidx.compose.ui.unit.Density.reservePx(): Int {
+        val imeBottom = ime.getBottom(this)
+        val active = enabled && (pageReserve() || (imeBottom > 0 && !toolbarTop))
+        return if (!active) 0 else {
+            val liftPx = if (toolbarTop || imeBottom > 0) 0 else {
+                val belowPx = below.getBottom(this)
+                val paddedPx = if (buttonsNavigation) nav.getBottom(this) else 0
+                (belowPx - paddedPx).coerceAtLeast(0)
+            }
+            FloatingBar.RESERVE_DP.dp.roundToPx() + liftPx
         }
-        FloatingBar.RESERVE_DP.dp.roundToPx() + liftPx
     }
-    val topPad = if (toolbarTop) reservePx else 0
-    val bottomPad = if (toolbarTop) 0 else reservePx
-    val vertical = topPad + bottomPad
-    val placeable = measurable.measure(constraints.offset(vertical = -vertical))
-    val width = constraints.constrainWidth(placeable.width)
-    val height = constraints.constrainHeight(placeable.height + vertical)
-    layout(width, height) { placeable.placeRelative(0, topPad) }
+    return drawBehind {
+        val strip = reservePx().toFloat()
+        if (strip > 0f) {
+            val top = if (toolbarTop) 0f else size.height - strip
+            drawRect(stripColor(), topLeft = androidx.compose.ui.geometry.Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, strip))
+        }
+    }.layout { measurable, constraints ->
+        val reservePx = reservePx()
+        val topPad = if (toolbarTop) reservePx else 0
+        val bottomPad = if (toolbarTop) 0 else reservePx
+        val vertical = topPad + bottomPad
+        val placeable = measurable.measure(constraints.offset(vertical = -vertical))
+        val width = constraints.constrainWidth(placeable.width)
+        val height = constraints.constrainHeight(placeable.height + vertical)
+        layout(width, height) { placeable.placeRelative(0, topPad) }
+    }
 }
 
 /** Floating-pill bar padding for StartPage; its insets are read during layout inside Modifier.padding rather than in composition. */

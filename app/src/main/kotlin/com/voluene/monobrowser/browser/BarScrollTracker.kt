@@ -69,8 +69,13 @@ object PageEndReserve {
      */
     const val RELEASE_DP = 160f
 
-    /** [distanceDp]: how far the page can still scroll towards the edge the bar is at (0 = there, or it cannot scroll). */
-    fun next(reserved: Boolean, distanceDp: Float): Boolean = when {
+    /**
+     * [distanceDp]: how far the page can still scroll towards the edge the bar is at (0 = there, or it cannot scroll).
+     * [unsettled]: a page still loading under a bar at the bottom and not scrolled yet. Its height is not final, so not
+     * being able to scroll does not mean it ends here; the room would show as an empty band under the pill.
+     */
+    fun next(reserved: Boolean, distanceDp: Float, unsettled: Boolean = false): Boolean = when {
+        unsettled -> false
         distanceDp <= AT_EDGE_DP -> true
         distanceDp > RELEASE_DP -> false
         else -> reserved

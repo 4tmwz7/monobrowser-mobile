@@ -128,7 +128,7 @@ internal class PageAppearance(private val core: TabCore, private val siteThemes:
         settings.loadWithOverviewMode = desktop
     }
 
-    private companion object {
+    companion object {
         const val PAGE_BACKGROUND_LIGHT = 0xFFFFFFFF.toInt()
         const val PAGE_BACKGROUND_DARK = 0xFF000000.toInt()
     }
