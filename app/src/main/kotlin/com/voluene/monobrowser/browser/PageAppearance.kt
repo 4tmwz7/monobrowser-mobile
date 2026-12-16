@@ -66,6 +66,14 @@ internal class PageAppearance(private val core: TabCore, private val siteThemes:
         }
     }
 
+    /**
+     * The look of the page at [url] for a WebView that belongs to no tab (the saved-copy viewer): the same colour scheme,
+     * background and darkening as the live page of a normal tab. Call again when settings or the system theme change.
+     */
+    fun applyStandaloneTheme(webView: WebView, context: PageThemeContext, url: String) {
+        applyPageTheme(webView, context, isPageDark(isPrivate = false, url = url))
+    }
+
     /** Re-evaluates the page theme of one tab for the page it shows (or is about to show, [url]). */
     fun applyPageTheme(tabId: Long, url: String? = null) {
         val webView = core.webViews[tabId] ?: return
