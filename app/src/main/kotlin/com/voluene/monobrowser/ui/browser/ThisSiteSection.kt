@@ -141,9 +141,11 @@ internal fun ThisSiteSection(
         }
     }
 
-    val changed = !adblockOnForSite || desktopMode || info.desktopByDefault || info.hasSiteZoom || info.pageTheme != null ||
-        info.fingerprintExcepted || info.permissions.isNotEmpty() || removedElements.isNotEmpty()
+    // Only what "Reset all" changes: a private tab leaves the saved settings alone (see TabManager.resetSite).
+    val changed = desktopMode || info.hasSiteZoom || info.pageTheme != null || info.permissions.isNotEmpty() ||
+        (!info.isPrivate && (!adblockOnForSite || info.desktopByDefault || info.fingerprintExcepted || removedElements.isNotEmpty()))
     MonoButton(stringResource(R.string.site_reset_all), actions.onResetAll, Modifier.fillMaxWidth(), enabled = changed)
+    if (info.isPrivate) Text(stringResource(R.string.site_reset_private), color = fg.copy(alpha = 0.6f), fontSize = 13.sp)
 }
 
 @Composable

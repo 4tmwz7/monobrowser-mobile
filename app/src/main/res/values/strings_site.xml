@@ -26,4 +26,5 @@
     <string name="archive_delete_all">Delete all</string>
     <string name="archive_delete_all_title">Delete all archived tabs?</string>
     <string name="archive_delete_all_text">The list is emptied. This cannot be undone.</string>
+    <string name="site_reset_private">Private tab: only what this tab remembers is reset (permissions, zoom, page theme, desktop site). Saved ad blocking, fingerprint and removed element settings stay.</string>
 </resources>

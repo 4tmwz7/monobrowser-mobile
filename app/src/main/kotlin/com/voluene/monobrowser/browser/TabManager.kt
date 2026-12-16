@@ -2428,7 +2428,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /**
      * "Reset all for this site": ad blocking on again, permissions forgotten, default zoom, page theme and desktop mode,
      * fingerprint protection as everywhere, and the [removed] elements back. Data the site stored and links between
-     * sites' identities are not touched. The page reloads once.
+     * sites' identities are not touched. The page reloads once, after the ad blocker has the restored elements.
+     *
+     * A private tab resets only what the private session keeps itself (its permissions, zoom, page theme and the tab's
+     * desktop mode): ad blocking, fingerprint exceptions and removed elements are saved settings, which it leaves alone.
      */
     fun resetSite(tabId: Long, removed: List<com.voluene.monobrowser.elementpicker.RemovedElement>) {
         val tab = tab(tabId) ?: return
@@ -2437,14 +2440,14 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val host = HostUtils.hostOfUrl(url) ?: return
         // An exception may come from a parent domain (and there may be one for the host as well).
         var tries = 0
-        while (adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
+        while (!tab.isPrivate && adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
         val permissions = storeFor(tabId)
         permissions.decisionsFor(origin).forEach { permissions.forget(origin, it.permission) }
         zoomControl.resetSiteZoom(tabId)
         tries = 0
         while (siteThemes.lookup(host, forPrivate = tab.isPrivate) != null && tries++ < 10) siteThemes.set(host, null, forPrivate = tab.isPrivate)
         SiteKey.ofUrl(url)?.let { site ->
-            if (site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
+            if (!tab.isPrivate && site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
         }
         SiteDesktop.key(url)?.let { site ->
             if (!tab.isPrivate && site in settingsFile.value.desktopSites) updateSettings { it.copy(desktopSites = it.desktopSites - site) }
@@ -2454,9 +2457,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             webViews[tabId]?.let { appearance.applyDesktopMode(it, false) }
             schedulePersist()
         }
-        elementPicker.restoreAll(tabId, removed) {
-            reload(tabId)
-            toast(R.string.site_reset_done)
+        elementPicker.restoreAll(tabId, removed) { restored ->
+            // The rebuild takes a moment: a page the user went to meanwhile is not reloaded.
+            if (tab(tabId)?.url == tab.url) reload(tabId)
+            if (restored) toast(R.string.site_reset_done)
         }
     }
 

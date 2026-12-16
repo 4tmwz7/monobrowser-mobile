@@ -2339,9 +2339,12 @@ fun BrowserScreen(manager: TabManager) {
             )
         }
         resetSite?.let { (id, removed) ->
-            val host = remember(id) { manager.siteInfo(id)?.host.orEmpty() }
+            val target = remember(id) { manager.siteInfo(id) }
+            val host = target?.host.orEmpty()
             com.voluene.monobrowser.ui.common.ConfirmDialog(
-                stringResource(R.string.site_reset_title, host), stringResource(R.string.site_reset_text), stringResource(R.string.site_reset_confirm),
+                stringResource(R.string.site_reset_title, host),
+                stringResource(if (target?.isPrivate == true) R.string.site_reset_private else R.string.site_reset_text),
+                stringResource(R.string.site_reset_confirm),
                 {
                     manager.resetSite(id, removed)
                     siteInfo = manager.siteInfo(id)
