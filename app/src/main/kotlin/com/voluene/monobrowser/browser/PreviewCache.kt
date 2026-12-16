@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.voluene.monobrowser.util.UrlUtils
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,10 +17,22 @@ import kotlinx.coroutines.withContext
 
 /**
  * Small page previews for the tab grid ([thumbnails]) and sharper ones for the page swipe ([previews]): copies of the
- * page as it is on screen (GPU copy, nothing redrawn on the main thread), memory only. Sizes follow the device's memory
+ * page as it is on screen (GPU copy, nothing redrawn on the main thread). The small ones of normal tabs are also kept on
+ * disk ([ThumbnailStore]) and come back after a restart; the sharper ones are memory only. Sizes follow the device's memory
  * budget ([MemoryBudget]); nothing is copied from an HDR window ([HdrPolicy]).
  */
-internal class PreviewCache(private val core: TabCore, private val memoryConstrained: Boolean) {
+internal class PreviewCache(
+    private val core: TabCore,
+    private val memoryConstrained: Boolean,
+    lane: CoroutineScope,
+) {
+    private val disk = ThumbnailStore(ThumbnailStore.directory(core.app), lane, MAX_THUMBNAILS)
+    /** The in-memory thumbnails were dropped (short of memory): the next overlay that shows them reloads from disk. */
+    private var dropped = false
+    /** When a private tab was last left (elapsedRealtime), see [ThumbnailFiles.mayPersist]. */
+    private var privateLeftAt = Long.MIN_VALUE / 2
+    private var activePrivate = false
+
     /** The window is in HDR colour mode (set by the Activity, main thread); see [HdrPolicy]. */
     var hdrWindow = false
         set(value) {
@@ -28,7 +41,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
         }
     private var hdrOffAt = Long.MIN_VALUE / 2
 
-    /** Small page previews for the tab grid (memory only, newest [MAX_THUMBNAILS] tabs). */
+    /** Small page previews for the tab grid (newest [MAX_THUMBNAILS] tabs). */
     private val _thumbnails = MutableStateFlow<Map<Long, ImageBitmap>>(emptyMap())
     val thumbnails: StateFlow<Map<Long, ImageBitmap>> = _thumbnails.asStateFlow()
 
@@ -50,7 +63,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
      * full-screen overlay covers it, the copy is skipped. One GPU copy serves both previews: the sharper one for
      * the page swipe, and the tab grid's small one scaled down from it.
      */
-    fun capture(id: Long, then: () -> Unit = {}) {
+    fun capture(id: Long, privateFloating: Boolean = false, then: () -> Unit = {}) {
         val webView = core.webViews[id]
         val tab = core.tabs.value.firstOrNull { it.id == id }
         val activityHost = core.host
@@ -76,6 +89,15 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
         val bitmap = runCatching { Bitmap.createBitmap(width, height, config) }.getOrNull() ?: return then()
         val location = IntArray(2).also(webView::getLocationInWindow)
         val source = android.graphics.Rect(location[0], location[1], location[0] + webView.width, location[1] + visibleHeight)
+        // Decided now, for what is on screen now (the copy arrives later).
+        val persist = ThumbnailFiles.mayPersist(
+            tabPrivate = tab.isPrivate,
+            privateFloating = privateFloating,
+            privateGlance = core.glance.value?.isPrivate == true,
+            privateNeighbour = protectedPreviewId?.let(core::isPrivate) == true,
+            sincePrivateLeftMs = now - privateLeftAt,
+        )
+        val generation = disk.generation
         activityHost.copyFromScreen(source, bitmap) { ok ->
             then()
             if (!ok) {
@@ -89,7 +111,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
                     runCatching { bitmap.copy(Bitmap.Config.RGB_565, false).also { bitmap.recycle() } }.getOrDefault(bitmap)
                 }
                 val small = withContext(Dispatchers.Default) { runCatching { gridPreview(sharp) }.getOrDefault(sharp) }
-                storeThumbnail(id, small)
+                if (storeThumbnail(id, small) && persist) disk.save(id, small, generation)
                 storePreview(id, sharp)
             }
         }
@@ -120,9 +142,45 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
 
     /** Set by the UI: a full-screen overlay covers the page, so it cannot be copied from the screen. */
     @Volatile var overlayOpen: Boolean = false
+        set(value) {
+            field = value
+            if (value && dropped) restore(core.tabs.value.filterNot { it.isPrivate }.map { it.id }.toSet())
+        }
 
-    private fun storeThumbnail(id: Long, bitmap: Bitmap) {
-        if (core.tabs.value.none { it.id == id }) return
+    /**
+     * Loads the thumbnails of the tabs in [ids] from disk, off the main thread, and drops every other file (tabs that are
+     * gone). A newer capture already in memory stays.
+     */
+    fun restore(ids: Set<Long>) {
+        dropped = false
+        val runtime = Runtime.getRuntime()
+        disk.load(
+            keep = ids,
+            room = { MemoryBudget.canCapture(runtime.maxMemory(), runtime.totalMemory() - runtime.freeMemory(), it) },
+        ) { loaded, generation ->
+            if (generation != disk.generation) return@load
+            val open = core.tabs.value.filterNot { it.isPrivate }.map { it.id }.toSet()
+            _thumbnails.update { current ->
+                val next = LinkedHashMap<Long, ImageBitmap>()
+                loaded.forEach { (id, bitmap) -> if (id in open && id !in current) next[id] = bitmap.asImageBitmap() }
+                next.putAll(current)
+                while (next.size > MAX_THUMBNAILS) next.remove(next.keys.first())
+                next
+            }
+        }
+    }
+
+    /** Writes thumbnails still waiting (the app may be killed in the background). */
+    fun flush() = disk.flush()
+
+    /** "Clear data": no thumbnail stays on disk (the ones in memory go with the process or their tab). */
+    fun deleteSaved() {
+        dropped = false
+        disk.clear()
+    }
+
+    private fun storeThumbnail(id: Long, bitmap: Bitmap): Boolean {
+        if (core.tabs.value.none { it.id == id }) return false
         _thumbnails.update { old ->
             // Re-inserting moves the tab to the end: the oldest previews are dropped first (never the swipe's neighbour).
             val next = LinkedHashMap(old)
@@ -134,6 +192,7 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
             }
             next
         }
+        return true
     }
 
     /** Like [storeThumbnail] for the sharper swipe previews (hard limit [MAX_PAGE_PREVIEWS]). */
@@ -153,12 +212,19 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
      * Mutates [previewLru] directly (MutableStateFlow compares maps by AbstractMap.equals, which ignores order).
      */
     fun touch(id: Long) {
+        val private = core.isPrivate(id)
+        if (activePrivate && !private) privateLeftAt = SystemClock.elapsedRealtime()
+        activePrivate = private
         val value = previewLru.remove(id) ?: return
         previewLru[id] = value
     }
 
-    /** A closed tab's previews go (and its copy-throttle entry). */
+    /**
+     * A closed tab's previews go (and its copy-throttle entry), the saved file too: "Undo" and "Reopen closed tab" open a
+     * new tab (new id) without a preview.
+     */
     fun remove(id: Long) {
+        disk.delete(id)
         _thumbnails.update { it - id }
         if (previewLru.remove(id) != null) _previews.value = LinkedHashMap(previewLru)
         capturedAt.remove(id)
@@ -176,8 +242,9 @@ internal class PreviewCache(private val core: TabCore, private val memoryConstra
         capturedAt.clear()
     }
 
-    /** Memory is short: every preview goes. */
+    /** Memory is short: every preview in memory goes (the saved thumbnails are read again when needed). */
     fun clear() {
+        dropped = true
         capturedAt.clear()
         _thumbnails.value = emptyMap()
         previewLru.clear()

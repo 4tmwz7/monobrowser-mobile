@@ -50,6 +50,10 @@ class ExitWatchService : Service() {
             runCatching { com.voluene.monobrowser.browser.FaviconStore(java.io.File(app.filesDir, "favicons")).clear() }
             com.voluene.monobrowser.widget.WidgetUpdates.renderNow(app, com.voluene.monobrowser.widget.WidgetKind.TILES)
         }
+        // Page thumbnails show the pages visited and the tabs that were open (no capture can run: nothing is alive).
+        if (plan.history || plan.cache || plan.tabs) app.persistScope.launch {
+            runCatching { com.voluene.monobrowser.browser.ThumbnailStore.directory(app).listFiles()?.forEach { it.delete() } }
+        }
         if (plan.tabs) {
             val store = com.voluene.monobrowser.data.SessionStore(app.filesDir)
             val known = app.latestSession

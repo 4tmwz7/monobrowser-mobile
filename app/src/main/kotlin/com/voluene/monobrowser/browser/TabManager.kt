@@ -178,7 +178,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val memoryConstrained = MemoryBudget.constrained(lowRamDevice, maxHeapMb)
 
     /** Page previews of the tab grid and the page swipe (see [PreviewCache]). */
-    private val previewCache = PreviewCache(core, memoryConstrained)
+    private val previewCache = PreviewCache(core, memoryConstrained, persist)
     val thumbnails: StateFlow<Map<Long, ImageBitmap>> get() = previewCache.thumbnails
     val previews: StateFlow<Map<Long, ImageBitmap>> get() = previewCache.previews
 
@@ -192,7 +192,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     var overlayOpen: Boolean by previewCache::overlayOpen
 
     /** Copies the tab's page as it is on screen and then runs [then] (see [PreviewCache.capture]). */
-    fun captureThumbnail(id: Long, then: () -> Unit = {}) = previewCache.capture(id, then)
+    fun captureThumbnail(id: Long, then: () -> Unit = {}) =
+        previewCache.capture(id, privateFloating = media.floating.value?.let(core::isPrivate) == true, then = then)
 
     /** The Activity currently on screen (file chooser, runtime permissions); null while there is none. */
     var host: ActivityHost? by core::host
@@ -696,6 +697,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         } else {
             newTab()
         }
+        // Thumbnails of the restored tabs come back from disk; files of any other tab are dropped. Decided from the saved
+        // session, not the tab list: a new tab may reuse the id of one whose session write never happened.
+        val restored = saved?.takeIf { settingsFile.value.startupMode != StartupMode.NEWTAB }?.tabs.orEmpty()
+        previewCache.restore(restored.map { it.id }.toSet())
         if (announceSafeStart) showMessage(str(R.string.safe_start_message))
         // The last run ended with a crash: offer the report once (it stays in Settings -> About). Not while the safe
         // start message is up: the report stays unseen and is offered at the next launch.
@@ -1724,6 +1729,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // The session first and on its own lane: it never waits behind the tab state blobs.
         sessionPersistence.saveNow()
         _tabs.value.filter { !it.isPrivate }.forEach { tab -> webViews[tab.id]?.let { pool.saveTabStateIfDirty(tab.id, it) } }
+        previewCache.flush()
         notes.flushAsync(persist) // queued on the persist lane (never blocks main thread with fsync; Exit drain waits for it)
         monoApp.blockStats.flush() // queued on the persist lane (the Exit drain waits for it)
         monoApp.siteCost.flush()
@@ -2339,8 +2345,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun resetSitePermissions() = dialogControl.resetAll()
 
     /** "Clear browsing data": history is wiped on a background thread, WebView data on the main thread. */
-    fun clearBrowsingData(history: Boolean, cookies: Boolean, cache: Boolean, siteStorage: Boolean, silent: Boolean = false) =
+    fun clearBrowsingData(history: Boolean, cookies: Boolean, cache: Boolean, siteStorage: Boolean, silent: Boolean = false) {
+        if (history || cache) previewCache.deleteSaved() // they show the pages visited
         privacy.clearBrowsingData(history, cookies, cache, siteStorage, silent)
+    }
 
     // --- Clear data on exit ---
 
@@ -2385,6 +2393,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 lastClosed = null
             }
         }
+        // Last: a copy of a tab being left above arrives later and must not be written.
+        if (plan.history || plan.cache || plan.tabs) previewCache.deleteSaved()
         sessionPersistence.saveNow()
         return true
     }
