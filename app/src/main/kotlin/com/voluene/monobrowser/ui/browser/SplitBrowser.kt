@@ -303,7 +303,11 @@ private fun PaneAddress(
     blockedCount: (Tab) -> Int,
     modifier: Modifier,
 ) {
-    val shown = if (UrlUtils.isAboutBlankUrl(tab.url)) "" else UrlUtils.displayUrl(tab.url)
+    val shown = when {
+        tab.showsLocalDocument -> tab.localName.orEmpty()
+        UrlUtils.isAboutBlankUrl(tab.url) -> ""
+        else -> UrlUtils.displayUrl(tab.url)
+    }
     val searchLabel = stringResource(R.string.address_hint)
     Row(
         modifier.heightIn(min = 36.dp).border(if (focused) 2.dp else 1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium)

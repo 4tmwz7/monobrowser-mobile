@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.browser
 
 import com.voluene.monobrowser.data.WorkspaceOps
+import com.voluene.monobrowser.util.UrlUtils
 
 data class Tab(
     val id: Long,
@@ -35,8 +36,14 @@ data class Tab(
     val muted: Boolean = false,
     /** The page shows although its certificate was rejected (the user chose "Proceed anyway"): the address bar says "Not secure". */
     val certBypassed: Boolean = false,
+    /** File name of the [LocalDocument] the tab was opened with (never persisted). */
+    val localName: String? = null,
 ) {
     val isLoading: Boolean get() = progress in 0..99
+
+    /** The local file itself is what the tab is on (it has no address of its own), not a page reached from it. */
+    val showsLocalDocument: Boolean
+        get() = localName != null && (url.isBlank() || UrlUtils.isAboutBlankUrl(url) || url.startsWith("data:"))
 }
 
 /** Why a tab's page is gone (see `TabManager.onRendererGone`). */

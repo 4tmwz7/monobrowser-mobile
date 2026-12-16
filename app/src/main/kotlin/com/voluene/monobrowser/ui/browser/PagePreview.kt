@@ -56,7 +56,7 @@ internal class PagePreviews(
 @Composable
 internal fun PagePreview(tab: Tab?, previews: PagePreviews, modifier: Modifier = Modifier, grey: Boolean = tab?.sleeping == true) {
     val scheme = MaterialTheme.colorScheme
-    val blank = tab == null || tab.url.isBlank() || UrlUtils.isAboutBlankUrl(tab.url)
+    val blank = tab == null || !tab.showsLocalDocument && (tab.url.isBlank() || UrlUtils.isAboutBlankUrl(tab.url))
     if (blank) {
         // The start page of a blank tab is interactive and data driven: not redrawn for a preview, just its colour.
         Box(modifier.fillMaxSize().background(if (tab?.isPrivate == true) scheme.onBackground else scheme.background))

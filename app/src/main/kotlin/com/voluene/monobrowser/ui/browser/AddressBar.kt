@@ -154,7 +154,8 @@ fun CollapsingBar(visible: Boolean, modifier: Modifier = Modifier, fromTop: Bool
 }
 
 /** The tab is blank (nothing loaded, no history): the browser shows the start page instead of a page. */
-internal fun Tab.showsStartPage(): Boolean = !canGoBack && !isLoading && (url.isBlank() || UrlUtils.isAboutBlankUrl(url))
+internal fun Tab.showsStartPage(): Boolean =
+    !canGoBack && !isLoading && !showsLocalDocument && (url.isBlank() || UrlUtils.isAboutBlankUrl(url))
 
 /** Slide of the address bar when it hides or comes back (time based: the same at 60 and 144 Hz). */
 private const val BAR_SLIDE_MS = 180
@@ -800,7 +801,11 @@ private fun AddressField(
     fieldDp: Float,
     modifier: Modifier,
 ) {
-    val shown = if (UrlUtils.isAboutBlankUrl(tab.url)) "" else UrlUtils.displayUrl(tab.url)
+    val shown = when {
+        tab.showsLocalDocument -> tab.localName.orEmpty()
+        UrlUtils.isAboutBlankUrl(tab.url) -> ""
+        else -> UrlUtils.displayUrl(tab.url)
+    }
     val searchLabel = stringResource(R.string.address_hint)
     Row(
         modifier.heightIn(min = 36.dp).then(if (interactive) fieldCorners.modifier else Modifier).clip(fieldCorners.shape).border(1.dp, fg, fieldCorners.shape)

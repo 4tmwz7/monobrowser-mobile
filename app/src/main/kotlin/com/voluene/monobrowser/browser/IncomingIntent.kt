@@ -6,6 +6,8 @@ import com.voluene.monobrowser.util.UrlUtils
 sealed interface IncomingRequest {
     /** Open [input] (a URL, or text to search for) in a new tab. */
     data class Open(val input: String) : IncomingRequest
+    /** Show a file another app handed over as a `content://` URI (see [LocalDocument]); [mimeType] as the sender gave it. */
+    data class OpenContent(val uri: String, val mimeType: String?) : IncomingRequest
     /** [focusAddress]: straight to typing (the home screen search widget). */
     data class NewTab(val isPrivate: Boolean, val focusAddress: Boolean = false) : IncomingRequest
     /** Home screen widgets: reopen the most recently closed tab (a new tab when there is none). */
@@ -54,9 +56,10 @@ object IncomingIntent {
      * @param data the Intent's data URI (VIEW).
      * @param text EXTRA_TEXT (SEND), EXTRA_PROCESS_TEXT (PROCESS_TEXT) or SearchManager.QUERY (WEB_SEARCH).
      * @param id [EXTRA_ID] of the widget actions.
+     * @param type the Intent's MIME type (VIEW); a web address opens the same with or without it.
      */
-    fun parse(action: String?, data: String?, text: CharSequence?, id: String? = null): IncomingRequest = when (action) {
-        VIEW -> data?.takeIf { UrlUtils.isHttpUrl(it) }?.let { IncomingRequest.Open(it) } ?: IncomingRequest.None
+    fun parse(action: String?, data: String?, text: CharSequence?, id: String? = null, type: String? = null): IncomingRequest = when (action) {
+        VIEW -> view(data, type)
         SEND, PROCESS_TEXT, WEB_SEARCH -> fromText(text)
         ACTION_NEW_TAB -> IncomingRequest.NewTab(isPrivate = false)
         ACTION_NEW_PRIVATE_TAB -> IncomingRequest.NewTab(isPrivate = true)
@@ -67,6 +70,15 @@ object IncomingIntent {
         ACTION_OPEN_NOTE -> id?.takeIf { NOTE_ID.matches(it) }?.let { IncomingRequest.OpenNote(it) } ?: IncomingRequest.OpenScreen(InternalPage.NOTES)
         ACTION_OPEN_ARTICLE -> id?.takeIf { ARTICLE_ID.matches(it) }?.let { IncomingRequest.OpenArticle(it) } ?: IncomingRequest.OpenScreen(InternalPage.READING_LIST)
         ACTION_OPEN_SCREEN -> WidgetScreens.bySlug(id)?.let { IncomingRequest.OpenScreen(it) } ?: IncomingRequest.None
+        else -> IncomingRequest.None
+    }
+
+    /** http(s) opens; a content:// file of a type the app can show (or an unknown one, asked of the provider later) too. */
+    private fun view(data: String?, type: String?): IncomingRequest = when {
+        data == null -> IncomingRequest.None
+        UrlUtils.isHttpUrl(data) -> IncomingRequest.Open(data)
+        data.startsWith("content://", ignoreCase = true) && (type == null || LocalDocumentContent.isSupported(type)) ->
+            IncomingRequest.OpenContent(data, type)
         else -> IncomingRequest.None
     }
 
