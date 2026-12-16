@@ -10,6 +10,7 @@ import androidx.webkit.WebViewCompat
 import com.voluene.monobrowser.adblock.HostUtils
 import com.voluene.monobrowser.settings.DataSaver
 import com.voluene.monobrowser.settings.DataSaverMode
+import com.voluene.monobrowser.settings.DefaultNetworkState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +23,7 @@ import kotlinx.coroutines.flow.update
  */
 internal class DataSaverController(private val core: TabCore, private val commands: TabCommands) {
     private val connectivity = core.app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var mobileData = false
+    private val network = DefaultNetworkState<Network>()
 
     private val _active = MutableStateFlow(false)
     /** The data saver applies now (setting and network). */
@@ -36,16 +37,27 @@ internal class DataSaverController(private val core: TabCore, private val comman
     private val guards = mutableMapOf<WebView, ScriptHandler>()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = setNetwork(networkCapabilities)
+        override fun onAvailable(network: Network) {
+            this@DataSaverController.network.onNetwork(network)
+        }
 
-        override fun onLost(network: Network) = setNetwork(null)
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            this@DataSaverController.network.onNetwork(network, isMobile(networkCapabilities))
+            refresh()
+        }
+
+        override fun onLost(network: Network) {
+            this@DataSaverController.network.onLost(network)
+            refresh()
+        }
     }
     private var registered = false
 
     init {
         // Read once here: the first page may load before the callback reports.
-        mobileData = isMobile(runCatching { connectivity?.getNetworkCapabilities(connectivity.activeNetwork) }.getOrNull())
-        _active.value = DataSaver.isActive(core.settings.dataSaver, mobileData)
+        val current = runCatching { connectivity?.activeNetwork }.getOrNull()
+        network.onNetwork(current, isMobile(runCatching { connectivity?.getNetworkCapabilities(current) }.getOrNull()))
+        _active.value = DataSaver.isActive(core.settings.dataSaver, network.mobileData)
         registered = runCatching { connectivity?.registerDefaultNetworkCallback(callback, core.mainHandler) != null }.getOrDefault(false)
     }
 
@@ -55,16 +67,11 @@ internal class DataSaverController(private val core: TabCore, private val comman
         notMetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
     )
 
-    private fun setNetwork(capabilities: NetworkCapabilities?) {
-        mobileData = isMobile(capabilities)
-        refresh()
-    }
-
     /** The network or the setting changed: every live page follows. */
     fun refresh() {
         // Turned off and on again: earlier "Load images" answers are forgotten.
         if (core.settings.dataSaver == DataSaverMode.OFF) _allowed.value = emptyMap()
-        val now = DataSaver.isActive(core.settings.dataSaver, mobileData)
+        val now = DataSaver.isActive(core.settings.dataSaver, network.mobileData)
         if (_active.value == now) return
         _active.value = now
         core.webViews.keys.toList().forEach { apply(it) }

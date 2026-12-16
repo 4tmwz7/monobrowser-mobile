@@ -6,6 +6,26 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class DataSaverMode { OFF, MOBILE, ALWAYS }
 
+/**
+ * What the default-network callbacks add up to (unit-tested). On a Wi-Fi to cellular handoff the new network may be
+ * reported before the old one is lost: only losing the current one counts.
+ */
+class DefaultNetworkState<N : Any> {
+    private var current: N? = null
+    var mobileData = false
+        private set
+
+    /** [network] is the default one now; [mobile] null = its capabilities are still to come. */
+    fun onNetwork(network: N?, mobile: Boolean? = null) {
+        current = network
+        if (network == null) mobileData = false else if (mobile != null) mobileData = mobile
+    }
+
+    fun onLost(network: N) {
+        if (network == current) onNetwork(null)
+    }
+}
+
 /** The data saver's decisions, apart from Android (unit-tested). */
 object DataSaver {
     /**
@@ -26,16 +46,18 @@ object DataSaver {
     /**
      * Document-start script of every frame while saving data. The gesture setting of the WebView lets muted videos
      * start by themselves (the usual autoplay), so those are paused too, until the user has played that video once.
-     * The mark keeps later play() calls (the media notification, a playlist in the same player) working.
+     * Remembering the video keeps later play() calls (the media notification, a playlist in the same player) working.
+     * Nothing of it is visible to the page: no marker a site could detect or set (the script is added once per document).
      */
     val AUTOPLAY_GUARD = """
         (function () {
-          if (window.__monoSaver || !navigator.userActivation) return;
-          window.__monoSaver = true;
+          if (!navigator.userActivation) return;
+          var played = new WeakSet();
+          var has = played.has.bind(played), add = played.add.bind(played);
           function may(v) {
-            if (v.tagName !== 'VIDEO' || v.__monoPlayed) return true;
+            if (v.tagName !== 'VIDEO' || has(v)) return true;
             if (!navigator.userActivation.isActive) return false;
-            v.__monoPlayed = true;
+            add(v);
             return true;
           }
           var play = HTMLMediaElement.prototype.play;
