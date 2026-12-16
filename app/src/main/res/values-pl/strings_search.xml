@@ -17,4 +17,5 @@
     <string name="search_shortcuts_error_url">Podaj adres http(s) zawierający %s</string>
     <string name="search_shortcuts_row">%1$s: szukaj „%2$s”</string>
     <string name="search_switch_to_tab">Przejdź do karty</string>
+    <string name="search_settings_no_results">Brak ustawień pasujących do „%1$s”</string>
 </resources>

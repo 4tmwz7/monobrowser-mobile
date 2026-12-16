@@ -17,4 +17,5 @@
     <string name="search_shortcuts_error_url">Enter an http(s) address that contains %s</string>
     <string name="search_shortcuts_row">Search %1$s for \"%2$s\"</string>
     <string name="search_switch_to_tab">Switch to tab</string>
+    <string name="search_settings_no_results">No settings match \"%1$s\"</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui
 
+import com.voluene.monobrowser.ui.settings.searchFoundNothing
 import com.voluene.monobrowser.ui.settings.settingMatches
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,12 @@ class SettingsSearchTest {
         assertTrue(settingMatches("obsluguja", "Tryb ciemny stron", "Strony, które go obsługują"))
         assertTrue(settingMatches("TRYB stron", "Tryb ciemny stron", null))
         assertFalse(settingMatches("reklamy", "Tryb ciemny stron", "Strony"))
+    }
+
+    @Test fun emptyState() {
+        assertTrue(searchFoundNothing(listOf(0, 0, 0)))
+        assertFalse(searchFoundNothing(listOf(0, 120, 0)))
+        assertFalse(searchFoundNothing(emptyList())) // not laid out yet
     }
 
     @Test fun categoryNameIsSearchable() {
