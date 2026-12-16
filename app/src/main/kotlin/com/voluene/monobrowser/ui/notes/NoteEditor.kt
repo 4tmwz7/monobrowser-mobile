@@ -95,6 +95,19 @@ import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
+/**
+ * Initial editor state for note [id] without blocking on disk I/O. Only an in-memory cache/pending hit counts as
+ * loaded; otherwise the editor starts unloaded (read-only, toolbar disabled) and awaits [NotesRepository.readAsync]
+ * even if [NotesRepository.notes] does not list [id] yet (the background list load may still be in flight when a note
+ * is opened directly from a widget or shortcut).
+ */
+internal data class NoteEditorSeed(val text: String, val loaded: Boolean)
+
+internal fun initialEditorSeed(repository: NotesRepository, id: String): NoteEditorSeed {
+    val cached = repository.readCached(id)
+    return if (cached != null) NoteEditorSeed(cached, loaded = true) else NoteEditorSeed("", loaded = false)
+}
+
 /** What the editor's overflow menu and dialogs are showing. */
 private enum class EditorDialog { NONE, MENU, EXPORT, LINK, DELETE }
 
@@ -114,9 +127,9 @@ internal fun NoteEditor(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val cachedInitial = remember(id) { repository.readCached(id) }
-    var loaded by remember(id) { mutableStateOf(cachedInitial != null || repository.notes.value.none { it.id == id }) }
-    var value by remember(id) { mutableStateOf(TextFieldValue(cachedInitial.orEmpty(), TextRange(0))) }
+    val initial = remember(id) { initialEditorSeed(repository, id) }
+    var loaded by remember(id) { mutableStateOf(initial.loaded) }
+    var value by remember(id) { mutableStateOf(TextFieldValue(initial.text, TextRange(0))) }
     var history by remember(id) { mutableStateOf(EditHistory(TextState(value.text, 0))) }
     // EditHistory is not observable: this counter makes the toolbar re-read canUndo / canRedo.
     var historyTick by remember(id) { mutableIntStateOf(0) }
@@ -156,6 +169,7 @@ internal fun NoteEditor(
      * keyboard's own value when [next] is exactly what it sent: it keeps the composing region (autocorrect, swipe typing).
      */
     fun commit(next: TextState, typing: Boolean, field: TextFieldValue? = null) {
+        if (!loaded) return
         value = field ?: TextFieldValue(next.text, TextRange(next.start.coerceIn(0, next.text.length), next.end.coerceIn(0, next.text.length)))
         history.record(next, typing)
         historyTick++
@@ -163,13 +177,14 @@ internal fun NoteEditor(
     }
 
     fun restore(state: TextState?) {
-        if (state == null) return
+        if (!loaded || state == null) return
         value = TextFieldValue(state.text, TextRange(state.start.coerceIn(0, state.text.length), state.end.coerceIn(0, state.text.length)))
         historyTick++
         repository.save(id, state.text)
     }
 
     fun onValueChange(new: TextFieldValue) {
+        if (!loaded) return
         val old = value
         if (new.text == old.text) {
             value = new
@@ -274,7 +289,7 @@ internal fun NoteEditor(
                     onTextLayout = { layoutHolder[0] = it },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
                         // Hardware keyboard (DeX, tablets): the usual editing shortcuts.
-                        if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed) return@onPreviewKeyEvent false
+                        if (!loaded || event.type != KeyEventType.KeyDown || !event.isCtrlPressed) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.Z -> { if (event.isShiftPressed) restore(history.redo()) else restore(history.undo()); true }
                             Key.Y -> { restore(history.redo()); true }
@@ -285,7 +300,7 @@ internal fun NoteEditor(
                         }
                     },
                     decorationBox = { inner ->
-                        if (value.text.isEmpty()) Text(stringResource(R.string.notes_hint), color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 16.sp)
+                        if (loaded && value.text.isEmpty()) Text(stringResource(R.string.notes_hint), color = scheme.onBackground.copy(alpha = 0.5f), fontSize = 16.sp)
                         inner()
                     },
                 )
@@ -295,6 +310,7 @@ internal fun NoteEditor(
             // historyTick is read here so Undo / Redo enable and disable as the history changes.
             val tick = historyTick
             FormatToolbar(
+                enabled = loaded,
                 canUndo = tick >= 0 && history.canUndo, canRedo = tick >= 0 && history.canRedo,
                 onUndo = { restore(history.undo()) },
                 onRedo = { restore(history.redo()) },
@@ -337,11 +353,11 @@ internal fun NoteEditor(
                         preview = false
                         commit(MarkdownEditing.insertLink(current(), currentPage.second, currentPage.first), false)
                     },
-                    Modifier.fillMaxWidth(), inverted = true,
+                    Modifier.fillMaxWidth(), inverted = true, enabled = loaded,
                 )
             }
             MonoButton(stringResource(R.string.notes_find), { dialog = EditorDialog.NONE; preview = false; finding = true }, Modifier.fillMaxWidth())
-            MonoButton(stringResource(R.string.notes_export), { dialog = EditorDialog.EXPORT }, Modifier.fillMaxWidth(), enabled = value.text.isNotBlank())
+            MonoButton(stringResource(R.string.notes_export), { dialog = EditorDialog.EXPORT }, Modifier.fillMaxWidth(), enabled = loaded && value.text.isNotBlank())
             MonoButton(
                 stringResource(R.string.notes_share),
                 {
@@ -349,7 +365,7 @@ internal fun NoteEditor(
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, value.text)
                     context.startActivity(Intent.createChooser(send, context.getString(R.string.notes_share)))
                 },
-                Modifier.fillMaxWidth(), enabled = value.text.isNotBlank(),
+                Modifier.fillMaxWidth(), enabled = loaded && value.text.isNotBlank(),
             )
             MonoButton(stringResource(R.string.notes_delete), { dialog = EditorDialog.DELETE }, Modifier.fillMaxWidth())
         }
@@ -388,6 +404,7 @@ internal fun NoteEditor(
 
 @Composable
 private fun FormatToolbar(
+    enabled: Boolean,
     canUndo: Boolean, canRedo: Boolean,
     onUndo: () -> Unit, onRedo: () -> Unit,
     onBold: () -> Unit, onItalic: () -> Unit, onHeading: () -> Unit,
@@ -407,21 +424,21 @@ private fun FormatToolbar(
             stripModifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolbarIcon(NoteIcons.Undo, stringResource(R.string.notes_undo), onUndo, enabled = canUndo)
-            ToolbarIcon(NoteIcons.Redo, stringResource(R.string.notes_redo), onRedo, enabled = canRedo)
+            ToolbarIcon(NoteIcons.Undo, stringResource(R.string.notes_undo), onUndo, enabled = enabled && canUndo)
+            ToolbarIcon(NoteIcons.Redo, stringResource(R.string.notes_redo), onRedo, enabled = enabled && canRedo)
             ToolbarDivider()
-            ToolbarText("B", stringResource(R.string.notes_fmt_bold), onBold, fontWeight = FontWeight.Bold)
-            ToolbarText("I", stringResource(R.string.notes_fmt_italic), onItalic, fontStyle = FontStyle.Italic)
-            ToolbarText("H", stringResource(R.string.notes_fmt_heading), onHeading, fontWeight = FontWeight.ExtraBold)
+            ToolbarText("B", stringResource(R.string.notes_fmt_bold), onBold, fontWeight = FontWeight.Bold, enabled = enabled)
+            ToolbarText("I", stringResource(R.string.notes_fmt_italic), onItalic, fontStyle = FontStyle.Italic, enabled = enabled)
+            ToolbarText("H", stringResource(R.string.notes_fmt_heading), onHeading, fontWeight = FontWeight.ExtraBold, enabled = enabled)
             ToolbarDivider()
-            ToolbarText("•", stringResource(R.string.notes_fmt_bullets), onBullets)
-            ToolbarText("1.", stringResource(R.string.notes_fmt_numbered), onNumbered)
-            ToolbarText("[ ]", stringResource(R.string.notes_fmt_task), onTask, mono = true)
-            ToolbarText(">", stringResource(R.string.notes_fmt_quote), onQuote, mono = true)
+            ToolbarText("•", stringResource(R.string.notes_fmt_bullets), onBullets, enabled = enabled)
+            ToolbarText("1.", stringResource(R.string.notes_fmt_numbered), onNumbered, enabled = enabled)
+            ToolbarText("[ ]", stringResource(R.string.notes_fmt_task), onTask, mono = true, enabled = enabled)
+            ToolbarText(">", stringResource(R.string.notes_fmt_quote), onQuote, mono = true, enabled = enabled)
             ToolbarDivider()
-            ToolbarText("</>", stringResource(R.string.notes_fmt_code), onCode, mono = true)
-            ToolbarIcon(NoteIcons.Link, stringResource(R.string.notes_fmt_link), onLink)
-            ToolbarText("#", stringResource(R.string.notes_fmt_tag), onTag)
+            ToolbarText("</>", stringResource(R.string.notes_fmt_code), onCode, mono = true, enabled = enabled)
+            ToolbarIcon(NoteIcons.Link, stringResource(R.string.notes_fmt_link), onLink, enabled = enabled)
+            ToolbarText("#", stringResource(R.string.notes_fmt_tag), onTag, enabled = enabled)
         }
     }
 }
@@ -432,15 +449,16 @@ private val ToolbarButtonSize = 44.dp
 private fun ToolbarText(
     label: String, description: String, onClick: () -> Unit,
     fontWeight: FontWeight = FontWeight.Medium, fontStyle: FontStyle = FontStyle.Normal, mono: Boolean = false,
+    enabled: Boolean = true,
 ) {
     Box(
         Modifier.size(width = ToolbarButtonSize, height = ToolbarButtonSize)
-            .clickable(onClickLabel = description, onClick = onClick)
+            .clickable(enabled = enabled, onClickLabel = description, onClick = onClick)
             .semantics { contentDescription = description; role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = fontWeight, fontStyle = fontStyle,
+            label, color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 1f else 0.3f), fontSize = 16.sp, fontWeight = fontWeight, fontStyle = fontStyle,
             fontFamily = if (mono) FontFamily.Monospace else null,
         )
     }
