@@ -656,10 +656,7 @@
 
     <!-- Batch 3a: powiększenie -->
     <string name="text_size_for_site">Dla %1$s (zapamiętane dla tej witryny)</string>
-    <string name="site_zoom">Powiększenie</string>
-    <string name="site_zoom_page">strona %1$d%%</string>
     <string name="site_zoom_pinch">gest %1$d%%</string>
-    <string name="site_zoom_default">Domyślne</string>
     <string name="site_zoom_reset">Resetuj</string>
 
     <!-- Batch 3a: ustawienia -->

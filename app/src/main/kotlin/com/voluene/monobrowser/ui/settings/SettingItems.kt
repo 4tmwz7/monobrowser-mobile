@@ -164,6 +164,9 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
 
+        // ---- Tabs ----
+        SettingsItem.ARCHIVE_TABS -> SettingRow(stringResource(R.string.archive_after), archiveAfterLabel(settings.archiveTabsAfterDays), onClick = { env.showDialog("archiveTabs") })
+
         // ---- New tab (the start page rows only apply while a new tab shows the start page, not a home page) ----
         SettingsItem.NEWTAB_PAGE -> {
             SettingRow(stringResource(R.string.settings_newtab_page), names.newTab[settings.newTabPage], onClick = { env.showDialog("newtab") })
@@ -648,3 +651,9 @@ internal fun privateLockDelayLabel(seconds: Int): String = stringResource(
 @Composable
 internal fun identityKeepLabel(days: Int): String =
     if (days <= 0) stringResource(R.string.settings_identity_keep_never) else stringResource(R.string.settings_identity_keep_days, days)
+
+/** "Never" or "%d days" of the tab archive setting. */
+@Composable
+internal fun archiveAfterLabel(days: Int): String =
+    if (days <= 0) stringResource(R.string.archive_never)
+    else androidx.compose.ui.res.pluralStringResource(R.plurals.archive_days, days, days)

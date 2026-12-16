@@ -258,6 +258,8 @@ class DrawerCalls(
     val blockedCount: (Tab) -> Int = { it.blockedCount },
     /** "View: ..." in the header's menu. */
     val onSetStyle: (TabSidebarStyle) -> Unit = {},
+    /** "Archived tabs" in the header's menu. */
+    val onArchive: () -> Unit = {},
 )
 
 /**
@@ -346,6 +348,7 @@ fun SidebarLayer(
             val entries = listOf(
                 MenuEntry(R.string.tab_reopen_closed, enabled = model.canReopen) { calls.onReopen() },
                 MenuEntry(R.string.tabs_close_all, enabled = TabList.closableCount(model.tabs) > 0) { dialogs.confirmCloseAll = true },
+                MenuEntry(R.string.archive_title) { calls.onArchive() },
             ) + TabSidebarStyle.entries.map { style ->
                 MenuEntry(TabSidebarLayout.menuLabel(style), current = style == model.style) { calls.onSetStyle(style) }
             }

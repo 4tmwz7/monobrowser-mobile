@@ -41,7 +41,7 @@ data class BackupFile(
     val createdAt: Long = 0,
     val appVersion: String = "",
     val settings: JsonElement? = null,
-    /** Workspaces and tabs (URL, title, pinned, workspace); never WebView state. */
+    /** Workspaces, tabs (URL, title, pinned, workspace) and archived tabs; never WebView state. */
     val session: JsonElement? = null,
     val bookmarks: JsonElement? = null,
     /** Null = the user left history out. */

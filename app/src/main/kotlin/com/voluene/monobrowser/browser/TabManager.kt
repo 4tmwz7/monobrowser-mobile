@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
+import com.voluene.monobrowser.data.ArchivedTab
 import com.voluene.monobrowser.data.ClosedTab
 import com.voluene.monobrowser.data.HistoryDb
 import com.voluene.monobrowser.data.HistoryEntry
@@ -452,6 +453,63 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val _recentlyClosed = MutableStateFlow<List<ClosedTab>>(emptyList())
     val recentlyClosed: StateFlow<List<ClosedTab>> = _recentlyClosed.asStateFlow()
 
+    // --- Archive of inactive tabs (see TabArchive; stored in session.json with the tabs) ---
+
+    private val _archivedTabs = MutableStateFlow<List<ArchivedTab>>(emptyList())
+    val archivedTabs: StateFlow<List<ArchivedTab>> = _archivedTabs.asStateFlow()
+
+    /** When each tab was last on screen (wall clock); a tab without an entry counts from now. */
+    private val lastActiveAt = HashMap<Long, Long>()
+
+    private fun touchTabs(ids: Collection<Long>, now: Long = System.currentTimeMillis()) {
+        ids.forEach { lastActiveAt[it] = now }
+    }
+
+    /**
+     * Moves the tabs that were not opened for longer than the setting says into the archive (when the app comes back to
+     * the front; at start the saved tabs are sorted out before they are even listed).
+     */
+    private fun archiveInactiveTabs() {
+        val days = settingsFile.value.archiveTabsAfterDays
+        if (days <= 0) return
+        val now = System.currentTimeMillis()
+        val candidates = _tabs.value.filterNot { it.showsLocalDocument }.map {
+            TabArchive.Candidate(it.id, errorUrls[it.id] ?: it.url, it.isPrivate, it.pinned || it.neverSleep, lastActiveAt.getOrPut(it.id) { now })
+        }
+        // Playing (also a paused floating video), and the tabs of a workspace shared live with another device.
+        val shared = handoff.state.value.session?.workspaceId
+        val busy = _tabs.value.filter { media.keepsPlaying(it.id) || it.id in media.audible.value || it.workspaceId == shared }.map { it.id }.toSet()
+        val ids = TabArchive.select(candidates, now, days, visibleTabIds + _activeTabId.value, busy)
+        touchTabs(busy, now)
+        if (ids.isEmpty()) return
+        val byId = _tabs.value.associateBy { it.id }
+        val entries = ids.sortedByDescending { lastActiveAt[it] ?: 0L }.mapNotNull { id ->
+            val tab = byId[id] ?: return@mapNotNull null
+            ArchivedTab(errorUrls[id] ?: tab.url, tab.title, now)
+        }
+        _archivedTabs.update { TabArchive.add(it, entries) }
+        ids.forEach { removeTab(it, remember = false) }
+    }
+
+    /** An archived page opens again in a new tab at the end of the current workspace and leaves the archive. */
+    fun restoreArchivedTab(entry: ArchivedTab) {
+        if (entry !in _archivedTabs.value) return
+        _archivedTabs.update { it - entry }
+        val id = newTab(url = entry.url)
+        update(id) { if (it.title.isBlank()) it.copy(title = entry.title) else it }
+        schedulePersist()
+    }
+
+    fun deleteArchivedTab(entry: ArchivedTab) {
+        _archivedTabs.update { it - entry }
+        schedulePersist()
+    }
+
+    fun deleteArchivedTabs() {
+        _archivedTabs.value = emptyList()
+        schedulePersist()
+    }
+
     private val dialogControl = DialogController(core)
     private val externalLinks = ExternalLinkController(core, commands, dialogControl)
     private val userscriptControl = UserscriptController(core, monoApp.userscripts)
@@ -486,6 +544,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** The page element shown full screen (a video), with the WebView's callback to leave it. */
     class FullScreen(val tabId: Long, val view: android.view.View, val callback: WebChromeClient.CustomViewCallback)
+
+    /** The site each tab is on or heading to, for the per-site "desktop site" (see [SiteDesktop]). */
+    private val desktopSiteOfTab = HashMap<Long, String>()
 
     // Declared before init: opening the first tab already touches it.
     val fullScreen: StateFlow<FullScreen?> get() = media.fullScreen
@@ -680,24 +741,39 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             _workspaces.value = saved.workspaces
             _currentWorkspaceId.value = saved.currentWorkspaceId
         }
+        // Tabs not opened for too long go into the archive before they are listed at all (never the active one, nor the
+        // other pane of its split; private tabs are not in the file).
+        val now = System.currentTimeMillis()
+        val inactive: Set<Long> = if (saved == null) emptySet() else {
+            val shown = saved.splitByWorkspace[saved.currentWorkspaceId]?.takeIf { saved.activeTabId == it.leftTabId || saved.activeTabId == it.rightTabId }
+            val candidates = saved.tabs.map { TabArchive.Candidate(it.id, it.url, false, it.pinned || it.neverSleep, it.lastActiveAt) }
+            val visible = setOfNotNull(saved.activeTabId, shown?.leftTabId, shown?.rightTabId)
+            TabArchive.select(candidates, now, settingsFile.value.archiveTabsAfterDays, visible).toSet()
+        }
+        val kept = saved?.tabs.orEmpty().filter { it.id !in inactive }
+        kept.forEach { lastActiveAt[it.id] = it.lastActiveAt.takeIf { at -> at > 0 } ?: now }
+        _archivedTabs.value = TabArchive.add(
+            saved?.archived.orEmpty(),
+            saved?.tabs.orEmpty().filter { it.id in inactive }.sortedByDescending { it.lastActiveAt }.map { ArchivedTab(it.url, it.title, now) },
+        )
         if (saved != null && saved.tabs.isNotEmpty() && settingsFile.value.startupMode == StartupMode.NEWTAB) {
             // "On startup: new tab": the previous tabs stay reachable through "Reopen closed tab".
             nextId = saved.nextTabId
-            val previous = saved.tabs.filter { it.url.isNotBlank() }.map { ClosedTab(it.url, it.title) }.reversed()
+            val previous = kept.filter { it.url.isNotBlank() }.map { ClosedTab(it.url, it.title) }.reversed()
             _recentlyClosed.value = (previous + saved.recentlyClosed).take(SessionCodec.MAX_RECENTLY_CLOSED)
             persist.launch { sessionStore.pruneTabStates(emptySet()) }
             newTab()
         } else if (saved != null && saved.tabs.isNotEmpty()) {
             nextId = saved.nextTabId
-            _tabs.value = saved.tabs.map {
+            _tabs.value = kept.map {
                 Tab(
                     id = it.id, title = it.title, url = it.url, neverSleep = it.neverSleep, sleeping = true,
                     workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
                 )
             }
             _recentlyClosed.value = saved.recentlyClosed
-            _usedOrder.value = saved.usedOrder
-            activeByWorkspace.putAll(saved.activeTabIdByWorkspace)
+            _usedOrder.value = saved.usedOrder.filterNot { it in inactive }
+            activeByWorkspace.putAll(saved.activeTabIdByWorkspace.filterValues { it !in inactive })
             // Splits come back only with the tabs they were made of (a safe start / an empty workspace opens a fresh tab instead).
             if (!announceSafeStart && saved.activeTabId != 0L) {
                 splitControl.restore(
@@ -709,7 +785,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                     ),
                 )
             }
-            val keep = saved.tabs.map { it.id }.toSet()
+            val keep = kept.map { it.id }.toSet()
             persist.launch { sessionStore.pruneTabStates(keep) }
             when {
                 // Safe start: the tabs stay in the list (asleep, they load their URL when tapped), a start page in front.
@@ -722,7 +798,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         // Thumbnails of the restored tabs come back from disk; files of any other tab are dropped. Decided from the saved
         // session, not the tab list: a new tab may reuse the id of one whose session write never happened.
-        val restored = saved?.takeIf { settingsFile.value.startupMode != StartupMode.NEWTAB }?.tabs.orEmpty()
+        val restored = kept.takeIf { settingsFile.value.startupMode != StartupMode.NEWTAB }.orEmpty()
         previewCache.restore(restored.map { it.id }.toSet())
         if (announceSafeStart) showMessage(str(R.string.safe_start_message))
         // The last run ended with a crash: offer the report once (it stays in Settings -> About). Not while the safe
@@ -806,7 +882,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val target = if (blank) null else url ?: settingsFile.value.newTabUrl
         if (background) {
             val lazy = !isPrivate && target != null
-            val tab = Tab(id = nextId++, isPrivate = isPrivate, workspaceId = workspace, url = if (lazy) target.orEmpty() else "", sleeping = lazy)
+            val tab = Tab(
+                id = nextId++, isPrivate = isPrivate, workspaceId = workspace, url = if (lazy) target.orEmpty() else "", sleeping = lazy,
+                desktopMode = lazy && SiteDesktop.key(target) in settingsFile.value.desktopSites,
+            )
             _tabs.update { it + tab }
             profileFrom?.let { (opener, link) -> identity.inheritProfile(tab.id, opener, link) }
             if (isPrivate && target != null) navigate(tab.id, target)
@@ -874,14 +953,17 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         WorkspaceTabs.relative(_tabs.value, _activeTabId.value, delta)?.let(::activate)
     }
 
-    fun closeTab(id: Long) {
+    fun closeTab(id: Long) = removeTab(id, remember = true)
+
+    /** [remember]: into "recently closed" (and "undo"); not for a tab that goes into the archive. */
+    private fun removeTab(id: Long, remember: Boolean) {
         val closing = _tabs.value.firstOrNull { it.id == id } ?: return
         // A tab of a split closes: the split ends and the other tab stays, alone (and in front when this one was).
         val splitSurvivor = splitControl.survivorOf(closing.workspaceId, id)
         if (splitSurvivor != null) splitControl.end(closing.workspaceId)
         val neighbour = splitSurvivor?.takeIf { s -> _tabs.value.any { it.id == s } } ?: WorkspaceTabs.neighbourAfterClose(_tabs.value, id)
         lastClosed = null
-        if (!closing.isPrivate && closing.url.isNotBlank() && SessionCodec.isRestorableUrl(closing.url) &&
+        if (remember && !closing.isPrivate && closing.url.isNotBlank() && SessionCodec.isRestorableUrl(closing.url) &&
             !UrlUtils.isAboutBlankUrl(closing.url)
         ) {
             val failed = errorUrls[id] ?: closing.url
@@ -911,6 +993,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _tabs.value = remaining
         _usedOrder.update { TabMru.remove(it, id) }
         reservedTabs.remove(id)
+        lastActiveAt.remove(id)
         if (activeByWorkspace[closing.workspaceId] == id) activeByWorkspace.remove(closing.workspaceId)
         if (closing.isPrivate && remaining.none { it.isPrivate } && _glance.value?.isPrivate != true) {
             // Private data goes with the last private tab; its previews are memory-only, keyed by tab id, and any
@@ -1036,6 +1119,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         elementPicker.forgetTab(id)
         zoomControl.forgetTab(id)
         media.forgetMute(id)
+        desktopSiteOfTab.remove(id)
         loadGuard.forgetTab(id)
         pageCost.forgetTab(id)
         handoffControl.forgetTab(id)
@@ -1047,6 +1131,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (id == media.floating.value) { expandFloating(); return }
         val tab = _tabs.value.firstOrNull { it.id == id } ?: return
         val previous = _activeTabId.value
+        // What is about to leave the screen (both panes of a split) was in use until now.
+        touchTabs(visibleTabIds + previous)
         withVisibilitySync {
             // A workspace with a split: a tab that is not in it takes the focused pane's place (the other pane stays);
             // one that is in it only takes the focus.
@@ -1060,6 +1146,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             }
             _activeTabId.value = id
             _currentWorkspaceId.value = tab.workspaceId
+            touchTabs(listOf(id))
             _usedOrder.update { TabMru.touch(it, id) }
             // A tab not looked at yet: a page starts at its top, so a bar at the top gets the room at once.
             _pageReserve.value = reservedTabs[id] ?: floatingBarAtTop
@@ -1139,7 +1226,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             null -> Unit
         }
         val resolved = UrlUtils.resolveInput(input, settingsFile.value.searchTemplate)?.let(::cleanUrl) ?: return
-        val url = loadGuard.beginNavigation(id, resolved)
+        // Before the WebView is made or loads: the site may be one that opens as "desktop site".
+        val url = loadGuard.beginNavigation(id, forSiteDesktop(id, resolved))
         errorUrls.remove(id)
         identity.onNewNavigation(id)
         if (tab(id)?.pageGone.let { it != null && it != PageGone.NONE }) {
@@ -1266,8 +1354,43 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (delta < 0) webView.goBack() else webView.goForward()
     }
 
+    /**
+     * Sets the tab's "desktop site" mode for the site of [url], which it is about to load. True when the mode changed
+     * (the live WebView, if any, has the new user agent already).
+     */
+    private fun syncSiteDesktop(id: Long, url: String): Boolean {
+        val tab = tab(id) ?: return false
+        val to = SiteDesktop.key(url) ?: return false
+        val from = desktopSiteOfTab[id] ?: SiteDesktop.key(tab.url)
+        desktopSiteOfTab[id] = to
+        val desktop = SiteDesktop.onSiteChange(from, to, settingsFile.value.desktopSites) ?: return false
+        if (desktop == tab.desktopMode) return false
+        update(id) { it.copy(desktopMode = desktop) }
+        webViews[id]?.let { appearance.applyDesktopMode(it, desktop) }
+        schedulePersist()
+        return true
+    }
+
+    /** [syncSiteDesktop], and the address to load: a mobile host is replaced when the site switched to desktop. */
+    private fun forSiteDesktop(id: Long, url: String): String {
+        if (!syncSiteDesktop(id, url) || tab(id)?.desktopMode != true) return url
+        return DesktopMode.desktopUrl(url) ?: url
+    }
+
+    override fun switchSiteDesktop(tabId: Long, url: String, method: String, headers: Map<String, String>): Boolean {
+        // A window a page is opening keeps its navigation (replacing it would cut it off from its opener).
+        if (!method.equals("GET", true) || tabId in pool.loadingTransports) return false
+        val webView = webViews[tabId] ?: return false
+        if (!syncSiteDesktop(tabId, url)) return false
+        val target = cleanUrl(if (tab(tabId)?.desktopMode == true) DesktopMode.desktopUrl(url) ?: url else url)
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.let { mapOf("Referer" to it.value) }.orEmpty()
+        loadMain(tabId, webView, target, referer)
+        return true
+    }
+
     /** What a main-frame load of [url] needs first: the page theme of its site and its fingerprint script. */
     private fun prepareLoad(id: Long, url: String) {
+        syncSiteDesktop(id, url)
         appearance.applyPageTheme(id, url)
         fingerprint.onNavigation(id, url)
     }
@@ -1311,6 +1434,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     private fun loadMain(id: Long, webView: WebView, url: String, headers: Map<String, String> = emptyMap()) {
         val target = loadGuard.beginMainLoad(id, url)
+        syncSiteDesktop(id, target) // before a profile swap too: the new WebView is made with the tab's mode
         // Another identity: the tab gets a WebView on that profile, which loads the page.
         if (identity.takeOver(id, webView, target, headers = headers, fromCallback = false)) return
         prepareLoad(id, target)
@@ -1599,6 +1723,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val keep: Long? = if (replace) newTab(workspaceId = WorkspaceOps.MAIN_ID, blank = true) else null
         val (merged, added) = com.voluene.monobrowser.backup.BackupCodec.mergeSession(_workspaces.value, ours, theirs, nextId, replace)
         val workspaces = WorkspaceOps.normalize(merged)
+        _archivedTabs.value = TabArchive.merge(_archivedTabs.value, theirs.archived, replace)
         val known = workspaces.map { it.id }.toSet()
         if (replace) {
             _tabs.value.filter { !it.isPrivate && it.id != keep }.map { it.id }.forEach(::closeTab)
@@ -1712,6 +1837,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         privateSession.onAppVisible(visible)
         media.onAppVisible(visible)
         pageCost.onAppVisible(visible)
+        // The tabs on screen were in use until the app was left; coming back, the others may be due for the archive.
+        touchTabs(visibleTabIds)
+        if (visible) archiveInactiveTabs()
     }
 
     // --- Persistence ---
@@ -1722,6 +1850,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 PersistedTab(
                     it.id, errorUrls[it.id] ?: it.url, it.title, isPrivate = false, neverSleep = it.neverSleep,
                     workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
+                    lastActiveAt = lastActiveAt.getOrPut(it.id) { System.currentTimeMillis() },
                 )
             }
         // A private tab is not saved: fall back to the last normal tab of the same workspace, then to any normal one.
@@ -1738,6 +1867,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             // Normal tabs only; SessionCodec.sanitize drops an entry whose tabs are gone, private or in another workspace.
             splitByWorkspace = splitControl.persisted(),
             usedOrder = TabMru.retain(_usedOrder.value, persisted.map { it.id }.toSet()),
+            archived = _archivedTabs.value,
         )
     }
 
@@ -2226,6 +2356,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         /** Fingerprint randomization is on in general (the sheet then offers a switch for this site) and whether it applies to this site. */
         val fingerprintAvailable: Boolean = false,
         val fingerprintActive: Boolean = false,
+        /** The site is on the list the fingerprint noise leaves alone. */
+        val fingerprintExcepted: Boolean = false,
+        /** The page theme chosen for this site; null = the global setting. */
+        val pageTheme: SiteTheme? = null,
+        /** The site opens as "desktop site" (never for a private tab's own choice). */
+        val desktopByDefault: Boolean = false,
+        val isPrivate: Boolean = false,
     ) {
         val hasSiteZoom: Boolean get() = textZoom != defaultTextZoom || pageScale != null || pageZoom != 100
     }
@@ -2250,7 +2387,55 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             identity = identity.infoFor(tabId, url),
             fingerprintAvailable = fingerprint.enabled,
             fingerprintActive = fingerprint.isActiveFor(url),
+            fingerprintExcepted = SiteKey.ofUrl(url)?.let { it in settingsFile.value.fingerprintExceptions } == true,
+            pageTheme = siteThemes.lookup(HostUtils.hostOfUrl(url), forPrivate = tab.isPrivate),
+            desktopByDefault = SiteDesktop.key(url)?.let { it in settingsFile.value.desktopSites } == true,
+            isPrivate = tab.isPrivate,
         )
+    }
+
+    /** "Desktop site" of the site information: remembered for the site (not from a private tab) and applied to the tab. */
+    fun setDesktopSite(tabId: Long, desktop: Boolean) {
+        val tab = tab(tabId) ?: return
+        val site = SiteDesktop.key(errorUrls[tabId] ?: tab.url) ?: return
+        if (!tab.isPrivate) updateSettings { it.copy(desktopSites = SiteDesktop.with(it.desktopSites, site, desktop)) }
+        desktopSiteOfTab[tabId] = site
+        if (tab.desktopMode != desktop) toggleDesktopMode(tabId)
+    }
+
+    /**
+     * "Reset all for this site": ad blocking on again, permissions forgotten, default zoom, page theme and desktop mode,
+     * fingerprint protection as everywhere, and the [removed] elements back. Data the site stored and links between
+     * sites' identities are not touched. The page reloads once.
+     */
+    fun resetSite(tabId: Long, removed: List<com.voluene.monobrowser.elementpicker.RemovedElement>) {
+        val tab = tab(tabId) ?: return
+        val url = errorUrls[tabId] ?: tab.url
+        val origin = SitePermissionStore.originOf(url) ?: return
+        val host = HostUtils.hostOfUrl(url) ?: return
+        // An exception may come from a parent domain (and there may be one for the host as well).
+        var tries = 0
+        while (adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
+        val permissions = storeFor(tabId)
+        permissions.decisionsFor(origin).forEach { permissions.forget(origin, it.permission) }
+        zoomControl.resetSiteZoom(tabId)
+        tries = 0
+        while (siteThemes.lookup(host, forPrivate = tab.isPrivate) != null && tries++ < 10) siteThemes.set(host, null, forPrivate = tab.isPrivate)
+        SiteKey.ofUrl(url)?.let { site ->
+            if (site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
+        }
+        SiteDesktop.key(url)?.let { site ->
+            if (!tab.isPrivate && site in settingsFile.value.desktopSites) updateSettings { it.copy(desktopSites = it.desktopSites - site) }
+        }
+        if (tab.desktopMode) {
+            update(tabId) { it.copy(desktopMode = false) }
+            webViews[tabId]?.let { appearance.applyDesktopMode(it, false) }
+            schedulePersist()
+        }
+        elementPicker.restoreAll(tabId, removed) {
+            reload(tabId)
+            toast(R.string.site_reset_done)
+        }
     }
 
     fun forgetSitePermission(tabId: Long, origin: String, permission: SitePermission) = storeFor(tabId).forget(origin, permission)
@@ -2420,6 +2605,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             _tabs.value.map { it.id }.filter { it != fresh }.forEach(::closeTab)
             lastClosed = null
             _recentlyClosed.value = emptyList()
+            _archivedTabs.value = emptyList()
             activeByWorkspace.clear()
             activeByWorkspace[WorkspaceOps.MAIN_ID] = fresh
             previewCache.clear()

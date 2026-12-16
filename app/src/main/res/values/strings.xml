@@ -652,10 +652,7 @@
 
     <!-- Batch 3a: zoom -->
     <string name="text_size_for_site">For %1$s (remembered for this site)</string>
-    <string name="site_zoom">Zoom</string>
-    <string name="site_zoom_page">page %1$d%%</string>
     <string name="site_zoom_pinch">pinch %1$d%%</string>
-    <string name="site_zoom_default">Default</string>
     <string name="site_zoom_reset">Reset</string>
 
     <!-- Batch 3a: settings -->

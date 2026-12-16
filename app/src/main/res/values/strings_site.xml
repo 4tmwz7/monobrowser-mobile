@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="site_this_title">This site</string>
+    <string name="site_desktop_remembered">Remembered for this site</string>
+    <string name="site_desktop_private">Private tab: this tab only, not remembered</string>
+    <string name="site_text_size">Text size</string>
+    <string name="site_page_zoom">Page zoom</string>
+    <string name="site_page_theme">Page theme</string>
+    <string name="site_theme_default">Default</string>
+    <string name="site_reset_all">Reset all for this site</string>
+    <string name="site_reset_title">Reset %1$s?</string>
+    <string name="site_reset_text">Ad blocking comes back on, permissions are forgotten, zoom, page theme, desktop site and fingerprint protection go back to the defaults, and removed elements return. Data stored by the site stays.</string>
+    <string name="site_reset_confirm">Reset</string>
+    <string name="site_reset_done">Site settings reset</string>
+    <string name="archive_settings_section">Tabs</string>
+    <string name="archive_after">Archive tabs not opened for</string>
+    <string name="archive_never">Never</string>
+    <plurals name="archive_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="archive_title">Archived tabs</string>
+    <string name="archive_empty">No archived tabs. Settings → General &amp; search → Tabs chooses when tabs are archived.</string>
+    <string name="archive_when">Archived %1$s</string>
+    <string name="archive_delete">Delete</string>
+    <string name="archive_delete_all">Delete all</string>
+    <string name="archive_delete_all_title">Delete all archived tabs?</string>
+    <string name="archive_delete_all_text">The list is emptied. This cannot be undone.</string>
+</resources>

@@ -11,6 +11,7 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.STARTUP -> R.string.settings_kw_startup
     SettingsItem.LANGUAGE -> R.string.settings_kw_language
     SettingsItem.DEFAULT_BROWSER -> R.string.settings_kw_default_browser
+    SettingsItem.ARCHIVE_TABS -> R.string.settings_kw_archive_tabs
     SettingsItem.NEWTAB_PAGE -> R.string.settings_kw_newtab_page
     SettingsItem.NEWTAB_FOCUS -> R.string.settings_kw_newtab_focus
     SettingsItem.TOP_SITES -> R.string.settings_kw_top_sites

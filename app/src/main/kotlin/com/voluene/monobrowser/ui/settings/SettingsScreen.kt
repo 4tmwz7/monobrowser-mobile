@@ -512,6 +512,7 @@ private fun groupTitle(group: SettingsGroup): Int = when (group) {
 private fun sectionTitle(section: SettingsSection): Int = when (section) {
     SettingsSection.SEARCH -> R.string.settings_section_search
     SettingsSection.STARTUP -> R.string.settings_section_startup
+    SettingsSection.TABS -> R.string.archive_settings_section
     SettingsSection.NEW_TAB -> R.string.settings_section_newtab
     SettingsSection.BAR -> R.string.settings_section_bar
     SettingsSection.GESTURES -> R.string.settings_section_gestures
@@ -654,6 +655,11 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
             update { it.copy(newTabPage = c) }
             if (c == NewTabPage.HOMEPAGE && settings.homepageUrl.isEmpty()) env.showDialog("homepage")
         }, { if (currentDialog() == "newtab") dismiss() })
+        "archiveTabs" -> ChoiceDialog(
+            stringResource(R.string.archive_after),
+            AppSettings.ARCHIVE_TAB_DAYS.map { it to archiveAfterLabel(it) }, settings.archiveTabsAfterDays,
+            { c -> update { it.copy(archiveTabsAfterDays = c) } }, dismiss,
+        )
         "language" -> ChoiceDialog(stringResource(R.string.settings_language), names.languages.toList(), settings.language, { c -> update { it.copy(language = c) } }, dismiss)
         "toolbar" -> ChoiceDialog(stringResource(R.string.settings_toolbar), names.toolbar.toList(), settings.toolbarPosition, { c -> update { it.copy(toolbarPosition = c) } }, dismiss)
         "tabBar" -> ChoiceDialog(stringResource(R.string.settings_tabbar), names.tabBars.toList(), settings.tabBar, { c -> update { it.copy(tabBar = c) } }, dismiss)

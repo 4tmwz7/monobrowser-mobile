@@ -302,6 +302,18 @@ internal class ElementPickerController(
         }
     }
 
+    /** Every removed element of a site comes back ("Reset all for this site"): one write; [onDone] when it is stored. */
+    fun restoreAll(tabId: Long, elements: List<RemovedElement>, onDone: () -> Unit) {
+        if (core.isPrivate(tabId) || elements.isEmpty()) return onDone()
+        core.scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                adBlocker.updateUserRules { current -> elements.fold(current) { text, e -> ElementRules.remove(text, e.line) } }
+            }
+            if (ok) _version.value++ else core.toast(R.string.adblock_rules_failed)
+            onDone()
+        }
+    }
+
     /** The elements removed on the site of [pageHost] (reads the rules file: suspends off the main thread). */
     suspend fun removedFor(pageHost: String?): List<RemovedElement> =
         withContext(Dispatchers.IO) { ElementRules.forHost(adBlocker.readUserRules(), pageHost) }

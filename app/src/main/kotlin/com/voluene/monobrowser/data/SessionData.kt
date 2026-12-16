@@ -18,7 +18,13 @@ data class PersistedTab(
     val desktopMode: Boolean = false,
     /** Pinned tab (version 3; older files have none). */
     val pinned: Boolean = false,
+    /** When the tab was last on screen, wall clock (version 6; 0 = unknown, counts from the next start). */
+    val lastActiveAt: Long = 0,
 )
+
+/** A tab archived after it was not opened for a while (version 6): only what is needed to open the page again. */
+@Serializable
+data class ArchivedTab(val url: String, val title: String = "", val archivedAt: Long = 0)
 
 /** A split view of two tabs of one workspace (version 4); ids are tab ids. */
 @Serializable
@@ -34,6 +40,8 @@ data class ClosedTab(val url: String, val title: String = "")
  * pinned tabs first (an older or hand-edited file is put in that order by [SessionCodec.sanitize]).
  * Version 4 added the split view of tabs per workspace ([splitByWorkspace]; missing = none, so older files load as before).
  * Version 5 added the order the tabs were used in ([usedOrder]; missing = none).
+ * Version 6 added the archive of inactive tabs ([archived]) and `PersistedTab.lastActiveAt`. The archive shares the file
+ * with the tabs, so a tab leaves the list and enters the archive in one write.
  */
 @Serializable
 data class SessionData(
@@ -50,12 +58,15 @@ data class SessionData(
     val splitByWorkspace: Map<String, PersistedSplit> = emptyMap(),
     /** Tab ids, the most recently used first ("switch to the tab used before", see TabMru). Normal tabs only. */
     val usedOrder: List<Long> = emptyList(),
+    /** Archived tabs, the latest first. Normal tabs only. */
+    val archived: List<ArchivedTab> = emptyList(),
 )
 
 object SessionCodec {
-    const val VERSION = 5
+    const val VERSION = 6
     const val MAX_TABS = 200
     const val MAX_RECENTLY_CLOSED = 25
+    const val MAX_ARCHIVED = 200
     private const val MAX_URL_LENGTH = 4096
     private const val MAX_TITLE_LENGTH = 300
 
@@ -127,6 +138,11 @@ object SessionCodec {
             splitByWorkspace = splits,
             usedOrder = com.voluene.monobrowser.browser.TabMru.retain(data.usedOrder, tabs.map { it.id }.toSet())
                 .distinct().take(com.voluene.monobrowser.browser.TabMru.MAX),
+            archived = data.archived
+                .filter { com.voluene.monobrowser.util.UrlUtils.isHttpUrl(it.url) && isRestorableUrl(it.url) }
+                .distinctBy { it.url } // the list is keyed by the address
+                .take(MAX_ARCHIVED)
+                .map { it.copy(title = it.title.take(MAX_TITLE_LENGTH)) },
         )
     }
 }

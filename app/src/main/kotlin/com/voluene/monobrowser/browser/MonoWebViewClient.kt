@@ -79,6 +79,8 @@ class MonoWebViewClient(
         if (request.isForMainFrame && action == LinkAction.Load && ui.interceptCrossSite(tabId, url, request.method, request.requestHeaders.orEmpty())) return true
         // HTTPS-Only: an http:// page (a link, a redirect) is loaded over https instead, or the warning page is shown.
         if (request.isForMainFrame && action == LinkAction.Load && ui.upgradeNavigation(tabId, url, request.isRedirect)) return true
+        // Desktop site remembered per site: the user agent must change before the request goes out.
+        if (request.isForMainFrame && action == LinkAction.Load && ui.switchSiteDesktop(tabId, url, request.method, request.requestHeaders.orEmpty())) return true
         if (request.isForMainFrame && action == LinkAction.Load) events.onNavigationRequest(tabId, url)
         if (action == LinkAction.Load) {
             // Only taps on links (not redirects, not form posts): drop click trackers from the address.
