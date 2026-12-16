@@ -73,12 +73,14 @@ object IncomingIntent {
         else -> IncomingRequest.None
     }
 
-    /** http(s) opens; a content:// file of a type the app can show (or an unknown one, asked of the provider later) too. */
+    /**
+     * http(s) opens. A content:// file goes to the reader whatever its type says: the manifest also matches wildcard
+     * types, and what turns out not to be a page or text gets a message there instead of silence.
+     */
     private fun view(data: String?, type: String?): IncomingRequest = when {
         data == null -> IncomingRequest.None
         UrlUtils.isHttpUrl(data) -> IncomingRequest.Open(data)
-        data.startsWith("content://", ignoreCase = true) && (type == null || LocalDocumentContent.isSupported(type)) ->
-            IncomingRequest.OpenContent(data, type)
+        data.startsWith("content://", ignoreCase = true) -> IncomingRequest.OpenContent(data, type)
         else -> IncomingRequest.None
     }
 

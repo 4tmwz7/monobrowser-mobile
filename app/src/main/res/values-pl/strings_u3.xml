@@ -3,4 +3,5 @@
     <string name="u3_file_denied">Brak uprawnień do odczytu tego pliku</string>
     <string name="u3_file_too_large">Plik jest za duży, żeby go otworzyć (limit 10 MB)</string>
     <string name="u3_file_failed">Nie udało się otworzyć pliku</string>
+    <string name="u3_file_unsupported">Można otwierać tylko strony WWW i pliki tekstowe</string>
 </resources>

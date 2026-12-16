@@ -22,7 +22,10 @@ class IncomingIntentTest {
         assertEquals(IncomingRequest.OpenContent(uri, "text/html"), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = "text/html"))
         assertEquals(IncomingRequest.OpenContent(uri, "text/plain; charset=utf-8"), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = "text/plain; charset=utf-8"))
         assertEquals(IncomingRequest.OpenContent(uri, null), IncomingIntent.parse("android.intent.action.VIEW", uri, null))
-        assertEquals(IncomingRequest.None, IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = "application/pdf"))
+        // Wildcards match the manifest; an unsupported file is refused by the reader, with a message.
+        for (type in listOf("*/*", "text/*", "application/pdf")) {
+            assertEquals(IncomingRequest.OpenContent(uri, type), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = type))
+        }
         assertEquals(IncomingRequest.None, IncomingIntent.parse("android.intent.action.VIEW", "file:///data/data/x/a.html", null, type = "text/html"))
     }
 

@@ -41,6 +41,12 @@ data class Tab(
 ) {
     val isLoading: Boolean get() = progress in 0..99
 
+    /** The address to show or search by: none while the tab is on its file (the WebView's blank / data: one is noise). */
+    val pageUrl: String get() = if (showsLocalDocument) "" else url
+
+    /** The one-line stand-in for the address: the file name, else the shortened URL. */
+    val shortLabel: String get() = if (showsLocalDocument) localName.orEmpty() else UrlUtils.shortUrlLabel(url)
+
     /** The local file itself is what the tab is on (it has no address of its own), not a page reached from it. */
     val showsLocalDocument: Boolean
         get() = localName != null && (url.isBlank() || UrlUtils.isAboutBlankUrl(url) || url.startsWith("data:"))

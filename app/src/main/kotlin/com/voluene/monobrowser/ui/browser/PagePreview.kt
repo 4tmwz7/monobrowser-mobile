@@ -77,9 +77,9 @@ internal fun PagePreview(tab: Tab?, previews: PagePreviews, modifier: Modifier =
             )
         } else {
             val key = TopSites.hostKey(tab.url)
-            val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
+            val host = tab.shortLabel.substringBefore('/')
             Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (key != null) monogram(TopSites.label(key)) else "+", color = fg.copy(alpha = 0.8f), fontSize = 56.sp, fontWeight = FontWeight.Bold)
+                Text(if (key != null) monogram(TopSites.label(key)) else if (tab.showsLocalDocument) monogram(host) else "+", color = fg.copy(alpha = 0.8f), fontSize = 56.sp, fontWeight = FontWeight.Bold)
                 if (host.isNotBlank()) {
                     Text(host, color = fg.copy(alpha = 0.6f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
                 }

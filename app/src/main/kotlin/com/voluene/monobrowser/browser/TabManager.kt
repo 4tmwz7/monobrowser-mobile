@@ -1152,6 +1152,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 is LocalDocumentResult.Loaded -> newTab(blank = true, localDocument = result.document)
                 LocalDocumentResult.TooLarge -> toast(R.string.u3_file_too_large)
                 LocalDocumentResult.Denied -> toast(R.string.u3_file_denied)
+                LocalDocumentResult.Unsupported -> toast(R.string.u3_file_unsupported)
                 LocalDocumentResult.Failed -> toast(R.string.u3_file_failed)
             }
         }
@@ -1253,7 +1254,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             return
         }
         val webView = webViews[id] ?: return
-        if (pool.showLocalDocument(id, webView)) return
+        if (LocalDocumentContent.reloadsDocument(tab(id)?.showsLocalDocument == true, errorUrls[id], webView.url)) {
+            // Back on the file after a failed link: that error is not what is reloaded.
+            if (errorUrls.remove(id) != null) loadGuard.dropInterstitial(id)
+            // A released document (the tab had moved on) is still in the WebView's history.
+            if (!pool.showLocalDocument(id, webView)) webView.reload()
+            return
+        }
         // An error or warning page: its address again, through HTTPS-Only (a warning page names the http address).
         val failed = errorUrls.remove(id)
         if (failed != null) {
@@ -1778,7 +1785,20 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
+        releaseLocalDocument(tabId, url)
         schedulePersist()
+    }
+
+    /**
+     * The tab moved on from its file to a web page: the held text (up to 10 MB and more) goes. Back within the live
+     * WebView still shows the file from its own history.
+     */
+    private fun releaseLocalDocument(tabId: Long, url: String) {
+        if (!UrlUtils.isHttpUrl(url) || tabId !in pool.localDocuments) return
+        // Posted behind the error page of a failed load (also posted): a link that went nowhere keeps the file.
+        webViews[tabId]?.post {
+            if (tabId !in errorUrls && UrlUtils.isHttpUrl(tab(tabId)?.url.orEmpty())) pool.localDocuments.remove(tabId)
+        }
     }
 
     override fun onHistoryUpdated(tabId: Long, url: String) {

@@ -1886,7 +1886,7 @@ fun BrowserScreen(manager: TabManager) {
             Overlay.Palette -> {
                 // The focused tab as the manager has it now (a pane's address field focuses its pane in the same moment).
                 val initial = remember {
-                    val focusedUrl = manager.tabs.value.firstOrNull { it.id == manager.activeTabId.value }?.url ?: tab.url
+                    val focusedUrl = (manager.tabs.value.firstOrNull { it.id == manager.activeTabId.value } ?: tab).pageUrl
                     if (focusedUrl.isBlank() || UrlUtils.isAboutBlankUrl(focusedUrl)) "" else UrlUtils.displayUrl(focusedUrl)
                 }
                 PaletteScreen(
@@ -1896,7 +1896,7 @@ fun BrowserScreen(manager: TabManager) {
                     // Same instances while their content is unchanged: the palette keeps its search index between keystrokes.
                     // Locked private tabs are not listed (unlocking first; the switcher still reaches them).
                     tabs = rememberEqual(tabs.filter { it.id !in lockedPrivateIds }.sortedBy { it.workspaceId != currentWorkspaceId }.map {
-                        PaletteTab(it.id, it.title, it.url, it.isPrivate, if (workspaces.size > 1) workspaceNames[it.workspaceId].orEmpty() else "")
+                        PaletteTab(it.id, it.title, it.pageUrl, it.isPrivate, if (workspaces.size > 1) workspaceNames[it.workspaceId].orEmpty() else "")
                     }),
                     bookmarks = remember(bookmarks) {
                         bookmarks.bookmarks.asReversed().map {

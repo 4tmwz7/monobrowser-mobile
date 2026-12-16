@@ -3,4 +3,5 @@
     <string name="u3_file_denied">No permission to read this file</string>
     <string name="u3_file_too_large">This file is too large to open (limit 10 MB)</string>
     <string name="u3_file_failed">Couldn\'t open this file</string>
+    <string name="u3_file_unsupported">Only web pages and text files can be opened</string>
 </resources>

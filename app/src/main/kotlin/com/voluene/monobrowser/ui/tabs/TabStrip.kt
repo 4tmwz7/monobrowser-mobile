@@ -325,7 +325,7 @@ private fun StripTab(
         else -> scheme.background
     }
     val fg = if (active) scheme.background else scheme.onBackground
-    val label = TabStripLogic.label(tab.title, UrlUtils.shortUrlLabel(tab.url).substringBefore('/'), model.untitled)
+    val label = TabStripLogic.label(tab.title, tab.shortLabel.substringBefore('/'), model.untitled)
     val iconOnly = layout == ItemLayout.RAIL || (layout == ItemLayout.STRIP && !TabStripLogic.showsTitle(width.value, tab.pinned))
     val widthDp = if (layout == ItemLayout.ROW) 999f else width.value
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }

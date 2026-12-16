@@ -148,8 +148,13 @@ internal class WebViewPool(
         core.webViews[id]?.let { return it }
         // Not before the first frame, not while the system WebView is broken, not for a page whose renderer died.
         if (!_webViewsReady.value || _webViewProblem.value != null) return null
-        val tab = core.tabs.value.firstOrNull { it.id == id } ?: return null
+        var tab = core.tabs.value.firstOrNull { it.id == id } ?: return null
         if (tab.pageGone != PageGone.NONE) return null
+        if (restore && tab.showsLocalDocument && id !in localDocuments) {
+            // Back on a file whose text was released, and the WebView that still had it is gone: an empty tab.
+            tab = tab.copy(localName = null, url = "", title = "")
+            core.update(id) { it.copy(localName = null, url = "", title = "") }
+        }
         val webView = createWebView(tab) ?: return null
         core.webViews[id] = webView
         core.update(id) { it.copy(sleeping = false) }
@@ -367,7 +372,8 @@ internal class WebViewPool(
         val tab = core.tab(id) ?: return
         val old = core.webViews[id] ?: return
         if (id !in hooks.visibleTabIds && !tab.isPrivate && id != hooks.floatingTabId) { sleep(id); return }
-        if (tab.showsLocalDocument) {
+        // (A released document is in the WebView state instead: the general path below restores it.)
+        if (tab.showsLocalDocument && id in localDocuments) {
             core.webViews.remove(id)
             hooks.releasing(id)
             destroy(old, tab.isPrivate)

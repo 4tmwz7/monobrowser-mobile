@@ -527,7 +527,7 @@ private fun DrawerRow(
     val locked = tab.id in model.lockedIds
     val currentTab by rememberUpdatedState(tab)
     val dragged = drag.id == tab.id && drag.moved
-    val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
+    val host = tab.shortLabel.substringBefore('/')
     val label = TabStripLogic.label(tab.title, host, untitled)
     val fillActive = if (tokens.isMaterial) scheme.onBackground.copy(alpha = 0.12f) else scheme.onBackground
     val fg = if (active && !tokens.isMaterial) scheme.background else scheme.onBackground
