@@ -16,13 +16,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * hash of the whole URL.
  */
 class BlockedUrlSet(private val cap: Int = DEFAULT_CAP) {
-    private val seen = ConcurrentHashMap<String, BlockDecision>()
+    /** Per-[ResourceType] maps avoid allocating a `"<ordinal>|<url>"` key string on every subresource check. */
+    private val byType = Array(ResourceType.entries.size) { ConcurrentHashMap<String, BlockDecision>() }
     private val size = AtomicInteger()
 
     /** Cached decision for ([url], [type]) when already blocked/redirected in this page load; null when unseen. */
     fun get(url: String, type: ResourceType): BlockDecision? {
         if (size.get() == 0) return null
-        return seen[key(url, type)]
+        val bucket = byType[type.ordinal]
+        if (bucket.isEmpty()) return null
+        return bucket[urlKey(url)]
     }
 
     /** True when [url] was already blocked as [type] in this page load (the engine need not be asked again). */
@@ -31,7 +34,7 @@ class BlockedUrlSet(private val cap: Int = DEFAULT_CAP) {
     /** Remembers [url] with [decision]: true when it is new and counted, false for a repeat or when the cap is reached. */
     fun record(url: String, type: ResourceType, decision: BlockDecision): Boolean {
         if (size.get() >= cap) return false
-        if (seen.putIfAbsent(key(url, type), decision) != null) return false
+        if (byType[type.ordinal].putIfAbsent(urlKey(url), decision) != null) return false
         size.incrementAndGet()
         return true
     }
@@ -42,14 +45,15 @@ class BlockedUrlSet(private val cap: Int = DEFAULT_CAP) {
     /** A new document starts (or the site changed under the same one). */
     fun clear() {
         if (size.get() == 0) return
-        seen.clear()
+        for (bucket in byType) if (bucket.isNotEmpty()) bucket.clear()
         size.set(0)
     }
 
-    internal fun key(url: String, type: ResourceType): String {
-        val prefix = type.ordinal.toString() + '|'
-        return if (url.length <= MAX_KEY) prefix + url else prefix + url.substring(0, MAX_KEY) + '#' + url.length + '#' + hash64(url)
-    }
+    internal fun urlKey(url: String): String =
+        if (url.length <= MAX_KEY) url else url.substring(0, MAX_KEY) + '#' + url.length + '#' + hash64(url)
+
+    internal fun key(url: String, type: ResourceType): String =
+        type.ordinal.toString() + '|' + urlKey(url)
 
     /** FNV-1a over the UTF-16 chars, 64 bits (a different function from `String.hashCode`, so collisions need both). */
     private fun hash64(s: String): Long {

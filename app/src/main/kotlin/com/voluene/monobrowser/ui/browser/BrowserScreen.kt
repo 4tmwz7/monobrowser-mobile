@@ -372,7 +372,9 @@ fun BrowserScreen(manager: TabManager) {
     // A blank new tab was opened or reused: go straight to typing.
     LaunchedEffect(manager) { manager.paletteRequests.collect { overlay = Overlay.Palette } }
     // Update checks begin once the first frame is on screen (non-blocking, release builds only).
-    LaunchedEffect(manager) { manager.updater.start(manager.settings) }
+    LaunchedEffect(manager, webViewsReady) {
+        if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS && webViewsReady) manager.updater.start(manager.settings)
+    }
     // The tab grid shows the current page as it is right now.
     // Full-screen overlays hide the page: no thumbnails are copied from the screen meanwhile.
     LaunchedEffect(overlay, sidebar.visible) { manager.overlayOpen = overlay != Overlay.None || sidebar.visible }
@@ -1489,7 +1491,7 @@ fun BrowserScreen(manager: TabManager) {
                 }
                 if (paneShowsStart && problem == null) startPage(t, true, false)
                 if (focused) {
-                    if (manager.updater.enabled) {
+                    if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS && webViewsReady) {
                         UpdateBanner(
                             updater = manager.updater,
                             onOpenUrl = { manager.newTab(url = it) },
@@ -1682,7 +1684,7 @@ fun BrowserScreen(manager: TabManager) {
                     PageCoverLayer(swipe, tab, pagePreviews, manager.pageVisible)
                 }
                 PageNeighbour(swipe, tab.id, barNeighbours.first, barNeighbours.second, pagePreviews, gapPx, newTabAtEnd = newTabAtEnd)
-                if (manager.updater.enabled) {
+                if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS && webViewsReady) {
                     UpdateBanner(
                         updater = manager.updater,
                         onOpenUrl = { manager.newTab(url = it) },

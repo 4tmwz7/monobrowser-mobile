@@ -24,11 +24,124 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         db.execSQL("CREATE INDEX history_visited ON history (visited_at)")
         db.execSQL("CREATE INDEX history_url ON history (url)")
         db.execSQL("CREATE INDEX history_visited_url ON history (visited_at, url)")
+        createUrlSummaryTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("CREATE INDEX IF NOT EXISTS history_visited_url ON history (visited_at, url)")
+        }
+        if (oldVersion < 3) {
+            createUrlSummaryTable(db)
+            rebuildUrlSummary(db)
+        }
+    }
+
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Safe recovery if a newer schema is downgraded back to this build: rebuild history_urls when `history` is
+        // compatible, otherwise drop and recreate instead of failing with SQLiteException.
+        db.execSQL("DROP TABLE IF EXISTS history_urls")
+        runCatching {
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_visited ON history (visited_at)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_url ON history (url)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_visited_url ON history (visited_at, url)")
+            createUrlSummaryTable(db)
+            rebuildUrlSummary(db)
+        }.onFailure {
+            db.execSQL("DROP TABLE IF EXISTS history_urls")
+            db.execSQL("DROP TABLE IF EXISTS history")
+            onCreate(db)
+        }
+    }
+
+    /**
+     * One summary row per distinct URL (visit count, latest title, latest visit id/timestamp).
+     * Lets [suggest] and [recent] walk pre-sorted indexes with zero GROUP BY / temp sort on up to 10k visit rows.
+     */
+    private fun createUrlSummaryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS history_urls (" +
+                "url TEXT PRIMARY KEY NOT NULL, " +
+                "title TEXT NOT NULL DEFAULT '', " +
+                "visit_count INTEGER NOT NULL DEFAULT 1, " +
+                "last_id INTEGER NOT NULL, " +
+                "last_visited INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS history_urls_rank ON history_urls (visit_count DESC, last_visited DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS history_urls_visited ON history_urls (last_visited DESC, last_id DESC)")
+    }
+
+    private fun rebuildUrlSummary(db: SQLiteDatabase) {
+        db.delete("history_urls", null, null)
+        db.execSQL(
+            "INSERT INTO history_urls (url, title, visit_count, last_id, last_visited) " +
+                "SELECT g.url, " +
+                "COALESCE((SELECT h2.title FROM history h2 WHERE h2.url = g.url AND h2.title != '' ORDER BY h2._id DESC LIMIT 1), ''), " +
+                "g.c, g.max_id, g.max_t " +
+                "FROM (SELECT url, COUNT(*) AS c, MAX(_id) AS max_id, MAX(visited_at) AS max_t FROM history GROUP BY url) g",
+        )
+    }
+
+    private fun refreshUrlSummary(db: SQLiteDatabase, url: String) {
+        db.rawQuery(
+            "SELECT COUNT(*), MAX(_id), MAX(visited_at), " +
+                "COALESCE((SELECT h2.title FROM history h2 WHERE h2.url = ? AND h2.title != '' ORDER BY h2._id DESC LIMIT 1), '') " +
+                "FROM history WHERE url = ?",
+            arrayOf(url, url),
+        ).use { c ->
+            if (c.moveToFirst() && c.getInt(0) > 0) {
+                val values = ContentValues().apply {
+                    put("url", url)
+                    put("title", c.getString(3).orEmpty())
+                    put("visit_count", c.getInt(0))
+                    put("last_id", c.getLong(1))
+                    put("last_visited", c.getLong(2))
+                }
+                db.insertWithOnConflict("history_urls", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            } else {
+                db.delete("history_urls", "url = ?", arrayOf(url))
+            }
+        }
+    }
+
+    /** Updates or inserts [url] in `history_urls` (standard SQLite 3.19+ compatible without ON CONFLICT DO UPDATE). */
+    private fun upsertUrlVisit(db: SQLiteDatabase, url: String, title: String, rowId: Long, now: Long) {
+        val updated = if (title.isNotEmpty()) {
+            db.compileStatement(
+                "UPDATE history_urls SET title = ?, visit_count = visit_count + 1, " +
+                    "last_id = CASE WHEN ? > last_id THEN ? ELSE last_id END, " +
+                    "last_visited = CASE WHEN ? > last_visited THEN ? ELSE last_visited END WHERE url = ?",
+            ).use { st ->
+                st.bindString(1, title)
+                st.bindLong(2, rowId)
+                st.bindLong(3, rowId)
+                st.bindLong(4, now)
+                st.bindLong(5, now)
+                st.bindString(6, url)
+                st.executeUpdateDelete()
+            }
+        } else {
+            db.compileStatement(
+                "UPDATE history_urls SET visit_count = visit_count + 1, " +
+                    "last_id = CASE WHEN ? > last_id THEN ? ELSE last_id END, " +
+                    "last_visited = CASE WHEN ? > last_visited THEN ? ELSE last_visited END WHERE url = ?",
+            ).use { st ->
+                st.bindLong(1, rowId)
+                st.bindLong(2, rowId)
+                st.bindLong(3, now)
+                st.bindLong(4, now)
+                st.bindString(5, url)
+                st.executeUpdateDelete()
+            }
+        }
+        if (updated == 0) {
+            db.insert("history_urls", null, ContentValues().apply {
+                put("url", url)
+                put("title", title)
+                put("visit_count", 1)
+                put("last_id", rowId)
+                put("last_visited", now)
+            })
         }
     }
 
@@ -41,14 +154,32 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
                 if (c.moveToFirst() && c.getString(1) == url && now - c.getLong(2) < DEDUPE_MS) {
                     val values = ContentValues().apply { put("visited_at", now); if (title.isNotEmpty()) put("title", title) }
                     db.update("history", values, "_id = ?", arrayOf(c.getLong(0).toString()))
+                    if (title.isNotEmpty()) {
+                        db.execSQL(
+                            "UPDATE history_urls SET title = ?, last_visited = CASE WHEN ? > last_visited THEN ? ELSE last_visited END WHERE url = ?",
+                            arrayOf<Any>(title, now, now, url),
+                        )
+                    } else {
+                        db.execSQL(
+                            "UPDATE history_urls SET last_visited = CASE WHEN ? > last_visited THEN ? ELSE last_visited END WHERE url = ?",
+                            arrayOf<Any>(now, now, url),
+                        )
+                    }
                     db.setTransactionSuccessful()
                     return
                 }
             }
             val rowId = db.insert("history", null, ContentValues().apply { put("url", url); put("title", title); put("visited_at", now) })
+            if (rowId >= 0L) upsertUrlVisit(db, url, title, rowId, now)
             // Trim periodically instead of running a DELETE subquery on every single navigation.
             if (rowId > MAX_ROWS && rowId % PRUNE_EVERY == 0L) {
-                db.execSQL("DELETE FROM history WHERE _id <= ? - $MAX_ROWS", arrayOf(rowId.toString()))
+                val cutoff = (rowId - MAX_ROWS).toString()
+                val prunedUrls = ArrayList<String>()
+                db.rawQuery("SELECT DISTINCT url FROM history WHERE _id <= ?", arrayOf(cutoff)).use { c ->
+                    while (c.moveToNext()) prunedUrls.add(c.getString(0))
+                }
+                db.execSQL("DELETE FROM history WHERE _id <= ?", arrayOf(cutoff))
+                for (pruned in prunedUrls) refreshUrlSummary(db, pruned)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -65,20 +196,29 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             visits.forEach { (url, title, at) ->
                 db.insert("history", null, ContentValues().apply { put("url", url); put("title", title); put("visited_at", at) })
             }
+            db.execSQL("DELETE FROM history WHERE _id NOT IN (SELECT _id FROM history ORDER BY visited_at DESC, _id DESC LIMIT $MAX_ROWS)")
+            rebuildUrlSummary(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        db.execSQL("DELETE FROM history WHERE _id NOT IN (SELECT _id FROM history ORDER BY visited_at DESC, _id DESC LIMIT $MAX_ROWS)")
     }
 
     /** The title often arrives after the page finished; attach it to the newest visit of that URL. */
     fun updateTitle(url: String, title: String) {
         if (title.isEmpty()) return
-        writableDatabase.execSQL(
-            "UPDATE history SET title = ? WHERE _id = (SELECT MAX(_id) FROM history WHERE url = ?)",
-            arrayOf(title, url),
-        )
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "UPDATE history SET title = ? WHERE _id = (SELECT MAX(_id) FROM history WHERE url = ?)",
+                arrayOf(title, url),
+            )
+            db.execSQL("UPDATE history_urls SET title = ? WHERE url = ?", arrayOf(title, url))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /** Newest first; [query] filters by URL or title (case-insensitive substring). */
@@ -96,15 +236,15 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
-    /** One entry per URL, most visited/recent first, for the address-bar dropdown. */
+    /** One entry per URL, most visited/recent first, for the address-bar dropdown (walks pre-sorted `history_urls_rank`). */
     fun suggest(query: String, limit: Int = 5): List<HistoryEntry> {
         val text = query.trim()
-        if (text.isEmpty()) return emptyList()
+        if (text.isEmpty() || limit <= 0) return emptyList()
         val like = "%${escapeLike(text)}%"
         return readableDatabase.rawQuery(
-            "SELECT MAX(_id), url, title, MAX(visited_at) AS t FROM history " +
+            "SELECT last_id, url, title, last_visited FROM history_urls " +
                 "WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' " +
-                "GROUP BY url ORDER BY COUNT(*) DESC, t DESC LIMIT $limit",
+                "ORDER BY visit_count DESC, last_visited DESC LIMIT $limit",
             arrayOf(like, like),
         ).use { c ->
             buildList { while (c.moveToNext()) add(HistoryEntry(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))) }
@@ -129,31 +269,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             if (c.moveToFirst()) c.getInt(0) else 0
         }
 
-    /** The most recently visited pages, one entry per URL, newest first. */
+    /** The most recently visited pages, one entry per URL, newest first (walks `history_urls_visited` directly). */
     fun recent(limit: Int = 5): List<HistoryEntry> {
         if (limit <= 0) return emptyList()
-        // Fast path: scan only the newest rows via the visited_at index and deduplicate by URL in memory.
-        val window = (limit * 16).coerceAtLeast(64)
-        val fast = ArrayList<HistoryEntry>(limit)
-        val seen = HashSet<String>(limit * 2)
-        var rowsRead = 0
-        readableDatabase.rawQuery(
-            "SELECT _id, url, title, visited_at FROM history ORDER BY visited_at DESC, _id DESC LIMIT $window",
-            null,
-        ).use { c ->
-            while (c.moveToNext()) {
-                rowsRead++
-                val url = c.getString(1)
-                if (seen.add(url)) {
-                    fast.add(HistoryEntry(c.getLong(0), url, c.getString(2), c.getLong(3)))
-                    if (fast.size >= limit) return fast
-                }
-            }
-        }
-        if (rowsRead < window) return fast
-        // Fallback when the newest `window` rows all belonged to fewer than `limit` distinct URLs.
         return readableDatabase.rawQuery(
-            "SELECT MAX(_id), url, title, MAX(visited_at) AS t FROM history GROUP BY url ORDER BY t DESC LIMIT $limit",
+            "SELECT last_id, url, title, last_visited FROM history_urls " +
+                "ORDER BY last_visited DESC, last_id DESC LIMIT $limit",
             null,
         ).use { c ->
             buildList { while (c.moveToNext()) add(HistoryEntry(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))) }
@@ -161,17 +282,36 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     }
 
     fun delete(id: Long) {
-        writableDatabase.delete("history", "_id = ?", arrayOf(id.toString()))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val url = db.rawQuery("SELECT url FROM history WHERE _id = ?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+            db.delete("history", "_id = ?", arrayOf(id.toString()))
+            if (url != null) refreshUrlSummary(db, url)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun clear() {
-        writableDatabase.delete("history", null, null)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("history", null, null)
+            db.delete("history_urls", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun escapeLike(text: String) = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     private companion object {
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
         const val DEDUPE_MS = 5_000L
         const val MAX_ROWS = 10_000
         const val PRUNE_EVERY = 100L

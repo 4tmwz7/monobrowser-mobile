@@ -11,6 +11,7 @@ import com.voluene.monobrowser.util.UrlUtils
 import java.util.Locale
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Reading the page differently: reader view articles, "save for offline reading", read aloud (the whole page or the
@@ -43,9 +44,12 @@ internal class ReadingController(
         val tab = core.tab(tabId) ?: return false
         val url = core.errorUrls[tabId] ?: tab.url
         if (tab.isPrivate || !UrlUtils.isHttpUrl(url)) return false
-        val id = notes.appendQuote(selection, tab.title, url)
-        val title = notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) }
-        core.toast(R.string.notes_page_added, title)
+        val titleText = tab.title
+        core.scope.launch {
+            val id = notes.appendQuoteAsync(selection, titleText, url)
+            val title = notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) }
+            core.toast(R.string.notes_page_added, title)
+        }
         return true
     }
 
@@ -149,9 +153,12 @@ internal class ReadingController(
         val tab = core.tab(tabId) ?: return false
         val url = core.errorUrls[tabId] ?: tab.url
         if (tab.isPrivate || !UrlUtils.isHttpUrl(url)) return false
-        val id = notes.appendPage(tab.title, url)
-        val title = notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) }
-        core.toast(R.string.notes_page_added, title)
+        val titleText = tab.title
+        core.scope.launch {
+            val id = notes.appendPageAsync(titleText, url)
+            val title = notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) }
+            core.toast(R.string.notes_page_added, title)
+        }
         return true
     }
 }

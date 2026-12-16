@@ -157,8 +157,12 @@ internal class AiController(
         val sheet = _sheet.value ?: return false
         if (sheet.isPrivate || !UrlUtils.isHttpUrl(sheet.url)) return false
         val text = sheet.state.value.answerText.ifBlank { return false }
-        val id = notes.appendQuote(text, sheet.title, sheet.url)
-        core.toast(R.string.notes_page_added, notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) })
+        val sheetTitle = sheet.title
+        val sheetUrl = sheet.url
+        core.scope.launch {
+            val id = notes.appendQuoteAsync(text, sheetTitle, sheetUrl)
+            core.toast(R.string.notes_page_added, notes.titleOf(id).ifBlank { core.str(R.string.notes_untitled) })
+        }
         return true
     }
 

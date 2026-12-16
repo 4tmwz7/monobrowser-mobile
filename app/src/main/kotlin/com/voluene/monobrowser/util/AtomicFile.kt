@@ -29,4 +29,5 @@ fun writeBytesAtomically(target: File, bytes: ByteArray, sync: Boolean = true) {
     }
 }
 
-fun writeTextAtomically(target: File, text: String) = writeBytesAtomically(target, text.toByteArray(Charsets.UTF_8))
+fun writeTextAtomically(target: File, text: String, sync: Boolean = true) =
+    writeBytesAtomically(target, text.toByteArray(Charsets.UTF_8), sync = sync)

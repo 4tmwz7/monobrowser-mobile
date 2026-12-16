@@ -65,9 +65,11 @@ internal object WidgetData {
         return TopSites.merge(pinned, TopSites.pick(counts, settings.hiddenTopSites.toSet(), limit), limit)
     }
 
-    @Volatile private var historyDb: HistoryDb? = null
+    @Volatile private var fallbackHistoryDb: HistoryDb? = null
     private fun history(context: Context): HistoryDb =
-        historyDb ?: synchronized(this) { historyDb ?: HistoryDb(context).also { historyDb = it } }
+        (context.applicationContext as? MonoApp)?.historyDb
+            ?: fallbackHistoryDb
+            ?: synchronized(this) { fallbackHistoryDb ?: HistoryDb(context).also { fallbackHistoryDb = it } }
 
     /** The app's downloads without those started in private tabs. */
     fun downloads(context: Context): List<DownloadItem> = runCatching {

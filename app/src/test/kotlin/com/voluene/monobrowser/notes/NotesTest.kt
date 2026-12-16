@@ -1,6 +1,10 @@
 package com.voluene.monobrowser.notes
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -258,6 +262,114 @@ class NotesRepositoryTest {
         val snap = repository.snapshot()
         assertEquals(mapOf(a to "# A updated"), snap)
         assertFalse(blank in snap)
+    }
+
+    @Test fun createWritesAsynchronouslyWithoutBlockingCaller() = runTest {
+        val repository = repo(this)
+        val id = repository.create("# Async")
+        assertFalse(File(temp.root, "notes/$id.md").exists()) // not written synchronously
+        assertEquals("# Async", repository.readCached(id))
+        runCurrent()
+        assertEquals("# Async", File(temp.root, "notes/$id.md").readText())
+    }
+
+    @Test fun deleteThenRestoreDoesNotLoseNoteToPendingDelete() = runTest {
+        val repository = repo(this)
+        val id = repository.create("# Keep")
+        runCurrent()
+        assertTrue(File(temp.root, "notes/$id.md").exists())
+        repository.delete(id)
+        repository.restore(id, "# Restored", modified = 42L, pinned = true)
+        runCurrent()
+        assertEquals("# Restored", File(temp.root, "notes/$id.md").readText())
+        assertEquals(listOf(id), repository.notes.value.map { it.id })
+        assertTrue(repository.prefs.value.isPinned(id))
+    }
+
+    @Test fun readAsyncLoadsUncachedDiskNoteAndPopulatesCache() = runTest {
+        noteOnDisk("disk1", "# From Disk\nbody", 2_000_000)
+        val repository = backgroundRepo(this)
+        runCurrent()
+        assertNull(repository.readCached("disk1"))
+        assertEquals("# From Disk\nbody", repository.readAsync("disk1"))
+        assertEquals("# From Disk\nbody", repository.readCached("disk1"))
+    }
+
+    @Test fun prefsUpdateBeforeBackgroundLoadPreservesSavedPins() = runTest {
+        val dir = File(temp.root, "notes").apply { mkdirs() }
+        NotesStore(dir).writePrefs(NotesPrefs(pinned = listOf("existing")))
+        val repository = backgroundRepo(this)
+        repository.setPinned("added", true)
+        runCurrent()
+        assertTrue(repository.prefs.value.isPinned("existing"))
+        assertTrue(repository.prefs.value.isPinned("added"))
+    }
+
+    @Test fun discardIfBlankUsesMetadataWithoutDeletingMarkdownOnlyNote() = runTest {
+        noteOnDisk("marker", "### ", 1_000_000)
+        noteOnDisk("empty", "   \n ", 2_000_000)
+        val repository = backgroundRepo(this)
+        runCurrent()
+        repository.discardIfBlank("marker")
+        repository.discardIfBlank("empty")
+        runCurrent()
+        assertEquals(listOf("marker"), repository.notes.value.map { it.id })
+        assertTrue(File(temp.root, "notes/marker.md").exists())
+        assertFalse(File(temp.root, "notes/empty.md").exists())
+    }
+
+    @Test fun prefsUpdateBeforeBackgroundLoadSurvivesExitFlushAfterScopeCancel() = runTest {
+        val dir = File(temp.root, "notes").apply { mkdirs() }
+        val store = NotesStore(dir)
+        store.writePrefs(NotesPrefs(pinned = listOf("existing")))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val viewModelScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val repository = NotesRepository(store, viewModelScope, dispatcher, loadInBackground = true)
+
+        // Pin changed before background preload finishes; then the Activity/ViewModel scope dies and exit flush runs on persistScope.
+        repository.setPinned("added", true)
+        viewModelScope.cancel()
+        repository.flushAsync(this)
+        runCurrent()
+
+        val persisted = store.readPrefs()
+        assertTrue(persisted.isPinned("existing"))
+        assertTrue(persisted.isPinned("added"))
+    }
+
+    @Test fun trackedVersionsArePrunedOnceWritesAndDeletesSettle() = runTest {
+        val repository = repo(this)
+        val a = repository.create("# A")
+        val b = repository.create("# B")
+        val c = repository.create("")
+        repository.save(c, "# Newer")
+        repository.flush() // flushes c BEFORE writeInitial for c runs
+        repository.save(a, "# A edited")
+        repository.delete(b)
+        runCurrent()
+        advanceTimeBy(501)
+        runCurrent()
+        assertEquals("# Newer", File(temp.root, "notes/$c.md").readText())
+        assertEquals(0, repository.trackedVersionCount())
+    }
+
+    @Test fun deleteForUndoDeletesUncachedNoteEvenIfUiScopeCancels() = runTest {
+        noteOnDisk("uncached", "# Keep for undo", 2_000_000)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = NotesRepository(NotesStore(File(temp.root, "notes")), this, dispatcher, loadInBackground = true)
+        runCurrent()
+        assertNull(repository.readCached("uncached"))
+
+        val uiScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val deletedText = repository.deleteForUndo("uncached")
+        uiScope.launch { deletedText.await() }
+        // User leaves NotesScreen immediately before IO reads the note.
+        uiScope.cancel()
+        runCurrent()
+
+        assertEquals("# Keep for undo", deletedText.await())
+        assertTrue(repository.notes.value.isEmpty())
+        assertFalse(File(temp.root, "notes/uncached.md").exists())
     }
 }
 

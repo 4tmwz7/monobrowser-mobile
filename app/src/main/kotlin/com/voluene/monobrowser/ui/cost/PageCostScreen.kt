@@ -55,7 +55,7 @@ fun rememberCostSnapshot(manager: TabManager, enabled: Boolean = true): CostSnap
     val state: State<CostSnapshot> = produceState(CostSnapshot(), manager, enabled) {
         if (!enabled) { value = CostSnapshot(); return@produceState }
         while (true) {
-            value = manager.costSnapshot()
+            value = withContext(Dispatchers.Default) { manager.costSnapshot() }
             delay(REFRESH_MS)
         }
     }

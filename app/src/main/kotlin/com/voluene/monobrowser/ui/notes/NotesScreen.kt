@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -124,6 +126,7 @@ private class DeletedNote(val id: String, val text: String, val modified: Long, 
 private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: (String) -> Unit, onNew: () -> Unit, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val all by repository.notes.collectAsState()
     val prefs by repository.prefs.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -183,9 +186,19 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
                             onOpen = { onOpen(note.id) },
                             onTogglePin = { repository.setPinned(note.id, !prefs.isPinned(note.id)) },
                             onDelete = {
-                                // read() includes an edit that is not written yet.
-                                undo = DeletedNote(note.id, repository.read(note.id), note.modified, prefs.isPinned(note.id))
-                                repository.delete(note.id)
+                                val noteId = note.id
+                                val modified = note.modified
+                                val wasPinned = prefs.isPinned(noteId)
+                                val cached = repository.readCached(noteId)
+                                if (cached != null) {
+                                    undo = DeletedNote(noteId, cached, modified, wasPinned)
+                                    repository.delete(noteId)
+                                } else {
+                                    val deletedText = repository.deleteForUndo(noteId)
+                                    scope.launch {
+                                        undo = DeletedNote(noteId, deletedText.await(), modified, wasPinned)
+                                    }
+                                }
                             },
                         )
                         HairLine()

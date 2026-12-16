@@ -6,12 +6,35 @@
 
 use crate::engine::{MonoEngine, Verdict};
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JClass, JString};
+use jni::objects::{Global, JClass, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned};
 use std::path::Path;
+use std::sync::OnceLock;
 
 type JniResult<T> = Result<T, jni::errors::Error>;
+
+static EMPTY_JSTRING: OnceLock<Global<JString<'static>>> = OnceLock::new();
+
+/// Returns a local ref to a cached empty Java `String`, avoiding a JVM string allocation on every `Verdict::Block`.
+fn empty_jstring<'l>(env: &mut Env<'l>) -> JniResult<JString<'l>> {
+    if let Some(g) = EMPTY_JSTRING.get() {
+        return env.new_local_ref(g);
+    }
+    let s = JString::from_str(env, "")?;
+    if let Ok(g) = env.new_global_ref(&s) {
+        let _ = EMPTY_JSTRING.set(g);
+    }
+    Ok(s)
+}
+
+fn return_string<'l>(env: &mut Env<'l>, s: &str) -> JniResult<JString<'l>> {
+    if s.is_empty() {
+        empty_jstring(env)
+    } else {
+        JString::from_str(env, s)
+    }
+}
 
 fn engine_ref<'a>(handle: jlong) -> Option<&'a MonoEngine> {
     if handle == 0 {
@@ -24,10 +47,6 @@ fn engine_ref<'a>(handle: jlong) -> Option<&'a MonoEngine> {
 
 fn into_handle(engine: MonoEngine) -> jlong {
     Box::into_raw(Box::new(engine)) as jlong
-}
-
-fn jstr(env: &Env<'_>, s: &JString<'_>) -> JniResult<String> {
-    s.try_to_string(env)
 }
 
 fn split_lines(s: &str) -> Vec<&str> {
@@ -71,8 +90,9 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     paths: JString<'l>,
 ) -> jlong {
     env.with_env(|env| -> JniResult<jlong> {
-        let raw = jstr(env, &paths)?;
-        let paths = split_lines(&raw);
+        let raw_chars = paths.mutf8_chars(env)?;
+        let raw = raw_chars.to_str();
+        let paths = split_lines(raw.as_ref());
         let (engine, loaded) = MonoEngine::from_files(&paths);
         log::info!("engine built from {loaded}/{} lists", paths.len());
         Ok(if loaded == 0 { 0 } else { into_handle(engine) })
@@ -88,8 +108,9 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     path: JString<'l>,
 ) -> jlong {
     env.with_env(|env| -> JniResult<jlong> {
-        let path = jstr(env, &path)?;
-        Ok(match MonoEngine::load(Path::new(&path)) {
+        let path_chars = path.mutf8_chars(env)?;
+        let path = path_chars.to_str();
+        Ok(match MonoEngine::load(Path::new(path.as_ref())) {
             Ok(e) => into_handle(e),
             Err(err) => {
                 log::warn!("cache load failed: {err}");
@@ -108,8 +129,9 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     path: JString<'l>,
 ) -> jboolean {
     env.with_env(|env| -> JniResult<jboolean> {
-        let path = jstr(env, &path)?;
-        Ok(match engine_ref(handle).map(|e| e.save(Path::new(&path))) {
+        let path_chars = path.mutf8_chars(env)?;
+        let path = path_chars.to_str();
+        Ok(match engine_ref(handle).map(|e| e.save(Path::new(path.as_ref()))) {
             Some(Ok(())) => true,
             Some(Err(err)) => {
                 log::warn!("cache save failed: {err}");
@@ -137,12 +159,17 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
 ) -> JString<'l> {
     env.with_env(|env| -> JniResult<JString<'l>> {
         let Some(engine) = engine_ref(handle) else { return Ok(JString::null()) };
-        let url = jstr(env, &url)?;
-        let source = jstr(env, &source_url)?;
-        let ty = request_type_from_ordinal(request_type_ordinal);
-        match engine.verdict(&url, &source, ty) {
+        let verdict = {
+            let url_chars = url.mutf8_chars(env)?;
+            let url_str = url_chars.to_str();
+            let source_chars = source_url.mutf8_chars(env)?;
+            let source_str = source_chars.to_str();
+            let ty = request_type_from_ordinal(request_type_ordinal);
+            engine.verdict(url_str.as_ref(), source_str.as_ref(), ty)
+        };
+        match verdict {
             Verdict::Allow => Ok(JString::null()),
-            Verdict::Block => JString::from_str(env, ""),
+            Verdict::Block => empty_jstring(env),
             Verdict::Redirect(data_url) => JString::from_str(env, data_url),
         }
     })
@@ -159,10 +186,13 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
 ) -> JString<'l> {
     env.with_env(|env| -> JniResult<JString<'l>> {
         let packed = match engine_ref(handle) {
-            Some(e) => e.cosmetic_start(&jstr(env, &page_url)?).encode(),
+            Some(e) => {
+                let page_chars = page_url.mutf8_chars(env)?;
+                e.cosmetic_start(page_chars.to_str().as_ref()).encode()
+            }
             None => String::new(),
         };
-        JString::from_str(env, packed)
+        return_string(env, &packed)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -177,10 +207,13 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
 ) -> JString<'l> {
     env.with_env(|env| -> JniResult<JString<'l>> {
         let script = match engine_ref(handle) {
-            Some(e) => e.injected_script(&jstr(env, &page_url)?),
+            Some(e) => {
+                let page_chars = page_url.mutf8_chars(env)?;
+                e.injected_script(page_chars.to_str().as_ref())
+            }
             None => String::new(),
         };
-        JString::from_str(env, script)
+        return_string(env, &script)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -195,10 +228,13 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
 ) -> JString<'l> {
     env.with_env(|env| -> JniResult<JString<'l>> {
         let css = match engine_ref(handle) {
-            Some(e) => e.cosmetic_css(&jstr(env, &page_url)?),
+            Some(e) => {
+                let page_chars = page_url.mutf8_chars(env)?;
+                e.cosmetic_css(page_chars.to_str().as_ref())
+            }
             None => String::new(),
         };
-        JString::from_str(env, css)
+        return_string(env, &css)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -216,16 +252,19 @@ pub extern "system" fn Java_com_voluene_monobrowser_adblock_NativeAdblock_native
     env.with_env(|env| -> JniResult<JString<'l>> {
         let css = match engine_ref(handle) {
             Some(e) => {
-                let page = jstr(env, &page_url)?;
-                let classes_raw = jstr(env, &classes)?;
-                let ids_raw = jstr(env, &ids)?;
-                let classes = split_lines(&classes_raw);
-                let ids = split_lines(&ids_raw);
-                e.generic_css(&page, &classes, &ids)
+                let page_chars = page_url.mutf8_chars(env)?;
+                let classes_chars = classes.mutf8_chars(env)?;
+                let ids_chars = ids.mutf8_chars(env)?;
+                let page = page_chars.to_str();
+                let classes_raw = classes_chars.to_str();
+                let ids_raw = ids_chars.to_str();
+                let classes = split_lines(classes_raw.as_ref());
+                let ids = split_lines(ids_raw.as_ref());
+                e.generic_css(page.as_ref(), &classes, &ids)
             }
             None => String::new(),
         };
-        JString::from_str(env, css)
+        return_string(env, &css)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

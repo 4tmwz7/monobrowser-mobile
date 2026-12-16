@@ -28,6 +28,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 private data class PersistedUpdate(val lastCheckMs: Long = 0L, val release: ReleaseInfo? = null)
@@ -62,11 +63,11 @@ class UpdateManager(context: Context) {
     val dismissedVersion: StateFlow<String?> = _dismissedVersion.asStateFlow()
 
     private var started = false
-    private var job: Job? = null
+    private val runs = UpdateRunController(scope)
+    private val sessionLock = Any()
     private var sessionId = -1
     /** Downloaded + verified APK that survives a cancelled system prompt. */
-    private var readyFile: File? = null
-    @Volatile private var cancelled = false
+    @Volatile private var readyFile: File? = null
 
     val currentVersionName: String get() = currentVersion
 
@@ -182,90 +183,102 @@ class UpdateManager(context: Context) {
             _status.update { it.copy(phase = UpdatePhase.NEEDS_PERMISSION, error = null, errorDetail = null) }
             return
         }
-        cancelled = false
         _status.update {
             it.copy(phase = UpdatePhase.DOWNLOADING, downloadedBytes = 0, totalBytes = release.apkSize, error = null, errorDetail = null)
         }
-        job = scope.launch {
+        runs.start { token ->
             try {
                 val ready = readyFile?.takeIf { it.isFile && it.name == release.apkName }
-                val file = ready ?: download(release)
-                if (file == null) return@launch // cancelled
+                val file = ready ?: download(release, token)
+                if (file == null || token.cancelled) return@start
                 readyFile = file
-                install(file, release.version)
+                install(file, release.version, token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: UpdateException) {
-                fail(e.error, e.detail)
+                if (!token.cancelled) fail(e.error, e.detail, token)
             } catch (e: IOException) {
-                fail(if (updatesDir.usableSpace in 0 until maxOf(release.apkSize, 1L) * 2) UpdateError.STORAGE else UpdateError.NETWORK, e.message)
+                if (!token.cancelled) {
+                    fail(if (updatesDir.usableSpace in 0 until maxOf(release.apkSize, 1L) * 2) UpdateError.STORAGE else UpdateError.NETWORK, e.message, token)
+                }
             } catch (e: Exception) {
-                fail(UpdateError.INSTALL_FAILED, e.message)
+                if (!token.cancelled) fail(UpdateError.INSTALL_FAILED, e.message, token)
             }
         }
     }
 
     /** Aborts a download or a pending install; the release stays available. */
     fun cancel() {
-        cancelled = true
-        job?.cancel()
-        job = null
         abandonSession()
-        UpdateNoticeStore.clear(context)
-        runCatching { updatesDir.deleteRecursively() }
         readyFile = null
+        runs.cancelAndCleanup {
+            UpdateNoticeStore.clear(context)
+            runCatching { updatesDir.deleteRecursively() }
+        }
         _status.update { if (it.release != null) it.copy(phase = UpdatePhase.AVAILABLE, error = null, errorDetail = null) else it }
     }
 
-    private fun fail(error: UpdateError, detail: String? = null) {
-        UpdateNoticeStore.clear(context)
+    private fun fail(error: UpdateError, detail: String? = null, token: UpdateRunController.Token? = null) {
+        if (token != null && !runs.isCurrent(token)) return
         _status.update { it.copy(phase = UpdatePhase.FAILED, error = error, errorDetail = detail) }
         if (error != UpdateError.INSTALL_CANCELLED) {
-            runCatching { updatesDir.deleteRecursively() }
             readyFile = null
+            runs.scheduleCleanup(forToken = token) {
+                UpdateNoticeStore.clear(context)
+                runCatching { updatesDir.deleteRecursively() }
+            }
+        } else {
+            runs.scheduleCleanup(forToken = token) { UpdateNoticeStore.clear(context) }
         }
     }
 
-    private fun download(release: ReleaseInfo): File? {
+    private fun download(release: ReleaseInfo, token: UpdateRunController.Token): File? {
+        if (token.cancelled) return null
         val testBase = BuildConfig.UPDATE_BASE_URL.takeIf { !it.startsWith("https://api.github.com/") }
         if (!TrustedUrls.isTrusted(release.apkUrl, testBase) || !TrustedUrls.isTrusted(release.shaUrl, testBase)) throw UpdateException(UpdateError.UNTRUSTED_URL)
-        val shaText = httpText(release.shaUrl, 4_096) ?: throw UpdateException(UpdateError.CHECKSUM_UNAVAILABLE)
+        val shaText = httpText(release.shaUrl, 4_096, token) ?: if (token.cancelled) return null else throw UpdateException(UpdateError.CHECKSUM_UNAVAILABLE)
+        if (token.cancelled) return null
         val expected = Checksum.parse(shaText, release.apkName) ?: throw UpdateException(UpdateError.CHECKSUM_UNAVAILABLE)
 
         updatesDir.deleteRecursively()
         updatesDir.mkdirs()
         val part = File(updatesDir, "${release.apkName}.part")
         val connection = open(release.apkUrl, readTimeoutMs = 20_000)
+        if (!token.attachAbort { connection.disconnect() }) return null
         try {
             if (connection.responseCode !in 200..299) throw UpdateException(UpdateError.NETWORK, "HTTP ${connection.responseCode}")
             val total = connection.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
-            _status.update { it.copy(totalBytes = total) }
+            if (runs.isCurrent(token)) _status.update { it.copy(totalBytes = total) }
             var done = 0L
             var lastReport = 0L
             connection.inputStream.use { input ->
                 part.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        if (cancelled) return null
+                        if (token.cancelled) return null
                         val n = input.read(buffer)
                         if (n < 0) break
+                        if (token.cancelled) return null
                         out.write(buffer, 0, n)
                         done += n
                         if (done > MAX_APK_BYTES) throw UpdateException(UpdateError.BAD_RESPONSE, "too large")
                         val now = System.nanoTime()
                         if (now - lastReport > 150_000_000L) {
                             lastReport = now
-                            _status.update { it.copy(downloadedBytes = done) }
+                            if (runs.isCurrent(token)) _status.update { it.copy(downloadedBytes = done) }
                         }
                     }
                 }
             }
-            _status.update { it.copy(downloadedBytes = done, phase = UpdatePhase.VERIFYING) }
+            if (token.cancelled) return null
+            if (runs.isCurrent(token)) _status.update { it.copy(downloadedBytes = done, phase = UpdatePhase.VERIFYING) }
         } finally {
+            token.clearAbort()
             connection.disconnect()
         }
-        if (cancelled) return null
+        if (token.cancelled) return null
         if (!Checksum.matches(expected, Checksum.sha256Hex(part))) throw UpdateException(UpdateError.CHECKSUM_MISMATCH)
+        if (token.cancelled) return null
         val file = File(updatesDir, release.apkName)
         if (!part.renameTo(file)) throw IOException("rename failed")
         return file
@@ -293,12 +306,14 @@ class UpdateManager(context: Context) {
     private fun versionCodeOf(info: android.content.pm.PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
-    private fun install(file: File, version: String) {
+    private fun install(file: File, version: String, token: UpdateRunController.Token) {
+        if (token.cancelled) return
         if (!canInstall()) {
-            _status.update { it.copy(phase = UpdatePhase.NEEDS_PERMISSION) }
+            if (runs.isCurrent(token)) _status.update { it.copy(phase = UpdatePhase.NEEDS_PERMISSION) }
             return
         }
         verifyArchive(file)
+        if (token.cancelled) return
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -306,15 +321,34 @@ class UpdateManager(context: Context) {
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
-        sessionId = id
-        _status.update { it.copy(phase = UpdatePhase.INSTALLING) }
+        val aborted = synchronized(sessionLock) {
+            if (token.cancelled) true else { sessionId = id; false }
+        }
+        if (aborted) {
+            runCatching { installer.abandonSession(id) }
+            return
+        }
+        if (runs.isCurrent(token)) _status.update { it.copy(phase = UpdatePhase.INSTALLING) }
         try {
             installer.openSession(id).use { session ->
                 file.inputStream().use { input ->
                     session.openWrite("base.apk", 0, file.length()).use { out ->
-                        input.copyTo(out)
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (token.cancelled) {
+                                abandonSession()
+                                return
+                            }
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                        }
                         session.fsync(out)
                     }
+                }
+                if (token.cancelled) {
+                    abandonSession()
+                    return
                 }
                 val intent = Intent(context, InstallReceiver::class.java).setAction(InstallReceiver.ACTION).setPackage(context.packageName)
                 val pending = android.app.PendingIntent.getBroadcast(
@@ -322,6 +356,11 @@ class UpdateManager(context: Context) {
                 )
                 // The system replaces the app and kills it: the marker lets UpdatedReceiver announce the new version.
                 UpdateNoticeStore.mark(context, version)
+                if (token.cancelled) {
+                    UpdateNoticeStore.clear(context)
+                    abandonSession()
+                    return
+                }
                 session.commit(pending.intentSender)
             }
         } catch (e: Exception) {
@@ -332,8 +371,7 @@ class UpdateManager(context: Context) {
     }
 
     private fun abandonSession() {
-        val id = sessionId
-        sessionId = -1
+        val id = synchronized(sessionLock) { sessionId.also { sessionId = -1 } }
         if (id >= 0) runCatching { context.packageManager.packageInstaller.abandonSession(id) }
     }
 
@@ -348,13 +386,13 @@ class UpdateManager(context: Context) {
             }
             InstallStatus.SUCCESS -> {
                 // The system replaces the app and kills this process; clean up in case it survives.
-                sessionId = -1
-                runCatching { updatesDir.deleteRecursively() }
+                synchronized(sessionLock) { sessionId = -1 }
                 readyFile = null
+                runs.scheduleCleanup { runCatching { updatesDir.deleteRecursively() } }
                 _status.update { it.copy(phase = UpdatePhase.IDLE, release = null) }
             }
             else -> {
-                sessionId = -1
+                synchronized(sessionLock) { sessionId = -1 }
                 fail(InstallStatus.toError(status) ?: UpdateError.INSTALL_FAILED, message)
             }
         }
@@ -373,9 +411,11 @@ class UpdateManager(context: Context) {
             setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream, text/plain")
         }
 
-    /** Body as text; null on 404; throws on other errors or an oversized body. */
-    private fun httpText(url: String, maxBytes: Int): String? {
+    /** Body as text; null on 404 (or when [token] was cancelled); throws on other errors or an oversized body. */
+    private fun httpText(url: String, maxBytes: Int, token: UpdateRunController.Token? = null): String? {
+        if (token?.cancelled == true) return null
         val connection = open(url)
+        if (token != null && !token.attachAbort { connection.disconnect() }) return null
         try {
             val code = connection.responseCode
             if (code == 404) return null
@@ -384,6 +424,7 @@ class UpdateManager(context: Context) {
             connection.inputStream.use { input ->
                 val buffer = ByteArray(8 * 1024)
                 while (true) {
+                    if (token?.cancelled == true) return null
                     val n = input.read(buffer)
                     if (n < 0) break
                     out.write(buffer, 0, n)
@@ -392,11 +433,99 @@ class UpdateManager(context: Context) {
             }
             return out.toString(Charsets.UTF_8.name())
         } finally {
+            token?.clearAbort()
             connection.disconnect()
         }
     }
 
     private companion object {
         const val MAX_APK_BYTES = 200L * 1024 * 1024
+    }
+}
+
+/**
+ * Coordinates update runs and asynchronous cleanups with per-run cancellation tokens. A quick "Cancel → Update"
+ * sequence keeps the cancelled run's token cancelled (so a blocked read cannot finish and install), runs cleanup
+ * strictly after the cancelled run finishes, and delays the new run until that cleanup has cleared old files and
+ * notice markers.
+ */
+internal class UpdateRunController(private val scope: CoroutineScope) {
+    class Token {
+        private val _cancelled = AtomicBoolean(false)
+        private val abortLock = Any()
+        private var onAbort: (() -> Unit)? = null
+
+        val cancelled: Boolean get() = _cancelled.get()
+
+        internal fun cancel(abortScope: CoroutineScope) {
+            if (!_cancelled.compareAndSet(false, true)) return
+            val hook = synchronized(abortLock) { onAbort.also { onAbort = null } }
+            if (hook != null) abortScope.launch { runCatching { hook() } }
+        }
+
+        /** Registers [hook] (e.g. closing an active socket) to unblock blocking I/O on cancel. Returns false if already cancelled. */
+        fun attachAbort(hook: () -> Unit): Boolean {
+            val already = synchronized(abortLock) {
+                if (_cancelled.get()) true else { onAbort = hook; false }
+            }
+            if (already) runCatching { hook() }
+            return !already
+        }
+
+        fun clearAbort() {
+            synchronized(abortLock) { onAbort = null }
+        }
+    }
+
+    private val lock = Any()
+    private var currentToken: Token? = null
+    private var currentJob: Job? = null
+    private var cleanupJob: Job? = null
+
+    fun isCurrent(token: Token): Boolean = synchronized(lock) { currentToken === token && !token.cancelled }
+
+    fun start(block: suspend (Token) -> Unit): Token {
+        val token = Token()
+        synchronized(lock) {
+            currentToken = token
+            val pendingCleanup = cleanupJob
+            currentJob = scope.launch {
+                pendingCleanup?.join()
+                if (token.cancelled || !isActive) return@launch
+                block(token)
+            }
+        }
+        return token
+    }
+
+    fun cancelAndCleanup(cleanup: suspend () -> Unit) {
+        synchronized(lock) {
+            val prevToken = currentToken
+            val prevJob = currentJob
+            val prevCleanup = cleanupJob
+            currentToken = null
+            currentJob = null
+            prevToken?.cancel(scope)
+            prevJob?.cancel()
+            cleanupJob = scope.launch {
+                prevJob?.join()
+                prevCleanup?.join()
+                cleanup()
+            }
+        }
+    }
+
+    fun scheduleCleanup(forToken: Token? = null, cleanup: suspend () -> Unit) {
+        synchronized(lock) {
+            if (forToken != null && currentToken === forToken) {
+                currentToken = null
+                currentJob = null
+            }
+            val prevCleanup = cleanupJob
+            cleanupJob = scope.launch {
+                prevCleanup?.join()
+                cleanup()
+            }
+        }
     }
 }

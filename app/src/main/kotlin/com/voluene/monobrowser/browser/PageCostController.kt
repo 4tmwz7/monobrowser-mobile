@@ -2,6 +2,7 @@ package com.voluene.monobrowser.browser
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.BatteryManager
@@ -30,6 +31,7 @@ import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** What the cost controller asks of the facade: what is on screen and what plays. */
 internal interface PageCostHost {
@@ -78,14 +80,58 @@ internal class PageCostController(
     @Volatile private var startNetwork: Long? = null
     private var tickJob: kotlinx.coroutines.Job? = null
 
-    private var cellularAt = Long.MIN_VALUE
-    private var cellular = false
-    private var capacityAt = Long.MIN_VALUE
-    private var capacity = CostModel.DEFAULT_CAPACITY_MAH
+    /** Passively updated by [networkCallback] so [ingest] never performs ConnectivityManager Binder IPC on main. */
+    @Volatile private var onCellular = false
+    private val networkLock = Any()
+    private var closed = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile private var capacityAt = Long.MIN_VALUE
+    @Volatile private var capacity = CostModel.DEFAULT_CAPACITY_MAH
+    private val capacityRefreshing = AtomicBoolean(false)
 
     init {
-        core.scope.launch(kotlinx.coroutines.Dispatchers.IO) { startNetwork = networkNow() }
+        core.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            startNetwork = networkNow()
+            refreshCapacity()
+            registerNetworkObserver()
+        }
         startTicker()
+    }
+
+    private fun registerNetworkObserver() {
+        val cm = core.app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { onCellular = isCellularCaps(cm.getNetworkCapabilities(cm.activeNetwork)) }
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                onCellular = isCellularCaps(networkCapabilities)
+            }
+
+            override fun onLost(network: Network) {
+                onCellular = false
+            }
+        }
+        synchronized(networkLock) {
+            if (closed) return
+            if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) networkCallback = cb
+        }
+    }
+
+    private fun isCellularCaps(caps: NetworkCapabilities?): Boolean =
+        caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+
+    fun close() {
+        stopTicker()
+        val cb = synchronized(networkLock) {
+            closed = true
+            networkCallback.also { networkCallback = null }
+        }
+        if (cb != null) {
+            runCatching {
+                val cm = core.app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        }
     }
 
     private fun startTicker() {
@@ -173,7 +219,7 @@ internal class PageCostController(
         if (core.webViews[id] == null) return // released meanwhile
         val meter = meters.getOrPut(id) { TabMeter(tab.isPrivate) }
         val background = !host.appVisible || (id !in host.visibleTabIds && id != host.floatingTabId)
-        val change = meter.ingest(report, at, isCellular(at), id in host.audibleTabs, background = background) ?: return
+        val change = meter.ingest(report, at, onCellular, id in host.audibleTabs, background = background) ?: return
         if (!meter.isPrivate && !change.delta.isEmpty) {
             val fromReport = HostUtils.normalizeHost(change.host)?.takeIf { SiteCostOps.isValidHost(it) }
             val fromTab = tab.url.takeIf { UrlUtils.isHttpUrl(it) }?.let { HostUtils.normalizeHost(it) }?.takeIf { SiteCostOps.isValidHost(it) }
@@ -181,18 +227,6 @@ internal class PageCostController(
             if (site != null) store.add(site, change.delta)
         }
         if (report.top == 1) evaluate(id, tab, meter, at)
-    }
-
-    private fun isCellular(now: Long): Boolean {
-        if (cellularAt == Long.MIN_VALUE || now - cellularAt > NETWORK_CACHE_MS) {
-            cellularAt = now
-            cellular = runCatching {
-                val cm = core.app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-                caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            }.getOrDefault(false)
-        }
-        return cellular
     }
 
     // --- Slowing down ---
@@ -327,24 +361,29 @@ internal class PageCostController(
         return if (rx < 0 || tx < 0) null else rx + tx
     }
 
-    /** The battery's size from the charge counter and level (no permission needed), refreshed every few minutes. */
+    /** The battery's size from the charge counter and level (no permission needed), refreshed off the main thread. */
     private fun capacityMah(): Double {
         val now = SystemClock.elapsedRealtime()
-        if (capacityAt == Long.MIN_VALUE || now - capacityAt > CAPACITY_CACHE_MS) {
-            capacityAt = now
-            runCatching {
-                val bm = core.app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                capacity = CostModel.capacityMah(
-                    bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
-                )
+        if ((capacityAt == Long.MIN_VALUE || now - capacityAt > CAPACITY_CACHE_MS) && capacityRefreshing.compareAndSet(false, true)) {
+            core.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try { refreshCapacity() } finally { capacityRefreshing.set(false) }
             }
         }
         return capacity
     }
 
+    private fun refreshCapacity() {
+        capacityAt = SystemClock.elapsedRealtime()
+        runCatching {
+            val bm = core.app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            capacity = CostModel.capacityMah(
+                bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER), bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+            )
+        }
+    }
+
     private companion object {
         const val TICK_MS = 5_000L
-        const val NETWORK_CACHE_MS = 10_000L
         const val CAPACITY_CACHE_MS = 300_000L
         const val RELEASE_JS = "window.__monoSlow&&window.__monoSlow(0)"
     }

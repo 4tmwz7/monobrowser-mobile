@@ -80,10 +80,10 @@ const val PRIVATE_PROFILE_NAME = "private"
 class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, com.voluene.monobrowser.media.WebMediaControl {
     private val monoApp = app as com.voluene.monobrowser.MonoApp
 
-    /** User preferences (`settings.json`); reuses pre-33 LocaleHelper decode when available to avoid double parsing. */
+    /** User preferences (`settings.json`); reuses pre-33 LocaleHelper or 33+ startup IO preload to avoid main-thread disk IO. */
     private val settingsFile = StateFile(
         File(app.filesDir, "settings.json"), AppSettings(), SettingsCodec::decode, SettingsCodec::encode, viewModelScope,
-        preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings(),
+        preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings() ?: monoApp.consumePreloadedSettings(),
     )
     val settings: StateFlow<AppSettings> = settingsFile.state
 
@@ -136,7 +136,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** HTTPS-Only, certificate warnings, error pages (see [LoadGuard]). */
     private val loadGuard = LoadGuard(core, commands, appearance)
 
-    val history = HistoryDb(app)
+    val history: HistoryDb = monoApp.historyDb
 
     /** Blocked-request counters of normal tabs (process-wide, `block-stats.json`): today and total. */
     val blockStats: com.voluene.monobrowser.adblock.BlockStats get() = monoApp.blockStats
@@ -365,7 +365,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         com.voluene.monobrowser.highlights.HighlightCodec::decode, com.voluene.monobrowser.highlights.HighlightCodec::encode, viewModelScope,
         loadInBackground = true,
     )
-    private val highlightControl = HighlightController(core, highlightFile, notes, { privateSession.locked.value }, { visibleTabIds })
+    private val highlightControl = HighlightController(core, highlightFile, notes, { privateSession.locked.value }, { visibleTabIds }, monoApp.persistScope)
     val highlightUi: StateFlow<HighlightUi?> = highlightControl.ui
     val highlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.data
     val privateHighlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.privateData
@@ -631,7 +631,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private var pendingPrivateWarning = false
 
     init {
-        com.voluene.monobrowser.widget.WidgetUpdates.attach(app, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         webMedia.control = this
         monoApp.exitCleaner = exitCleaner
         handoff.host = handoffControl
@@ -649,7 +648,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 .drop(1).collect { userscriptControl.reapplyAll() }
         }
         // Reopened in the same process (Back closed the Activity): the newest session may still be on its way to disk.
-        val saved = monoApp.latestSession ?: sessionStore.load()
+        val saved = monoApp.latestSession ?: monoApp.consumePreloadedSession { sessionStore.load() }
         // The safe-start tab and message once per process, not again for every manager before the launch settles.
         val announceSafeStart = pool.restoreDisabled && !monoApp.safeStartAnnounced
         if (announceSafeStart) monoApp.safeStartAnnounced = true
@@ -712,7 +711,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
-        if (updater.enabled) updater.notificationGate = updateGate
+        com.voluene.monobrowser.widget.WidgetUpdates.attach(monoApp, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
+        if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS) updater.notificationGate = updateGate
         if (pendingPrivateWarning) {
             pendingPrivateWarning = false
             if (!pool.hasPrivateProfile) _privateWarning.value = true
@@ -1541,6 +1541,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onCleared() {
         ai.shutdown()
+        pageCost.close()
         identity.close()
         backup.close()
         if (com.voluene.monobrowser.BuildConfig.DEBUG) android.util.Log.d("MonoExit", "TabManager.onCleared")
@@ -1559,7 +1560,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // Private tabs are never kept: their cookies and storage go with them.
         if (hadPrivate) pool.deletePrivateProfile()
         if (hadPrivate && !pool.hasPrivateProfile && settingsFile.value.privateClearShared) privacy.clearSharedWebData()
-        historyRecorder.close()
     }
 
     /** Workspaces and tabs from a backup: tabs arrive asleep (they load when shown); private tabs here are kept. */

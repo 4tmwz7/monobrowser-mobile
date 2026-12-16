@@ -19,6 +19,13 @@ interface AdBlocker {
     fun decide(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision =
         if (shouldBlock(url, sourceUrl, resourceType)) BlockDecision.Block else BlockDecision.Allow
 
+    /**
+     * Same as [decide] when the caller already verified [isActiveFor] for [sourceUrl] in the same request,
+     * avoiding a duplicate exception-list lookup on the subresource hot path.
+     */
+    fun decideActive(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision =
+        decide(url, sourceUrl, resourceType)
+
     /** False when blocking is globally off or [host] (page host) is on the per-site exception list. */
     fun isEnabledFor(host: String?): Boolean = true
 
