@@ -55,8 +55,9 @@ internal class FaviconFetcher(
     private fun fetch(host: String, probe: FaviconCandidates.Probe, userAgent: String, version: Int) {
         if (!favicons.claimFetch(host, version)) return
         for (candidate in FaviconCandidates.rank(probe.links, probe.pageUrl)) {
-            val bytes = runCatching { download(candidate, probe.pageUrl, userAgent) }.getOrNull() ?: continue
-            val bitmap = runCatching { decode(bytes) }.getOrNull() ?: continue
+            val bytes = runCatching { download(candidate.url, probe.pageUrl, userAgent) }.getOrNull() ?: continue
+            // Anything wrong with a file, a stack overflow or lack of memory included: the next candidate.
+            val bitmap = runCatching { decode(bytes, candidate.monochrome) }.getOrNull() ?: continue
             try {
                 runCatching { favicons.save(host, bitmap, version) }
             } finally {
@@ -79,7 +80,7 @@ internal class FaviconFetcher(
                 connection.connectTimeout = TIMEOUT_MS
                 connection.readTimeout = TIMEOUT_MS
                 connection.setRequestProperty("User-Agent", userAgent)
-                connection.setRequestProperty("Accept", "image/png,image/x-icon,image/webp,image/*;q=0.8")
+                connection.setRequestProperty("Accept", "image/svg+xml,image/png,image/x-icon,image/webp,image/*;q=0.8")
                 val code = connection.responseCode
                 if (code in 300..399) {
                     url = URL(URL(url), connection.getHeaderField("Location") ?: return null).toString()
@@ -107,9 +108,11 @@ internal class FaviconFetcher(
     private fun blocked(url: String, pageUrl: String): Boolean =
         adBlocker.isActiveFor(pageUrl) && adBlocker.decideActive(url, pageUrl, ResourceType.IMAGE) != BlockDecision.Allow
 
-    private fun decode(bytes: ByteArray): Bitmap? {
+    /** A raster image; what is not one may be an SVG ([SvgIcon]). */
+    private fun decode(bytes: ByteArray, monochrome: Boolean): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return SvgIcon.render(bytes, monochrome)
         if (options.outWidth !in 1..MAX_DIMENSION || options.outHeight !in 1..MAX_DIMENSION) return null
         options.inJustDecodeBounds = false
         options.inSampleSize = FaviconPolicy.sampleSize(maxOf(options.outWidth, options.outHeight))

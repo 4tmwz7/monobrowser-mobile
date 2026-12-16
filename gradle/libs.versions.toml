@@ -13,6 +13,7 @@ robolectric = "4.17"
 # ML Kit GenAI (Gemini Nano via AICore): Prompt API is stable, Summarization is still beta (both minSdk 26).
 # Handoff (docs/handoff-protocol.md): X25519 on every API level (the platform only has it from API 33), QR encode/decode, camera for the scanner.
 tink = "1.24.0"
+androidsvg = "1.4"
 zxing = "3.5.4"
 camerax = "1.5.1"
 mlkitGenaiPrompt = "1.0.0"
@@ -31,6 +32,7 @@ androidx-compose-material-icons = { module = "androidx.compose.material:material
 mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkitGenaiPrompt" }
 mlkit-genai-summarization = { module = "com.google.mlkit:genai-summarization", version.ref = "mlkitGenaiSummarization" }
 tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
