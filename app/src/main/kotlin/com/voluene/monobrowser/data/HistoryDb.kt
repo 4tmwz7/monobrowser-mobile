@@ -37,6 +37,23 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         }
     }
 
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Safe recovery if a newer schema is downgraded back to this build: rebuild history_urls when `history` is
+        // compatible, otherwise drop and recreate instead of failing with SQLiteException.
+        db.execSQL("DROP TABLE IF EXISTS history_urls")
+        runCatching {
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_visited ON history (visited_at)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_url ON history (url)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_visited_url ON history (visited_at, url)")
+            createUrlSummaryTable(db)
+            rebuildUrlSummary(db)
+        }.onFailure {
+            db.execSQL("DROP TABLE IF EXISTS history_urls")
+            db.execSQL("DROP TABLE IF EXISTS history")
+            onCreate(db)
+        }
+    }
+
     /**
      * One summary row per distinct URL (visit count, latest title, latest visit id/timestamp).
      * Lets [suggest] and [recent] walk pre-sorted indexes with zero GROUP BY / temp sort on up to 10k visit rows.

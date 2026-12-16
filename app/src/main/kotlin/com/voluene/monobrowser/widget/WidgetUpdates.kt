@@ -125,7 +125,7 @@ object WidgetUpdates {
         settings: Flow<AppSettings>,
         historyRevision: Flow<Int>,
     ) {
-        appScope.launch {
+        scope.launch {
             delay(INITIAL_REFRESH_DELAY_MS)
             refresh(app)
         }

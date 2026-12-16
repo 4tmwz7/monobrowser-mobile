@@ -103,6 +103,7 @@ class TabMeter(val isPrivate: Boolean) {
 
     private val docs = LinkedHashMap<String, Last>()
 
+    @Volatile
     var totals = CostCounters.EMPTY
         private set
     /** The page's own host (from its main frame) for attributing frames; null until it reported. */

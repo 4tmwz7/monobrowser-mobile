@@ -365,7 +365,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         com.voluene.monobrowser.highlights.HighlightCodec::decode, com.voluene.monobrowser.highlights.HighlightCodec::encode, viewModelScope,
         loadInBackground = true,
     )
-    private val highlightControl = HighlightController(core, highlightFile, notes, { privateSession.locked.value }, { visibleTabIds })
+    private val highlightControl = HighlightController(core, highlightFile, notes, { privateSession.locked.value }, { visibleTabIds }, monoApp.persistScope)
     val highlightUi: StateFlow<HighlightUi?> = highlightControl.ui
     val highlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.data
     val privateHighlights: StateFlow<com.voluene.monobrowser.highlights.HighlightData> = highlightControl.privateData

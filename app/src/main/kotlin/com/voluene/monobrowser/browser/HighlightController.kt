@@ -16,11 +16,11 @@ import com.voluene.monobrowser.highlights.HighlightUrl
 import com.voluene.monobrowser.highlights.PageHighlights
 import com.voluene.monobrowser.notes.NotesRepository
 import com.voluene.monobrowser.util.StateFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** What the highlights UI shows over a page (one thing at a time). */
@@ -49,6 +49,8 @@ internal class HighlightController(
     private val notes: NotesRepository,
     private val privateLocked: () -> Boolean,
     private val visibleTabIds: () -> Set<Long>,
+    /** App-wide serial IO scope (`MonoApp.persistScope`) so mirrors survive ViewModel teardown and drain on exit. */
+    private val mirrorScope: CoroutineScope,
 ) {
     /** Saved highlights (normal tabs). */
     val data: StateFlow<HighlightData> = file.state
@@ -63,10 +65,6 @@ internal class HighlightController(
 
     /** The page key whose highlights the tab's current document shows (the script has them). */
     private val applied = HashMap<Long, String>()
-
-    /** Serial IO lane for note mirroring so rapid highlight edits stay ordered without blocking the main thread. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val mirrorDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     // --- State and edits ---
 
@@ -288,22 +286,24 @@ internal class HighlightController(
     /** Writes the section of the page [key] into its note, or - with [removedFrom], the page's last state - takes it out. */
     private fun mirror(isPrivate: Boolean, key: String, removedFrom: PageHighlights? = null) {
         if (isPrivate) return
-        core.scope.launch(mirrorDispatcher) {
+        mirrorScope.launch {
             val page = HighlightOps.page(file.value, key)
             if (page == null) {
                 removedFrom?.let(::unmirror)
-                return@launch
+            } else {
+                val existing = findNote(page)
+                if (existing == null) {
+                    val created = notes.create(HighlightMarkdown.newNote(page))
+                    file.update { HighlightOps.setNoteId(it, key, created) }
+                } else {
+                    val text = notes.read(existing)
+                    val next = HighlightMarkdown.apply(text, page)
+                    if (next != text) notes.save(existing, next)
+                    if (page.noteId != existing) file.update { HighlightOps.setNoteId(it, key, existing) }
+                }
             }
-            val existing = findNote(page)
-            if (existing == null) {
-                val created = notes.create(HighlightMarkdown.newNote(page))
-                file.update { HighlightOps.setNoteId(it, key, created) }
-                return@launch
-            }
-            val text = notes.read(existing)
-            val next = HighlightMarkdown.apply(text, page)
-            if (next != text) notes.save(existing, next)
-            if (page.noteId != existing) file.update { HighlightOps.setNoteId(it, key, existing) }
+            // If the ViewModel closed while this mirror ran, NotesRepository's own debounced writer was cancelled: flush now.
+            if (!core.scope.isActive) notes.flush()
         }
     }
 
