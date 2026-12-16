@@ -63,6 +63,8 @@ class UpdateManager(context: Context) {
 
     private var started = false
     private var job: Job? = null
+    private val cleanupLock = Any()
+    private var cleanupJob: Job? = null
     private var sessionId = -1
     /** Downloaded + verified APK that survives a cancelled system prompt. */
     private var readyFile: File? = null
@@ -186,8 +188,10 @@ class UpdateManager(context: Context) {
         _status.update {
             it.copy(phase = UpdatePhase.DOWNLOADING, downloadedBytes = 0, totalBytes = release.apkSize, error = null, errorDetail = null)
         }
+        val pendingCleanup = synchronized(cleanupLock) { cleanupJob }
         job = scope.launch {
             try {
+                pendingCleanup?.join()
                 val ready = readyFile?.takeIf { it.isFile && it.name == release.apkName }
                 val file = ready ?: download(release)
                 if (file == null) return@launch // cancelled
@@ -205,24 +209,37 @@ class UpdateManager(context: Context) {
         }
     }
 
+    private fun clearUpdatesAsync(afterJob: Job? = null, clearNotice: Boolean = false) {
+        synchronized(cleanupLock) {
+            val prevCleanup = cleanupJob
+            cleanupJob = scope.launch {
+                afterJob?.join()
+                prevCleanup?.join()
+                if (clearNotice) UpdateNoticeStore.clear(context)
+                runCatching { updatesDir.deleteRecursively() }
+            }
+        }
+    }
+
     /** Aborts a download or a pending install; the release stays available. */
     fun cancel() {
         cancelled = true
-        job?.cancel()
+        val prev = job
+        prev?.cancel()
         job = null
         abandonSession()
-        UpdateNoticeStore.clear(context)
-        runCatching { updatesDir.deleteRecursively() }
         readyFile = null
+        clearUpdatesAsync(afterJob = prev, clearNotice = true)
         _status.update { if (it.release != null) it.copy(phase = UpdatePhase.AVAILABLE, error = null, errorDetail = null) else it }
     }
 
     private fun fail(error: UpdateError, detail: String? = null) {
-        UpdateNoticeStore.clear(context)
         _status.update { it.copy(phase = UpdatePhase.FAILED, error = error, errorDetail = detail) }
         if (error != UpdateError.INSTALL_CANCELLED) {
-            runCatching { updatesDir.deleteRecursively() }
             readyFile = null
+            clearUpdatesAsync(clearNotice = true)
+        } else {
+            scope.launch { UpdateNoticeStore.clear(context) }
         }
     }
 
@@ -349,8 +366,8 @@ class UpdateManager(context: Context) {
             InstallStatus.SUCCESS -> {
                 // The system replaces the app and kills this process; clean up in case it survives.
                 sessionId = -1
-                runCatching { updatesDir.deleteRecursively() }
                 readyFile = null
+                clearUpdatesAsync()
                 _status.update { it.copy(phase = UpdatePhase.IDLE, release = null) }
             }
             else -> {

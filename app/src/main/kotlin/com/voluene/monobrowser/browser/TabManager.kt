@@ -712,7 +712,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
-        if (updater.enabled) updater.notificationGate = updateGate
+        if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS) updater.notificationGate = updateGate
         if (pendingPrivateWarning) {
             pendingPrivateWarning = false
             if (!pool.hasPrivateProfile) _privateWarning.value = true
