@@ -123,7 +123,7 @@ class MonoWebViewClient(
         blockedUrls.get(url, type)?.let { cached ->
             return if (cached is BlockDecision.Redirect) redirectResponse(cached) else blockedResponse()
         }
-        val decision = adBlocker.decide(url, pageUrl, type)
+        val decision = adBlocker.decideActive(url, pageUrl, type)
         if (decision is BlockDecision.Allow) return null
         if (blockedUrls.record(url, type, decision)) {
             blockStats?.record(type)
@@ -133,7 +133,7 @@ class MonoWebViewClient(
     }
 
     /** An empty answer (204). A fresh stream each time: a response owns its stream. */
-    private fun blockedResponse() = WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+    private fun blockedResponse() = WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(EMPTY_BYTES))
 
     /** The stand-in resource of a `$redirect` rule (an empty script, a 1x1 gif, ...). */
     private fun redirectResponse(r: BlockDecision.Redirect) =
@@ -209,6 +209,10 @@ class MonoWebViewClient(
 
     override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
         events.onScaleChanged(tabId, oldScale, newScale, (view as? MonoWebView)?.isUserZooming() == true)
+    }
+
+    private companion object {
+        val EMPTY_BYTES = ByteArray(0)
     }
 }
 

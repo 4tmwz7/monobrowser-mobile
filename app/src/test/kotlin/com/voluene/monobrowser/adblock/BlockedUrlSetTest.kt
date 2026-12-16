@@ -61,7 +61,9 @@ class BlockedUrlSetTest {
 
     @Test fun shortUrlsKeepTheirWholeText() {
         val set = BlockedUrlSet()
-        assertTrue(set.key("https://a.example/", script).endsWith("https://a.example/"))
+        val url = "https://a.example/"
+        assertTrue(set.urlKey(url) === url)
+        assertTrue(set.key(url, script).endsWith(url))
     }
 
     @Test fun concurrentThreadsCountEachUrlExactlyOnce() {

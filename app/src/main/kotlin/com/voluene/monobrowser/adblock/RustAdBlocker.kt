@@ -97,10 +97,14 @@ class RustAdBlocker internal constructor(
         decide(url, sourceUrl, resourceType) !is BlockDecision.Allow
 
     override fun decide(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision {
+        if (!enabled || exceptions.contains(sourceUrl)) return BlockDecision.Allow
+        return decideActive(url, sourceUrl, resourceType)
+    }
+
+    override fun decideActive(url: String, sourceUrl: String?, resourceType: ResourceType): BlockDecision {
         if (!enabled) return BlockDecision.Allow
         val e = engine ?: return BlockDecision.Allow
         if (!url.startsWith("http", ignoreCase = true) && !url.startsWith("ws", ignoreCase = true)) return BlockDecision.Allow
-        if (exceptions.contains(sourceUrl)) return BlockDecision.Allow
         val decision = try {
             NativeVerdict.parse(e.check(url, sourceUrl.orEmpty(), resourceType))
         } catch (t: Throwable) {
