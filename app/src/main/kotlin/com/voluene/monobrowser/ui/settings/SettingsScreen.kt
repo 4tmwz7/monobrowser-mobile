@@ -76,6 +76,14 @@ import com.voluene.monobrowser.ui.common.MonoSwitch
 import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.ui.common.TextInputDialog
 import com.voluene.monobrowser.ui.theme.hexColor
+import com.voluene.monobrowser.settings.AppPalette
+import com.voluene.monobrowser.settings.Palettes
+import com.voluene.monobrowser.ui.common.PalettePicker
+import com.voluene.monobrowser.ui.common.paletteName
+import com.voluene.monobrowser.ui.common.shownPalette
+import com.voluene.monobrowser.ui.theme.accent
+import com.voluene.monobrowser.ui.theme.dynamicThemeProvider
+import com.voluene.monobrowser.ui.theme.themeTokens
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -225,6 +233,41 @@ internal fun Section(title: String) {
         title.uppercase(), color = scheme.onBackground, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
         modifier = Modifier.fillMaxWidth().background(scheme.surfaceVariant).padding(horizontal = 16.dp, vertical = 8.dp),
     )
+}
+
+/** The default theme's name, with its palette once it is not the monochrome one. */
+@Composable
+internal fun defaultThemeName(settings: AppSettings): String {
+    val palette = Palettes.effective(settings.appPalette, android.os.Build.VERSION.SDK_INT)
+    return if (palette == AppPalette.MONO) stringResource(R.string.settings_theme_default)
+    else stringResource(R.string.settings_theme_default_palette, stringResource(paletteName(palette)))
+}
+
+/** The palette swatches, next to "Light / dark"; found by the search under its title and the palettes' names. */
+@Composable
+internal fun PaletteRow(settings: AppSettings, onSelect: (AppPalette) -> Unit) {
+    val words = LocalSettingsQueryWords.current
+    val query = LocalSettingsQuery.current
+    val category = LocalSettingsCategoryLabel.current
+    val title = stringResource(R.string.settings_palette)
+    val sdk = android.os.Build.VERSION.SDK_INT
+    val selected = shownPalette(settings, sdk)
+    val names = Palettes.available(sdk).map { stringResource(paletteName(it)) }
+    if (words.isNotEmpty() && !settingMatchesWords(words, title, (names + listOfNotNull(category)).joinToString(" "))) return
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (query.isNotBlank() && category != null) {
+            Text(category.uppercase(), color = scheme.onBackground.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(bottom = 2.dp))
+        }
+        Text(title, color = scheme.onBackground, fontSize = 16.sp)
+        // A ready-made or custom theme overrides the palette: say so, nothing is marked.
+        if (selected == null) {
+            val theme = Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_custom)
+            Text(stringResource(R.string.settings_palette_theme_override, theme), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        PalettePicker(selected, settings.themeMode, onSelect, Modifier.padding(top = 10.dp))
+    }
+    HairLine()
 }
 
 @Composable
@@ -506,20 +549,25 @@ private fun ThemePage(manager: TabManager, onBack: () -> Unit, open: (Page) -> U
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     SubPage(stringResource(R.string.settings_theme), onBack) {
         Text(stringResource(R.string.settings_theme_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-        ThemeRow(stringResource(R.string.settings_theme_default), null, settings.themeId == Themes.DEFAULT_ID) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val own = Themes.tokens(Themes.DEFAULT_ID, settings.themeMode, systemDark, null, settings.appPalette, dynamicThemeProvider(context))
+        ThemeRow(
+            defaultThemeName(settings), null, settings.themeId == Themes.DEFAULT_ID,
+            swatch = listOf(own.bg, own.fg, own.accent, own.danger),
+        ) {
             manager.updateSettings { it.copy(themeId = Themes.DEFAULT_ID) }
         }
         Themes.PRESETS.forEach { preset ->
             ThemeRow(preset.name, preset, settings.themeId == preset.id) { manager.updateSettings { it.copy(themeId = preset.id) } }
         }
         // Custom: starts from the colours of the theme in use (or the custom colours saved earlier) and opens the editor.
-        val custom = settings.customTheme ?: CustomThemes.fromTokens(Themes.tokens(settings.themeId, settings.themeMode, systemDark))
+        val custom = settings.customTheme ?: CustomThemes.fromTokens(themeTokens(context, settings, systemDark))
         ThemeRow(
             stringResource(R.string.settings_theme_custom), null, settings.themeId == CustomThemes.ID,
             swatch = listOf(custom.bg, custom.fg, custom.accent, custom.danger), detail = stringResource(R.string.settings_theme_custom_hint),
         ) {
             manager.updateSettings { s ->
-                s.copy(themeId = CustomThemes.ID, customTheme = s.customTheme ?: CustomThemes.fromTokens(Themes.tokens(s.themeId, s.themeMode, systemDark)))
+                s.copy(themeId = CustomThemes.ID, customTheme = s.customTheme ?: CustomThemes.fromTokens(themeTokens(context, s, systemDark)))
             }
             open(Page.ThemeEditor)
         }
@@ -537,7 +585,7 @@ private fun ThemeRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(18.dp).border(2.dp, scheme.outline, MonoShape.small).padding(3.dp)) {
-            if (selected) Box(Modifier.fillMaxSize().background(scheme.onBackground))
+            if (selected) Box(Modifier.fillMaxSize().background(accent.fill))
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(name, color = scheme.onBackground, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)

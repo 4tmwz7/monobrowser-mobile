@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.voluene.monobrowser.ui.common.NavigationMode
+import com.voluene.monobrowser.ui.theme.accent
 
 /** How the miniature is drawn. [material] / [rounded] are the style (MONO: square, outlined; MATERIAL: soft, filled). */
 data class MiniSpec(
@@ -31,7 +32,7 @@ data class MiniSpec(
     val nav: NavigationMode,
 )
 
-private class MiniColors(val bg: Color, val fg: Color)
+private class MiniColors(val bg: Color, val fg: Color, val accent: Color)
 
 /** Page contents of the miniature: a start page, an article, a fresh new tab. */
 private enum class Page { START, ARTICLE, FRESH }
@@ -44,7 +45,7 @@ private enum class Page { START, ARTICLE, FRESH }
 @Composable
 fun BrowserMiniature(spec: MiniSpec, modifier: Modifier = Modifier, frame: (() -> DemoFrame?)? = null) {
     val scheme = MaterialTheme.colorScheme
-    val colors = MiniColors(scheme.background, scheme.onBackground)
+    val colors = MiniColors(scheme.background, scheme.onBackground, accent.fill)
     val outer = if (spec.material || spec.rounded) RoundedCornerShape(14.dp) else RectangleShape
     Canvas(
         modifier.aspectRatio(MiniLayout.ASPECT).clip(outer)
@@ -145,7 +146,9 @@ private fun DrawScope.drawPage(spec: MiniSpec, c: MiniColors, page: Page) {
         Page.START -> {
             val tile = (w - margin * 2 - w * 0.04f * 3) / 4f
             for (row in 0..1) for (col in 0..3) {
-                drawBox(spec, c, Offset(margin + col * (tile + w * 0.04f), y0 + row * (tile + w * 0.05f)), Size(tile, tile), 0.05f)
+                val at = Offset(margin + col * (tile + w * 0.04f), y0 + row * (tile + w * 0.05f))
+                drawBox(spec, c, at, Size(tile, tile), 0.05f)
+                if (row == 0 && col == 0 && c.accent != c.fg) drawRoundRect(c.accent, at, Size(tile, tile), radius(spec, 0.05f))
             }
             val cardTop = y0 + 2 * (tile + w * 0.05f) + h * 0.02f
             drawBox(spec, c, Offset(margin, cardTop), Size(w - margin * 2, h * 0.2f), 0.04f)
@@ -218,7 +221,7 @@ private fun DrawScope.drawBarShape(spec: MiniSpec, c: MiniColors, topLeft: Offse
 private fun DrawScope.drawBarContent(c: MiniColors, x: Float, top: Float, width: Float, barH: Float, withButtons: Boolean) {
     val cy = top + barH / 2
     val dot = barH * 0.16f
-    drawCircle(c.fg.copy(alpha = 0.5f), dot, Offset(x + barH * 0.45f, cy))
+    drawCircle(c.accent.copy(alpha = if (c.accent == c.fg) 0.5f else 1f), dot, Offset(x + barH * 0.45f, cy))
     drawLine(c, x + barH * 0.85f, cy - size.height * 0.004f, width * (if (withButtons) 0.45f else 0.55f), 0.45f)
     if (withButtons) {
         val bx = x + width - barH * 1.7f

@@ -1,7 +1,9 @@
 package com.voluene.monobrowser.ui.onboarding
 
+import com.voluene.monobrowser.settings.AppPalette
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.BarStyle
+import com.voluene.monobrowser.settings.Palettes
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.NavigationMode
@@ -14,14 +16,27 @@ import org.junit.Test
 
 class OnboardingLogicTest {
     @Test fun aNewInstallationStartsInMaterial() {
-        assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings()).uiStyle)
-        assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings(uiStyle = UiStyle.MATERIAL)).uiStyle)
+        assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings(), 36).uiStyle)
+        assertEquals(UiStyle.MATERIAL, OnboardingLogic.seedLook(AppSettings(uiStyle = UiStyle.MATERIAL), 36).uiStyle)
+        assertEquals(AppPalette.DYNAMIC, OnboardingLogic.seedLook(AppSettings(), 31).appPalette)
+        assertEquals(AppPalette.BLUE, OnboardingLogic.seedLook(AppSettings(), 30).appPalette)
+    }
+
+    @Test fun thePaletteFollowsTheLookUntilOneIsPicked() {
+        val material = OnboardingLogic.seedLook(AppSettings(), 36)
+        val mono = OnboardingLogic.withLook(material, UiStyle.MONO, 36)
+        assertEquals(AppPalette.MONO, mono.appPalette)
+        assertEquals(AppPalette.DYNAMIC, OnboardingLogic.withLook(mono, UiStyle.MATERIAL, 36).appPalette)
+
+        val picked = Palettes.choose(material, AppPalette.ROSE)
+        assertEquals(AppPalette.ROSE, OnboardingLogic.withLook(picked, UiStyle.MONO, 36).appPalette)
+        assertEquals(AppPalette.ROSE, OnboardingLogic.withLook(picked, UiStyle.MATERIAL, 36).appPalette)
     }
 
     @Test fun seedingKeepsTheOtherSettings() {
         val s = AppSettings(searchEngine = SearchEngine.BRAVE, barStyle = BarStyle.DOCKED)
-        val seeded = OnboardingLogic.seedLook(s)
-        assertEquals(s.copy(uiStyle = UiStyle.MATERIAL), seeded)
+        val seeded = OnboardingLogic.seedLook(s, 36)
+        assertEquals(s.copy(uiStyle = UiStyle.MATERIAL, appPalette = AppPalette.DYNAMIC), seeded)
     }
 
     @Test fun autoBarFloatsOnlyWithGestureNavigation() {

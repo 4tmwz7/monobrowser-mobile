@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -351,7 +352,7 @@ private fun ResultRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Square marker: filled for the highlighted row, the one that the Go / Enter key executes.
-        Box(Modifier.size(8.dp).border(1.dp, scheme.onBackground, RectangleShape).background(if (selected) scheme.onBackground else scheme.background))
+        Box(Modifier.size(8.dp).border(1.dp, if (selected) accent.fill else scheme.onBackground, RectangleShape).background(if (selected) accent.fill else scheme.background))
         Column(Modifier.weight(1f)) {
             Text(title, color = scheme.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) {

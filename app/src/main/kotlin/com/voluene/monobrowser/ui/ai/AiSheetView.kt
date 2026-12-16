@@ -48,6 +48,7 @@ import com.voluene.monobrowser.ui.common.maxWidth
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import com.voluene.monobrowser.ui.common.rememberWindowClass
 import com.voluene.monobrowser.ui.theme.ShapeSize
+import com.voluene.monobrowser.ui.theme.accent
 
 /**
  * The AI summary sheet: streams the summary of the page, offers copy, save to notes (never on a private tab) and read
@@ -150,7 +151,7 @@ internal fun Status(text: String, busy: Boolean, progress: Float? = null) {
         Text(text, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp)
         Box(Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant)) {
             if (progress != null) {
-                Box(Modifier.fillMaxWidth(progress).height(2.dp).background(scheme.onBackground))
+                Box(Modifier.fillMaxWidth(progress).height(2.dp).background(accent.fill))
             } else if (busy) {
                 IndeterminateLine()
             }
@@ -169,7 +170,7 @@ private fun IndeterminateLine() {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(2.dp)) {
         Box(
             Modifier.padding(start = maxWidth * x * 0.7f).width(maxWidth * 0.3f).height(2.dp)
-                .background(MaterialTheme.colorScheme.onBackground),
+                .background(accent.fill),
         )
     }
 }

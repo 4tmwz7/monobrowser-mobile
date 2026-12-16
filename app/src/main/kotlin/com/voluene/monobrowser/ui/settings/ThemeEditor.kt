@@ -57,6 +57,7 @@ import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.theme.hexColor
+import com.voluene.monobrowser.ui.theme.themeTokens
 
 /** Settings → Appearance → Color theme → Custom: hex fields, a compact HSV picker, a live preview and contrast warnings. */
 @Composable
@@ -65,11 +66,12 @@ internal fun ThemeEditorPage(manager: TabManager, onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val systemDark = isSystemInDarkTheme()
     // The colours in use: the stored custom theme, or (if another theme got selected meanwhile) that theme's colours.
-    val current = CustomThemes.fromTokens(Themes.tokens(settings.themeId, settings.themeMode, systemDark, settings.customTheme))
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val current = CustomThemes.fromTokens(themeTokens(context, settings, systemDark))
     var selected by remember { mutableStateOf<ThemeToken?>(null) }
     fun change(token: ThemeToken, hex: String) {
         manager.updateSettings { s ->
-            val base = CustomThemes.fromTokens(Themes.tokens(s.themeId, s.themeMode, systemDark, s.customTheme))
+            val base = CustomThemes.fromTokens(themeTokens(context, s, systemDark))
             s.copy(themeId = CustomThemes.ID, customTheme = base.with(token, hex))
         }
     }

@@ -32,6 +32,7 @@ import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.update.UpdateNotesSheet
 import com.voluene.monobrowser.ui.update.updateStatusText
 import com.voluene.monobrowser.update.UpdatePhase
+import com.voluene.monobrowser.settings.Palettes
 
 /** What an item needs from the screen around it: the manager, the live settings, navigation and the shared dialogs. */
 internal class SettingsEnv(
@@ -195,7 +196,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.THEME -> SettingRow(
             stringResource(R.string.settings_theme),
             if (settings.themeId == CustomThemes.ID) stringResource(R.string.settings_theme_custom)
-            else Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_default),
+            else Themes.find(settings.themeId)?.name ?: defaultThemeName(settings),
             onClick = { env.open(Page.Theme) },
         )
         SettingsItem.UI_STYLE -> SettingRow(
@@ -206,6 +207,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         // Rounded corners are an option of the MONO look; MATERIAL is always rounded.
         SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
+        SettingsItem.PALETTE -> PaletteRow(settings) { palette -> env.update { Palettes.choose(it, palette) } }
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.BAR_STYLE -> SettingRow(stringResource(R.string.settings_bar_style), names.barStyles[settings.barStyle], onClick = { env.showDialog("barStyle") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })

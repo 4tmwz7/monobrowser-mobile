@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ob_colors_heading">Colors</string>
+    <string name="ob_colors_text">Choose light or dark and a color palette. You can change both later in Settings.</string>
+    <string name="ob_colors_mode">Light or dark</string>
+    <string name="ob_colors_palette">Palette</string>
+    <string name="ob_colors_dynamic_hint">The colors follow your wallpaper.</string>
+    <string name="palette_mono">Black and white</string>
+    <string name="palette_dynamic">Wallpaper</string>
+    <string name="palette_blue">Blue</string>
+    <string name="palette_green">Green</string>
+    <string name="palette_purple">Purple</string>
+    <string name="palette_orange">Orange</string>
+    <string name="palette_rose">Rose</string>
+    <string name="settings_palette">Color palette</string>
+    <string name="settings_palette_theme_override">The %1$s theme has its own colors. Picking a palette switches to the default theme.</string>
+    <string name="settings_theme_default_palette">Default (%1$s)</string>
+</resources>

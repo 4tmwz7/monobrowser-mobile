@@ -2,13 +2,14 @@ package com.voluene.monobrowser.ui.onboarding
 
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.BarStyle
+import com.voluene.monobrowser.settings.Palettes
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsCodec
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.NavigationMode
 
 /** The pages of the first-launch flow, in order. */
-enum class OnboardingStep { LANGUAGE, LOOK, SEARCH, BAR, GESTURES, DEFAULT_BROWSER }
+enum class OnboardingStep { LANGUAGE, LOOK, COLORS, SEARCH, BAR, GESTURES, DEFAULT_BROWSER }
 
 /** Pure step arithmetic (desktop `onboarding.ts`: clampStep / nextStep / prevStep / isLastStep). */
 object OnboardingSteps {
@@ -43,7 +44,11 @@ enum class GesturesNavNote { AT_TOP, RAISED, DOCKED, BUTTONS }
 
 object OnboardingLogic {
     /** A new installation starts in the MATERIAL style; the user can switch to MONO on the "look" page. */
-    fun seedLook(s: AppSettings): AppSettings = if (s.uiStyle == UiStyle.MATERIAL) s else s.copy(uiStyle = UiStyle.MATERIAL)
+    fun seedLook(s: AppSettings, sdkInt: Int): AppSettings = withLook(s, UiStyle.MATERIAL, sdkInt)
+
+    /** [s] in [style]; the palette follows the look until the user picks one. */
+    fun withLook(s: AppSettings, style: UiStyle, sdkInt: Int): AppSettings =
+        s.copy(uiStyle = style, appPalette = if (s.appPaletteChosen) s.appPalette else Palettes.defaultFor(style, sdkInt))
 
     /** Whether the bar is a floating pill with this setting and navigation mode (AUTO: floating with gestures, docked with buttons). */
     fun isFloating(style: BarStyle, nav: NavigationMode): Boolean = when (style) {

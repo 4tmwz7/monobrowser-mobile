@@ -39,6 +39,7 @@ import com.voluene.monobrowser.data.BookmarkOps
 import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 
 /**
  * Picks what the start page shows: a tree of folders and bookmarks with square checkboxes. A ticked bookmark is a
@@ -139,6 +140,6 @@ private fun Check(selected: Boolean, label: String, onToggle: () -> Unit) {
 private fun Box22(checked: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.size(22.dp).border(2.dp, scheme.outline, RectangleShape).padding(4.dp)) {
-        if (checked) Box(Modifier.fillMaxSize().background(scheme.onBackground))
+        if (checked) Box(Modifier.fillMaxSize().background(accent.fill))
     }
 }

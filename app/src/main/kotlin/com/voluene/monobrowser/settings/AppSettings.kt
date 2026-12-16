@@ -98,6 +98,10 @@ data class AppSettings(
     /** Swipe up on the address bar (down when the bar is at the top). */
     val gestureSwipeUp: GestureAction = GestureAction.NEW_TAB,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Colours of the default theme. Settings written before this existed read as MONO, so nobody's colours change. */
+    val appPalette: AppPalette = AppPalette.MONO,
+    /** The user picked [appPalette] themselves: choosing a look no longer replaces it (see `OnboardingLogic.withLook`). */
+    val appPaletteChosen: Boolean = false,
     /** Light/dark of web pages (`prefers-color-scheme`), independent of the browser UI [themeMode]; per-site overrides win. */
     val pageThemeMode: ThemeMode = ThemeMode.SYSTEM,
     /** When a page is dark, darken sites that have no dark theme of their own (WebView algorithmic darkening). */

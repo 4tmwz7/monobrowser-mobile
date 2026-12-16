@@ -49,6 +49,7 @@ import com.voluene.monobrowser.update.UpdateError
 import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.update.UpdatePhase
 import com.voluene.monobrowser.update.UpdateStatus
+import com.voluene.monobrowser.ui.theme.accent
 
 @Composable
 fun updateErrorText(error: UpdateError?): String = stringResource(
@@ -95,7 +96,7 @@ fun UpdateProgress(status: UpdateStatus, modifier: Modifier = Modifier) {
         else -> return
     }
     Box(modifier.fillMaxWidth().height(4.dp).border(1.dp, scheme.outline, RectangleShape)) {
-        Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(scheme.onBackground))
+        Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent.fill))
     }
 }
 

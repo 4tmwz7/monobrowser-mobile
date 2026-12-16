@@ -52,6 +52,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.voluene.monobrowser.ui.browser.MenuEntry
+import com.voluene.monobrowser.ui.theme.accent
 
 /** Pure logic of the pointer menu's keyboard navigation. */
 object PointerMenuKeys {
@@ -140,9 +141,9 @@ fun PointerMenu(entries: List<MenuEntry>, anchor: PointerAnchor, onDismiss: () -
                     val hovered by source.collectIsHoveredAsState()
                     LaunchedEffect(hovered) { if (hovered && entry.enabled) selected = index }
                     val on = index == selected && entry.enabled
-                    val fg = if (on) scheme.background else scheme.onBackground.copy(alpha = if (entry.enabled) 1f else 0.35f)
+                    val fg = if (on) accent.on else scheme.onBackground.copy(alpha = if (entry.enabled) 1f else 0.35f)
                     Column(
-                        Modifier.fillMaxWidth().background(if (on) scheme.onBackground else scheme.background)
+                        Modifier.fillMaxWidth().background(if (on) accent.fill else scheme.background)
                             .hoverable(source).clickable(enabled = entry.enabled) { run(index) }.handCursor(entry.enabled)
                             .padding(horizontal = 12.dp, vertical = if (entry.subtitle != null) 6.dp else 8.dp),
                     ) {

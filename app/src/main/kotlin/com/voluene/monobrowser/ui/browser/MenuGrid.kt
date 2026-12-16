@@ -133,6 +133,7 @@ import com.voluene.monobrowser.ui.common.rememberWindowClass
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.theme.ShapeSize
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -422,12 +423,13 @@ private fun TileGrid(tiles: List<MenuTile>, columns: Int, onDismiss: () -> Unit,
     val editLabel = stringResource(R.string.menu_edit)
     PackedGrid(rows, columns, lines = if (tokens.dividers) scheme.outlineVariant else null, keyOf = { tiles[it].id ?: "extra-$it" }) { p ->
         val tile = tiles[p.index]
-        val base = if (tile.active) scheme.background else scheme.onBackground
+        val activeFill = accent.fill
+        val base = if (tile.active) accent.on else scheme.onBackground
         val color = base.copy(alpha = if (tile.enabled) 1f else 0.35f)
         val stagger = if (modal != null) with(modal) { Modifier.stagger(p.row * 2 + p.column / 2) } else Modifier
         Box(
             Modifier.then(stagger).padding(if (tokens.isMaterial) 3.dp else 0.dp).clip(shape)
-                .background(if (tile.active) scheme.onBackground else if (tokens.isMaterial) fill else Color.Transparent, shape)
+                .background(if (tile.active) activeFill else if (tokens.isMaterial) fill else Color.Transparent, shape)
                 // A disabled tile is dead: no tap and no long press (the pencil opens the editor).
                 .combinedClickable(
                     enabled = tile.enabled,
@@ -780,8 +782,8 @@ private fun HiddenTile(tile: MenuTile, onRestore: () -> Unit) {
             .semantics { contentDescription = label },
     ) {
         TileFace(tile, MenuTileSize.NORMAL, scheme.onBackground.copy(alpha = 0.5f), describe = false)
-        Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp).clip(CircleShape).background(scheme.onBackground), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = scheme.background, modifier = Modifier.size(14.dp))
+        Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp).clip(CircleShape).background(accent.fill), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = accent.on, modifier = Modifier.size(14.dp))
         }
     }
 }

@@ -26,8 +26,8 @@ data class ResolvedTheme(
 
 /**
  * Port of the desktop colour themes (`theme.ts` / `color-themes.ts`; palette values from the themes' official
- * repositories, see THIRD-PARTY-NOTICES). Colours stay flat; only the palette changes. The default theme is the
- * strict monochrome look and follows the light/dark mode setting.
+ * repositories, see THIRD-PARTY-NOTICES). Colours stay flat; only the palette changes. The default theme follows the
+ * light/dark mode setting and is coloured by the chosen [AppPalette] (MONO: the strict monochrome look).
  */
 object Themes {
     const val DEFAULT_ID = "default"
@@ -143,26 +143,49 @@ object Themes {
     private fun defaultDark(mode: ThemeMode, systemDark: Boolean) =
         when (mode) { ThemeMode.SYSTEM -> systemDark; ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
 
-    /**
-     * The colours of the theme in use as tokens: the editor's prefill. [custom] is used when [themeId] is
-     * [CustomThemes.ID]; the default theme follows [mode].
-     */
-    fun tokens(themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null): ThemeTokens {
-        if (themeId == CustomThemes.ID && custom != null) return CustomThemes.toTokens(CustomThemes.sanitize(custom))
-        find(themeId)?.let { return it.tokens }
-        return if (defaultDark(mode, systemDark)) DEFAULT_DARK_TOKENS else DEFAULT_LIGHT_TOKENS
+    /** Whether [themeId] is coloured by the chosen [AppPalette]: true for the default theme only. */
+    fun usesPalette(themeId: String, custom: CustomTheme?): Boolean =
+        !(themeId == CustomThemes.ID && custom != null) && find(themeId) == null
+
+    /** The default theme in [palette]; [dynamic] reads the wallpaper colours (null: not available, BLUE instead). */
+    private fun defaultTheme(dark: Boolean, palette: AppPalette, dynamic: ((Boolean) -> ResolvedTheme)?): ResolvedTheme = when (palette) {
+        AppPalette.MONO -> if (dark) DEFAULT_DARK else DEFAULT_LIGHT
+        AppPalette.DYNAMIC -> dynamic?.invoke(dark) ?: Palettes.preset(AppPalette.BLUE, dark)!!
+        else -> Palettes.preset(palette, dark)!!
     }
 
     /**
-     * Settings -> concrete colours. The default theme follows [mode] (system = [systemDark]); presets and the
-     * custom theme ([custom], when [themeId] is [CustomThemes.ID]) are fixed.
+     * The colours of the theme in use as tokens: the editor's prefill. [custom] is used when [themeId] is
+     * [CustomThemes.ID]; the default theme follows [mode] and [palette].
      */
-    fun resolve(themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null): ResolvedTheme {
+    fun tokens(
+        themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null,
+        palette: AppPalette = AppPalette.MONO, dynamic: ((Boolean) -> ResolvedTheme)? = null,
+    ): ThemeTokens {
+        if (themeId == CustomThemes.ID && custom != null) return CustomThemes.toTokens(CustomThemes.sanitize(custom))
+        find(themeId)?.let { return it.tokens }
+        val dark = defaultDark(mode, systemDark)
+        if (palette == AppPalette.MONO) return if (dark) DEFAULT_DARK_TOKENS else DEFAULT_LIGHT_TOKENS
+        val t = defaultTheme(dark, palette, dynamic)
+        return ThemeTokens(
+            dark = dark, bg = t.background, surface = t.surfaceVariant, surface2 = t.outlineVariant, fg = t.onBackground,
+            muted = t.onSurfaceVariant, accent = t.primary, onAccent = t.onPrimary, border = t.outlineVariant, danger = t.error,
+        )
+    }
+
+    /**
+     * Settings -> concrete colours. The default theme follows [mode] (system = [systemDark]) and [palette]; presets
+     * and the custom theme ([custom], when [themeId] is [CustomThemes.ID]) are fixed.
+     */
+    fun resolve(
+        themeId: String, mode: ThemeMode, systemDark: Boolean, custom: CustomTheme? = null,
+        palette: AppPalette = AppPalette.MONO, dynamic: ((Boolean) -> ResolvedTheme)? = null,
+    ): ResolvedTheme {
         val t = when {
             themeId == CustomThemes.ID && custom != null -> CustomThemes.toTokens(CustomThemes.sanitize(custom))
             else -> find(themeId)?.tokens
         }
-        if (t == null) return if (defaultDark(mode, systemDark)) DEFAULT_DARK else DEFAULT_LIGHT
+        if (t == null) return defaultTheme(defaultDark(mode, systemDark), palette, dynamic)
         return ResolvedTheme(
             dark = t.dark, background = t.bg, onBackground = t.fg,
             surfaceVariant = t.surface, onSurfaceVariant = t.muted,

@@ -61,6 +61,7 @@ import com.voluene.monobrowser.ui.common.cutoutPadding
 import com.voluene.monobrowser.ui.common.maxWidth
 import com.voluene.monobrowser.ui.common.rememberWindowClass
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
+import com.voluene.monobrowser.ui.theme.accent
 
 /** Whether this app is the system's default browser (the browser role on API 29+, else who opens a web link). */
 object DefaultBrowser {
@@ -101,7 +102,7 @@ fun rememberDefaultBrowserRequest(): () -> Unit {
 
 /**
  * First-launch welcome flow (shown once, skippable): language, look (MATERIAL / MONO, applied at once, so the rest of the
- * flow is already in the chosen style), search engine, address bar (position + floating / docked), gestures (NEW / CLASSIC
+ * flow is already in the chosen style), colours (light / dark and palette, applied at once too), search engine, address bar (position + floating / docked), gestures (NEW / CLASSIC
  * with an animated demo) and default browser. Every choice is applied immediately; [onFinish] marks the flow as done.
  */
 @Composable
@@ -116,7 +117,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
     LaunchedEffect(Unit) {
         if (!lookSeeded) {
             lookSeeded = true
-            if (step == 0) onChange { OnboardingLogic.seedLook(it) }
+            if (step == 0) onChange { OnboardingLogic.seedLook(it, Build.VERSION.SDK_INT) }
         }
     }
     // The custom search address typed on the "search" page; the page cannot be left while that row holds no valid address.
@@ -165,6 +166,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
                     when (OnboardingSteps.stepAt(index)) {
                         OnboardingStep.LANGUAGE -> LanguagePage(settings, onChange)
                         OnboardingStep.LOOK -> LookPage(settings, onChange)
+                        OnboardingStep.COLORS -> ColorsPage(settings, onChange)
                         OnboardingStep.SEARCH -> SearchPage(settings, onChange, customOpen, { customOpen = it }, customText, { customText = it })
                         OnboardingStep.BAR -> BarPage(settings, onChange)
                         OnboardingStep.GESTURES -> GesturesPage(settings, onChange)
@@ -190,15 +192,16 @@ private fun ProgressLine(step: Int) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     val target = (step + 1) / OnboardingSteps.COUNT.toFloat()
+    val accentFill = accent.fill
     val fraction by animateFloatAsState(target, if (tokens.isMaterial) tokens.motion.settleSpring else snap(), label = "onboardingProgress")
     if (tokens.isMaterial) {
         val track = RoundedCornerShape(50)
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp).height(4.dp).clip(track).background(scheme.onBackground.copy(alpha = 0.12f))) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(4.dp).clip(track).background(scheme.onBackground))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(4.dp).clip(track).background(accentFill))
         }
     } else {
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp).background(scheme.outlineVariant)) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(scheme.onBackground))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(accentFill))
         }
     }
 }

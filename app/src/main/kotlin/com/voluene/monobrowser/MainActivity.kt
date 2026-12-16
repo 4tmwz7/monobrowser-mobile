@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         val systemDark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         runCatching {
-            val background = com.voluene.monobrowser.settings.Themes.resolve(settings.themeId, settings.themeMode, systemDark, settings.customTheme).background
+            val background = com.voluene.monobrowser.ui.theme.resolveTheme(this, settings, systemDark).background
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor(background)))
         }
         if (savedInstanceState == null) handleIntent(intent)
@@ -270,7 +270,9 @@ class MainActivity : ComponentActivity(), ActivityHost {
         }
         setContent {
             val settings by tabManager.settings.collectAsState()
-            MonoTheme(settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners, settings.uiStyle) { BrowserScreen(tabManager) }
+            MonoTheme(
+                settings.themeId, settings.themeMode, settings.customTheme, settings.roundedCorners, settings.uiStyle, settings.appPalette,
+            ) { BrowserScreen(tabManager) }
         }
         whenFirstFrameDrawn(::onFirstFrame)
     }

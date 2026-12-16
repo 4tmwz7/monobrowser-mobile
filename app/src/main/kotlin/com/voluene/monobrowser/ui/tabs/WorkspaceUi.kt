@@ -42,6 +42,7 @@ import com.voluene.monobrowser.data.WorkspaceOps
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.common.MonoTextField
+import com.voluene.monobrowser.ui.theme.accent
 
 /** Forces the text (monochrome) presentation so symbols such as the heart never turn into colour emoji. */
 fun monoGlyph(icon: String): String = if (icon.endsWith("\uFE0E")) icon else icon + "\uFE0E"
@@ -72,8 +73,8 @@ fun WorkspaceBar(
     ) {
         state.workspaces.forEach { workspace ->
             val selected = workspace.id == state.currentId
-            val bg = if (selected) scheme.onBackground else scheme.background
-            val fg = if (selected) scheme.background else scheme.onBackground
+            val bg = if (selected) accent.fill else scheme.background
+            val fg = if (selected) accent.on else scheme.onBackground
             Row(
                 Modifier.clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium)
                     .mouseButtons(onSecondary = { onOptions(workspace.id) })
@@ -120,10 +121,10 @@ fun WorkspaceEditorDialog(
             WorkspaceOps.ICONS.forEach { candidate ->
                 val chosen = candidate == icon
                 Box(
-                    Modifier.size(40.dp).clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(if (chosen) scheme.onBackground else scheme.background)
+                    Modifier.size(40.dp).clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(if (chosen) accent.fill else scheme.background)
                         .border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable { icon = candidate },
                     contentAlignment = Alignment.Center,
-                ) { Text(monoGlyph(candidate), color = if (chosen) scheme.background else scheme.onBackground, fontSize = 18.sp) }
+                ) { Text(monoGlyph(candidate), color = if (chosen) accent.on else scheme.onBackground, fontSize = 18.sp) }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

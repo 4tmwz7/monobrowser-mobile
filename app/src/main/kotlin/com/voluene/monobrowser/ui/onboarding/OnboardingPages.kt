@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.onboarding
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,20 +46,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.settings.AppLanguage
+import com.voluene.monobrowser.settings.AppPalette
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.BarStyle
 import com.voluene.monobrowser.settings.GestureBindings
 import com.voluene.monobrowser.settings.GesturePreset
+import com.voluene.monobrowser.settings.Palettes
 import com.voluene.monobrowser.settings.SearchEngine
+import com.voluene.monobrowser.settings.ThemeMode
 import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoTextField
+import com.voluene.monobrowser.ui.common.PalettePicker
 import com.voluene.monobrowser.ui.common.isTop
 import com.voluene.monobrowser.ui.common.rememberNavigationMode
 import com.voluene.monobrowser.ui.common.rememberWindowClass
+import com.voluene.monobrowser.ui.common.shownPalette
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
+import com.voluene.monobrowser.ui.theme.accent
 
 private typealias Change = ((AppSettings) -> AppSettings) -> Unit
 
@@ -89,7 +97,7 @@ internal fun LookPage(settings: AppSettings, onChange: Change) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         for (style in listOf(UiStyle.MATERIAL, UiStyle.MONO)) {
             val material = style == UiStyle.MATERIAL
-            SelectCard(settings.uiStyle == style, { onChange { it.copy(uiStyle = style) } }, Modifier.weight(1f)) {
+            SelectCard(settings.uiStyle == style, { onChange { OnboardingLogic.withLook(it, style, Build.VERSION.SDK_INT) } }, Modifier.weight(1f)) {
                 BrowserMiniature(MiniSpec(material, settings.roundedCorners && !material, atTop, floating, nav), Modifier.fillMaxWidth())
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioMark(settings.uiStyle == style)
@@ -106,6 +114,34 @@ internal fun LookPage(settings: AppSettings, onChange: Change) {
             }
         }
     }
+}
+
+/** Light / dark / system and the colour palette; the whole flow is repainted at once. */
+@Composable
+internal fun ColorsPage(settings: AppSettings, onChange: Change) {
+    val nav = rememberNavigationMode()
+    val window = rememberWindowClass()
+    val tokens = LocalUiTokens.current
+    val atTop = settings.toolbarPosition.isTop(window)
+    val floating = OnboardingLogic.isFloating(settings.barStyle, nav)
+    Heading(R.string.ob_colors_heading)
+    Body(R.string.ob_colors_text)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BrowserMiniature(MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav), Modifier.height(220.dp))
+    }
+    SubHeading(R.string.ob_colors_mode)
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip(stringResource(R.string.settings_mode_system), settings.themeMode == ThemeMode.SYSTEM, Modifier.weight(1f)) { onChange { it.copy(themeMode = ThemeMode.SYSTEM) } }
+        Chip(stringResource(R.string.settings_mode_light), settings.themeMode == ThemeMode.LIGHT, Modifier.weight(1f)) { onChange { it.copy(themeMode = ThemeMode.LIGHT) } }
+        Chip(stringResource(R.string.settings_mode_dark), settings.themeMode == ThemeMode.DARK, Modifier.weight(1f)) { onChange { it.copy(themeMode = ThemeMode.DARK) } }
+    }
+    SubHeading(R.string.ob_colors_palette)
+    PalettePicker(
+        selected = shownPalette(settings, Build.VERSION.SDK_INT),
+        mode = settings.themeMode,
+        onSelect = { palette -> onChange { Palettes.choose(it, palette) } },
+    )
+    if (shownPalette(settings, Build.VERSION.SDK_INT) == AppPalette.DYNAMIC) Body(R.string.ob_colors_dynamic_hint, dim = true, size = 13)
 }
 
 /**
@@ -273,9 +309,9 @@ private fun Body(res: Int, dim: Boolean = false, size: Int = 15) {
 /** A round radio mark: an empty ring, or a ring with a dot. */
 @Composable
 private fun RadioMark(selected: Boolean, modifier: Modifier = Modifier) {
-    val fg = fgColor()
-    Box(modifier.size(20.dp).border(2.dp, fg.copy(alpha = if (selected) 1f else 0.5f), CircleShape), contentAlignment = Alignment.Center) {
-        if (selected) Box(Modifier.size(10.dp).background(fg, CircleShape))
+    val mark = if (selected) accent.fill else fgColor().copy(alpha = 0.5f)
+    Box(modifier.size(20.dp).border(2.dp, mark, CircleShape), contentAlignment = Alignment.Center) {
+        if (selected) Box(Modifier.size(10.dp).background(mark, CircleShape))
     }
 }
 
@@ -289,8 +325,9 @@ internal fun Choice(title: String, hint: String?, selected: Boolean, onClick: ()
     val tokens = LocalUiTokens.current
     val shape = MonoShape.medium
     if (tokens.isMaterial) {
+        val tint = accent.fill
         val fill by animateColorAsState(
-            if (selected) lerp(scheme.background, scheme.onBackground, 0.16f) else tokens.surface(scheme), tween(tokens.motion.fadeInMs), label = "choiceFill",
+            if (selected) lerp(scheme.background, tint, 0.16f) else tokens.surface(scheme), tween(tokens.motion.fadeInMs), label = "choiceFill",
         )
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).selectable(selected, onClick = onClick, role = Role.RadioButton).padding(14.dp),
@@ -303,8 +340,8 @@ internal fun Choice(title: String, hint: String?, selected: Boolean, onClick: ()
             RadioMark(selected, Modifier.padding(start = 12.dp))
         }
     } else {
-        val bg = if (selected) scheme.onBackground else scheme.background
-        val fg = if (selected) scheme.background else scheme.onBackground
+        val bg = if (selected) accent.fill else scheme.background
+        val fg = if (selected) accent.on else scheme.onBackground
         Column(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(bg).border(2.dp, scheme.outline, shape)
                 .selectable(selected, onClick = onClick, role = Role.RadioButton).padding(14.dp),
@@ -321,8 +358,8 @@ private fun Chip(label: String, selected: Boolean, modifier: Modifier, onClick: 
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     val shape = MonoShape.medium
-    val bg = if (selected) scheme.onBackground else if (tokens.isMaterial) tokens.surface(scheme) else scheme.background
-    val fg = if (selected) scheme.background else scheme.onBackground
+    val bg = if (selected) accent.fill else if (tokens.isMaterial) tokens.surface(scheme) else scheme.background
+    val fg = if (selected) accent.on else scheme.onBackground
     Box(
         modifier.heightIn(min = 48.dp).clip(shape).background(bg)
             .then(if (tokens.dividers) Modifier.border(2.dp, scheme.outline, shape) else Modifier)
@@ -340,7 +377,7 @@ private fun SelectCard(selected: Boolean, onClick: () -> Unit, modifier: Modifie
     val tokens = LocalUiTokens.current
     val shape = MonoShape.container
     val border = when {
-        selected -> scheme.onBackground
+        selected -> accent.fill
         tokens.dividers -> scheme.outline.copy(alpha = 0.6f)
         else -> Color.Transparent
     }
