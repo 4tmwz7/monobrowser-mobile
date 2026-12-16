@@ -285,7 +285,7 @@ fun SidebarLayer(
     calls: DrawerCalls,
     undoTitle: String?,
     modifier: Modifier = Modifier,
-    costs: @Composable () -> CostSnapshot = { CostSnapshot() },
+    costs: @Composable () -> androidx.compose.runtime.State<CostSnapshot> = { remember { mutableStateOf(CostSnapshot()) } },
 ) {
     val density = LocalDensity.current
     val widthPx = with(density) { widthDp.dp.toPx() }
@@ -301,8 +301,7 @@ fun SidebarLayer(
         }
     }
     if (!state.visible || model == null) return
-    // Locked private tabs show no cost either.
-    val snapshot = costs().let { c -> if (model.lockedIds.isEmpty()) c else c.copy(tabs = c.tabs.filterKeys { it !in model.lockedIds }) }
+    val costState = costs()
     val dialogs = remember { SidebarDialogs() }
     // Closing by a swipe to the left on the scrim (the page's strip beside the panel): the sidebar follows the finger back.
     val closeDrag = Modifier.pointerInput(widthPx) {
@@ -348,7 +347,7 @@ fun SidebarLayer(
                     drawLine(scheme.onBackground, Offset(size.width - 0.5f, 0f), Offset(size.width - 0.5f, size.height), strokeWidth = 1.dp.toPx())
                 } else Modifier),
         ) {
-            DrawerContent(model, snapshot, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
+            DrawerContent(model, costState, calls, undoTitle, closeDrag, dialogs, state.open, onClose = state::close)
         }
         // Outside the panel: the menu and the dialogs cover the screen, not the clipped, sliding column.
         dialogs.menuAt?.let { anchor ->
@@ -403,7 +402,7 @@ private val GreyScale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatur
 @Composable
 private fun DrawerContent(
     model: DrawerModel,
-    costs: CostSnapshot,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
     calls: DrawerCalls,
     undoTitle: String?,
     closeDrag: Modifier,
@@ -431,7 +430,12 @@ private fun DrawerContent(
     var filtering by remember { mutableStateOf(false) }
     // The keyboard of the filter goes with the sidebar.
     LaunchedEffect(open) { if (!open && filtering) focus.clearFocus() }
-    val maxMah = remember(model.tabs, costs) { model.tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val maxMahState = remember(model.tabs, model.lockedIds, costState) {
+        androidx.compose.runtime.derivedStateOf {
+            val map = costState.value.tabs
+            model.tabs.maxOfOrNull { if (it.id in model.lockedIds) 0.0 else map[it.id]?.totalMah ?: 0.0 } ?: 0.0
+        }
+    }
     val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     fun reorderTo(p: Offset, id: Long) {
         val slots = list.layoutInfo.visibleItemsInfo.map { StripSlot(it.key, it.offset.toFloat(), it.size.toFloat()) }
@@ -485,7 +489,7 @@ private fun DrawerContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(shown, key = { it.id }, contentType = { "tab" }) { tab ->
-                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, cardCost(tab.id, costs, maxMah, locale))
+                    DrawerRow(tab, model, calls, list, drag, { canReorder }, ::reorderTo, untitled, costState, maxMahState, locale)
                 }
             }
             // The row the user closed last, with "Undo" (the screen's message bar is behind the sidebar).
@@ -571,7 +575,9 @@ private fun DrawerRow(
     canReorder: () -> Boolean,
     reorderTo: (Offset, Long) -> Unit,
     untitled: String,
-    cost: CardCost?,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
@@ -626,15 +632,8 @@ private fun DrawerRow(
                     if (host.isNotBlank() && !locked) {
                         Text(host, color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    val blocked = calls.blockedCount(tab)
-                    val badges = TabList.rowBadges(tab, cost?.slowed == true, blocked)
-                    if (badges.isNotEmpty()) {
-                        Text(
-                            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp, maxLines = 2,
-                        )
-                    }
-                    if (cost != null) CostLine(cost, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
+                    DrawerRowBadges(tab, locked, calls, costState, fg)
+                    DrawerRowCost(tab.id, locked, costState, maxMahState, locale, fg)
                 }
                 model.split?.sideOf(tab.id)?.let { side -> SplitBadge(side, active, fg, if (fg == scheme.background) scheme.onBackground else scheme.background) }
                 if (tab.id in model.audible || tab.muted) {
@@ -676,4 +675,42 @@ private fun DrawerTabMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boole
     } else {
         SiteMonogram(tab.url, size = 24.dp, color = fg)
     }
+}
+
+/** Narrowly scoped badge line so per-tab adblock/throttle ticks only recompose this row's badge. */
+@Composable
+private fun DrawerRowBadges(
+    tab: Tab,
+    locked: Boolean,
+    calls: DrawerCalls,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    fg: Color,
+) {
+    val blocked by remember(tab, calls) { androidx.compose.runtime.derivedStateOf { calls.blockedCount(tab) } }
+    val slowed by remember(tab.id, locked, costState) {
+        androidx.compose.runtime.derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
+    }
+    val badges = TabList.rowBadges(tab, slowed, blocked)
+    if (badges.isNotEmpty()) {
+        Text(
+            tabBadgeText(badges, blocked), color = fg.copy(alpha = 0.7f), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 0.5.sp, maxLines = 2,
+        )
+    }
+}
+
+/** Narrowly scoped cost line so 2 s cost refreshes only recompose rows whose formatted cost changed. */
+@Composable
+private fun DrawerRowCost(
+    tabId: Long,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
+    fg: Color,
+) {
+    val cost by remember(tabId, locked, costState, maxMahState, locale) {
+        androidx.compose.runtime.derivedStateOf { if (locked) null else cardCost(tabId, costState.value, maxMahState.value, locale) }
+    }
+    if (cost != null) CostLine(cost!!, fg, Modifier.fillMaxWidth().padding(top = 2.dp))
 }

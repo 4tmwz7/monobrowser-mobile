@@ -135,6 +135,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -260,7 +261,8 @@ fun BrowserScreen(manager: TabManager) {
     var paletteFocusEpoch by remember { mutableIntStateOf(0) }
     // The tab grid closes by zooming into the picked tab (instead of back into the counter).
     var tabPicked by remember { mutableStateOf(false) }
-    LaunchedEffect(overlay) { if (overlay == Overlay.Tabs) tabPicked = false }
+    var wasPull by remember { mutableStateOf(false) }
+    LaunchedEffect(overlay) { if (overlay == Overlay.Tabs) { tabPicked = false; wasPull = false } }
     // The tab sidebar and the "new tab" sheet of the bar's swipes.
     val sidebar = com.voluene.monobrowser.ui.tabs.rememberSidebarState()
     val newTabPull = rememberNewTabPullState()
@@ -984,14 +986,15 @@ fun BrowserScreen(manager: TabManager) {
     val tabSwitcher: @Composable () -> Unit = {
         val thumbs = thumbnails.value
         val handoffNow = handoffState.value
+        val shownTabs = remember(workspaceTabs, lockedPrivateIds) {
+            if (lockedPrivateIds.isEmpty()) workspaceTabs
+            else workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
+        }
+        val costState = com.voluene.monobrowser.ui.cost.rememberCostSnapshotState(manager, settings.pageCostEnabled)
+        val blockedLookup = remember(blockedCounts) { { t: com.voluene.monobrowser.browser.Tab -> blockedCounts.value[t.id] ?: t.blockedCount } }
         TabSwitcher(
                 // Locked private tabs show nothing of their page (no title, address or preview).
-                tabs = blockedCounts.value.let { counts ->
-                    workspaceTabs.map { t ->
-                        val counted = counts[t.id]?.let { t.copy(blockedCount = it) } ?: t
-                        if (t.id in lockedPrivateIds) counted.copy(title = "", url = "") else counted
-                    }
-                },
+                tabs = shownTabs,
                 activeId = activeId,
                 canReopen = recentlyClosed.value.isNotEmpty(),
                 onSwitch = { manager.switchTo(it); tabPicked = true; overlay = Overlay.None },
@@ -1014,9 +1017,9 @@ fun BrowserScreen(manager: TabManager) {
                 onUndoClose = { manager.undoCloseTab() },
                 onCloseAll = { manager.closeAllTabs() },
                 thumbnails = if (lockedPrivateIds.isEmpty()) thumbs else thumbs.filterKeys { it !in lockedPrivateIds },
-                costs = com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled).let { snap ->
-                    if (lockedPrivateIds.isEmpty()) snap else snap.copy(tabs = snap.tabs.filterKeys { it !in lockedPrivateIds })
-                },
+                costState = costState,
+                lockedIds = lockedPrivateIds,
+                blockedCount = blockedLookup,
                 split = splitPair?.takeIf { splitFits },
                 canSplit = splitFits,
                 onOpenSplit = { id -> manager.openSplit(id); overlay = Overlay.None },
@@ -1028,12 +1031,11 @@ fun BrowserScreen(manager: TabManager) {
     }
 
     // Pulling the address bar towards the page slides the (opaque) tab list in from the bar's edge, 1:1 with the finger:
-    // a non-interactive copy is drawn until the release, then the real overlay takes over without a second entrance.
+    // the SAME TabSwitcher instance stays mounted across the pull and the committed Overlay.Tabs (no double composition).
     // pullProgress has one writer at a time: the drag, or the release animation (cancelled when a new drag begins).
     var fromPull by remember { mutableStateOf(false) }
     val pullProgress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var pullShown by remember { mutableStateOf(false) }
-    val pullEpoch = remember { intArrayOf(0) }
     val pullActive = remember { booleanArrayOf(false) }
     val pullBase = remember { floatArrayOf(0f) }
     val pullJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
@@ -1051,9 +1053,10 @@ fun BrowserScreen(manager: TabManager) {
                         pullActive[0] = true
                         pullBase[0] = if (pullShown) pullProgress.floatValue else 0f
                         if (!pullShown) {
-                            val epoch = ++pullEpoch[0]
-                            // The page is copied before the list covers it; the list appears when the copy is done.
-                            manager.captureThumbnail(currentTabId) { if (pullActive[0] && pullEpoch[0] == epoch) pullShown = true }
+                            // Show immediately on the cached preview (zero gesture latency); capture refreshes the card asynchronously.
+                            manager.captureThumbnail(currentTabId)
+                            wasPull = true
+                            pullShown = true
                         }
                     }
                     if (pullActive[0]) pullProgress.floatValue = (pullBase[0] + p).coerceIn(0f, 1f)
@@ -1070,10 +1073,11 @@ fun BrowserScreen(manager: TabManager) {
                             ) { v, _ -> pullProgress.floatValue = v }
                             if (open) {
                                 fromPull = pullShown
+                                wasPull = false
                                 if (currentOverlay == Overlay.None) overlay = Overlay.Tabs
                             }
                         } finally {
-                            // The list is gone in every outcome (also when the animation was cancelled).
+                            // The pull motion is done in every outcome (when open, Overlay.Tabs keeps the same TabSwitcher mounted).
                             pullShown = false
                             pullProgress.floatValue = 0f
                         }
@@ -1804,8 +1808,8 @@ fun BrowserScreen(manager: TabManager) {
         if (!pip) {
             com.voluene.monobrowser.ui.tabs.SidebarLayer(
                 sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title,
-                // Refreshed every 2 s: read inside the sidebar, so that only the sidebar recomposes.
-                costs = { com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled) },
+                // Refreshed every 2 s: passed as State so only individual cost/badge leaves recompose.
+                costs = { com.voluene.monobrowser.ui.cost.rememberCostSnapshotState(manager, settings.pageCostEnabled) },
             )
             com.voluene.monobrowser.ui.tabs.SidebarBlurEffect(sidebar) { shownIds.mapNotNull { manager.liveWebView(it) } }
         }
@@ -1843,15 +1847,13 @@ fun BrowserScreen(manager: TabManager) {
                 // The ⋮ button sits at the end of the centred bar row (the split's right pane bar spans the window).
                 endInsetDp = if (splitActive) 0 else window.barSideInsetDp,
             )
-        } else if (shown != Overlay.None) PredictiveBackContainer(
+        } else if (shown != Overlay.None && shown != Overlay.Tabs) PredictiveBackContainer(
             onBack = { overlay = Overlay.None },
             // Only the overlay on screen listens; one that is animating out ignores a second back.
             enabled = shown == overlay,
         ) {
         when (shown) {
-            Overlay.None -> Unit
-            Overlay.Menu -> Unit
-            Overlay.Tabs -> tabSwitcher()
+            Overlay.None, Overlay.Menu, Overlay.Tabs -> Unit
             Overlay.History -> HistoryScreen(
                 history = manager.history,
                 onOpen = { manager.navigate(tab.id, it); overlay = Overlay.None },
@@ -1980,23 +1982,42 @@ fun BrowserScreen(manager: TabManager) {
             }
         }
         } }
-        if (pullShown) {
-            // The list slides in from the bar's edge with the finger (opaque; the page below dims a little). It is
-            // not interactive: touches are swallowed until the real overlay takes over.
+        // Single TabSwitcher instance shared seamlessly between the pull-up gesture and Overlay.Tabs
+        // (avoids composing a second LazyVerticalGrid + thumbnails when the pull commits).
+        val showTabGrid = pullShown || overlay == Overlay.Tabs
+        val tabCounterOrigin = TransformOrigin(0.93f, if (toolbarTop) 0.04f else 0.96f)
+        AnimatedVisibility(
+            visible = showTabGrid,
+            enter = if (pullShown || fromPull) EnterTransition.None
+                else fadeIn(Motion.enterTween(200)) + scaleIn(Motion.scaleSpring, initialScale = 0.82f, transformOrigin = tabCounterOrigin),
+            exit = if (wasPull) ExitTransition.None
+                else if (tabPicked) fadeOut(Motion.exitTween(180)) + scaleOut(Motion.exitTween(240), targetScale = 1.12f)
+                else fadeOut(Motion.exitTween(180)) + scaleOut(Motion.exitTween(220), targetScale = 0.86f, transformOrigin = tabCounterOrigin),
+            label = "tabGrid",
+        ) {
+            val pulling = pullShown && overlay != Overlay.Tabs
             Box(
-                Modifier.fillMaxSize().pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() }
-                    }
-                },
+                Modifier.fillMaxSize().then(
+                    if (pulling) Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() }
+                        }
+                    } else Modifier,
+                ),
             ) {
-                Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.35f * pullProgress.floatValue)) })
+                if (pulling) {
+                    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.35f * pullProgress.floatValue)) })
+                }
                 Box(
-                    // graphicsLayer first: the opaque background has to slide with the list, not cover the page.
                     Modifier.fillMaxSize().graphicsLayer {
-                        translationY = (1f - pullProgress.floatValue) * size.height * (if (toolbarTop) -1f else 1f)
+                        translationY = if (pulling) (1f - pullProgress.floatValue) * size.height * (if (toolbarTop) -1f else 1f) else 0f
                     }.background(scheme.background),
-                ) { tabSwitcher() }
+                ) {
+                    PredictiveBackContainer(
+                        onBack = { overlay = Overlay.None },
+                        enabled = overlay == Overlay.Tabs,
+                    ) { tabSwitcher() }
+                }
             }
         }
         // A private tab's link menu never shows over a normal tab (it is closed right after the tab is left).

@@ -148,6 +148,12 @@ fun TabSwitcher(
     onCloseSplit: () -> Unit = {},
     /** What the tabs cost (estimates): a small label and bar per card. Empty = off. */
     costs: com.voluene.monobrowser.cost.CostSnapshot = com.voluene.monobrowser.cost.CostSnapshot(),
+    /** Optional state holder for costs (read only inside leaf badge/cost composables so 2 s ticks don't recompose the grid). */
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>? = null,
+    /** Locked private tab ids whose cost should stay hidden. */
+    lockedIds: Set<Long> = emptySet(),
+    /** Live blocked-request count per tab (read inside the card's badge only so adblock ticks don't recompose the grid). */
+    blockedCount: (Tab) -> Int = { it.blockedCount },
     /** Devices rows of a tab's menu ([com.voluene.monobrowser.handoff.HandoffMenu.tabEntries]) and what a tap runs. */
     devices: (Tab) -> List<com.voluene.monobrowser.handoff.DevicesEntry> = { emptyList() },
     onDevice: (Tab, com.voluene.monobrowser.handoff.DevicesEntry) -> Unit = { _, _ -> },
@@ -164,7 +170,13 @@ fun TabSwitcher(
     LaunchedEffect(undoKey) { if (undoTitle != null) { delay(UNDO_MS); undoTitle = null } }
     val costLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
     val shown = remember(tabs, query) { TabList.filter(tabs, query) }
-    val maxMah = remember(tabs, costs) { tabs.maxOfOrNull { costs.tabs[it.id]?.totalMah ?: 0.0 } ?: 0.0 }
+    val resolvedCosts = costState ?: rememberUpdatedState(costs)
+    val maxMahState = remember(tabs, resolvedCosts, lockedIds) {
+        derivedStateOf {
+            val map = resolvedCosts.value.tabs
+            tabs.maxOfOrNull { if (it.id in lockedIds) 0.0 else map[it.id]?.totalMah ?: 0.0 } ?: 0.0
+        }
+    }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (tabs.indexOfFirst { it.id == activeId } - 2).coerceAtLeast(0))
     val untitled = stringResource(R.string.tab_untitled)
 
@@ -299,7 +311,11 @@ fun TabSwitcher(
                                 thumbnail = thumbnails[tab.id],
                                 untitled = untitled,
                                 audible = tab.id in audible,
-                                cost = cardCost(tab.id, costs, maxMah, costLocale),
+                                costState = resolvedCosts,
+                                maxMahState = maxMahState,
+                                locked = tab.id in lockedIds,
+                                costLocale = costLocale,
+                                blockedCount = blockedCount,
                                 lifted = dragged,
                                 onClick = { onSwitch(tab.id) },
                                 onClose = { close(tab) },
@@ -534,7 +550,11 @@ private fun TabCard(
     thumbnail: ImageBitmap?,
     untitled: String,
     audible: Boolean,
-    cost: CardCost?,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locked: Boolean,
+    costLocale: java.util.Locale,
+    blockedCount: (Tab) -> Int,
     lifted: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -602,20 +622,53 @@ private fun TabCard(
                     }
                 }
             }
-            val badges = TabList.badges(tab, cost?.slowed == true, tab.blockedCount)
-            if (badges.isNotEmpty()) {
-                Text(
-                    tabBadgeText(badges, tab.blockedCount), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
-                    maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(fg).padding(horizontal = 5.dp, vertical = 2.dp),
-                )
-            }
+            TabCardBadges(tab, locked, costState, blockedCount, bg, fg, Modifier.align(Alignment.BottomStart))
         }
-        if (cost != null) {
-            // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
-            Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
-            CostLine(cost, fg, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp))
-        }
+        TabCardCostFooter(tab.id, locked, costState, maxMahState, costLocale, fg)
     }
+}
+
+/** Narrowly scoped badge overlay so per-tab adblock/throttle updates only recompose this badge text. */
+@Composable
+private fun TabCardBadges(
+    tab: Tab,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    blockedCount: (Tab) -> Int,
+    bg: androidx.compose.ui.graphics.Color,
+    fg: androidx.compose.ui.graphics.Color,
+    modifier: Modifier,
+) {
+    val blocked by remember(tab, blockedCount) { derivedStateOf { blockedCount(tab) } }
+    val slowed by remember(tab.id, locked, costState) {
+        derivedStateOf { !locked && costState.value.tabs[tab.id]?.slowed == true }
+    }
+    val badges = TabList.badges(tab, slowed, blocked)
+    if (badges.isNotEmpty()) {
+        Text(
+            tabBadgeText(badges, blocked), color = bg, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+            maxLines = 2, modifier = modifier.padding(6.dp).background(fg).padding(horizontal = 5.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** Narrowly scoped cost footer so 2 s cost refreshes only recompose cards whose displayed cost changed. */
+@Composable
+private fun TabCardCostFooter(
+    tabId: Long,
+    locked: Boolean,
+    costState: androidx.compose.runtime.State<com.voluene.monobrowser.cost.CostSnapshot>,
+    maxMahState: androidx.compose.runtime.State<Double>,
+    locale: java.util.Locale,
+    fg: androidx.compose.ui.graphics.Color,
+) {
+    val cost by remember(tabId, locked, costState, maxMahState, locale) {
+        derivedStateOf { if (locked) null else cardCost(tabId, costState.value, maxMahState.value, locale) }
+    }
+    val shown = cost ?: return
+    // What the page has cost so far (an estimate): the share of the battery and the data, a bar against the dearest tab.
+    Box(Modifier.fillMaxWidth().height(1.dp).background(fg.copy(alpha = 0.25f)))
+    CostLine(shown, fg, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp))
 }
 
 /** Shown in the split view: the tab's pane (the focused one is filled). */
