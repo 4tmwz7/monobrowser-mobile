@@ -1753,6 +1753,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (_blocked.value.containsKey(tabId)) _blocked.update { it - tabId }
         media.clearTab(tabId) // a new page: the old one's media is gone
         zoomControl.onPageStarted(tabId, url)
+        dropPageEndReserve(tabId) // a new document: it starts at its top, however far down the old one was
         val bypassed = loadGuard.onPageStarted(tabId, url)
         val keepTitle = errorUrls[tabId] == url
         _loadProgress.update { it + (tabId to 0) }
@@ -1852,7 +1853,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         _loadProgress.update { it + (tabId to progress) }
         // The tab itself only changes when it starts or stops loading.
         val loading = progress < 100
-        if (tab(tabId)?.isLoading != loading) update(tabId) { it.copy(progress = if (loading) 0 else 100) }
+        if (tab(tabId)?.isLoading != loading) {
+            update(tabId) { it.copy(progress = if (loading) 0 else 100) }
+            // A load from the start page or from a short page: the room given to what was there is not the new page's.
+            if (loading && tabId == _activeTabId.value && !floatingBarAtTop) refreshPageReserve()
+        }
     }
 
     // Blocked requests are reported from network threads, often hundreds per page: count them atomically and
@@ -1882,10 +1887,18 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // A page not laid out yet has no size to judge by.
         val page = (webView as? MonoWebView)?.takeIf { it.height > 0 } ?: return _pageReserve.value
         val distance = if (floatingBarAtTop) page.scrollY.coerceAtLeast(0) else page.distanceToEnd()
-        val next = PageEndReserve.next(_pageReserve.value, distance / density)
+        val unsettled = !floatingBarAtTop && page.scrollY <= 0 && tab(_activeTabId.value)?.isLoading == true
+        val next = PageEndReserve.next(_pageReserve.value, distance / density, unsettled)
         _pageReserve.value = next
         reservedTabs[_activeTabId.value] = next
         return next
+    }
+
+    /** Takes back the room at the page's end (bottom bar only: with a bar at the top a new page starts at that edge). */
+    private fun dropPageEndReserve(tabId: Long) {
+        if (floatingBarAtTop) return
+        reservedTabs.remove(tabId)
+        if (tabId == _activeTabId.value) _pageReserve.value = false
     }
 
     /** Looks at the active page again (it loaded, another tab came up): a page too short to scroll never reports a scroll. */
