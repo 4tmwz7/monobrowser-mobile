@@ -101,6 +101,7 @@ import androidx.compose.ui.semantics.semantics
 import com.voluene.monobrowser.data.WorkspaceOps
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 
 /**
  * Full-screen tab list of the current workspace, with a workspace selector on top (tap = switch, long-press =
@@ -558,7 +559,7 @@ private fun TabCard(
         Modifier.fillMaxWidth().aspectRatio(ratio).clip(cardShape).background(bg)
             .border(
                 if (active || lifted) 3.dp else if (splitSide != null) 2.dp else 1.dp,
-                if (active || lifted || splitSide != null) scheme.onBackground else scheme.outline, cardShape,
+                if (active || lifted || splitSide != null) accent.fill else scheme.outline, cardShape,
             )
             // The long press (menu / drag to reorder) is handled by the grid item around the card.
             .clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),

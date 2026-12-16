@@ -21,10 +21,10 @@ class OnboardingStepsTest {
 
     @Test fun theFlowIsLanguageLookSearchBarGesturesDefaultBrowser() {
         assertEquals(
-            listOf(OnboardingStep.LANGUAGE, OnboardingStep.LOOK, OnboardingStep.SEARCH, OnboardingStep.BAR, OnboardingStep.GESTURES, OnboardingStep.DEFAULT_BROWSER),
+            listOf(OnboardingStep.LANGUAGE, OnboardingStep.LOOK, OnboardingStep.COLORS, OnboardingStep.SEARCH, OnboardingStep.BAR, OnboardingStep.GESTURES, OnboardingStep.DEFAULT_BROWSER),
             OnboardingStep.entries.toList(),
         )
-        assertEquals(6, OnboardingSteps.COUNT)
+        assertEquals(7, OnboardingSteps.COUNT)
     }
 
     @Test fun stepAtIsClamped() {

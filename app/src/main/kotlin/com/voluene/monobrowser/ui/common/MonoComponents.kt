@@ -63,14 +63,15 @@ import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
+import com.voluene.monobrowser.ui.theme.accent
 
 /** Rectangular text button: outlined, or filled when [inverted]. In the MATERIAL style: rounded, tonal fill, no outline. */
 @Composable
 fun MonoButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, inverted: Boolean = false, enabled: Boolean = true, horizontalPadding: Dp = 14.dp, maxLines: Int = 2) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
-    val bg = if (inverted) scheme.onBackground else tokens.secondaryFill(scheme)
-    val fg = if (inverted) scheme.background else scheme.onBackground
+    val bg = if (inverted) accent.fill else tokens.secondaryFill(scheme)
+    val fg = if (inverted) accent.on else scheme.onBackground
     // Square, except where it reaches into a rounded screen corner (bottom buttons of full-screen pages).
     val corners = rememberScreenAwareShape()
     Box(
@@ -174,8 +175,10 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
     val t = androidx.compose.animation.core.animateFloatAsState(
         if (checked) 1f else 0f, tokens.motion.toggleSpring, label = "switch",
     )
-    val on = scheme.onBackground
+    val on = accent.fill
+    val onThumb = accent.on
     val off = scheme.background
+    val ink = scheme.onBackground
     val material = tokens.isMaterial
     Box(
         modifier.size(width = 46.dp, height = 26.dp)
@@ -185,7 +188,7 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
                 if (material) {
                     val radius = size.height / 2
                     drawRoundRect(
-                        androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(off, on, 0.16f), on, f),
+                        androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.lerp(off, ink, 0.16f), on, f),
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
                     )
                     // The thumb grows a little while it is on; the spring's overshoot moves it, never past the track.
@@ -193,7 +196,7 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
                     val travel = size.width - size.height
                     val x = (radius + travel * t.value).coerceIn(radius, radius + travel)
                     drawCircle(
-                        androidx.compose.ui.graphics.lerp(on.copy(alpha = 0.6f), off, f),
+                        androidx.compose.ui.graphics.lerp(ink.copy(alpha = 0.6f), onThumb, f),
                         thumbRadius, androidx.compose.ui.geometry.Offset(x, radius),
                     )
                     return@drawBehind
@@ -208,7 +211,7 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
                 val x = inset + travel * t.value.coerceIn(0f, 1f)
                 val stretch = (kotlin.math.abs(t.value - t.value.coerceIn(0f, 1f)) * travel).coerceAtMost(4.dp.toPx())
                 drawRect(
-                    androidx.compose.ui.graphics.lerp(on, off, f),
+                    androidx.compose.ui.graphics.lerp(ink, onThumb, f),
                     topLeft = androidx.compose.ui.geometry.Offset(if (t.value > 1f) x - stretch else x, (size.height - thumb) / 2),
                     size = androidx.compose.ui.geometry.Size(thumb + stretch, thumb),
                 )
@@ -226,7 +229,7 @@ fun MonoCheckbox(checked: Boolean, label: String, onChange: (Boolean) -> Unit, m
     ) {
         val boxShape = if (LocalUiTokens.current.isMaterial) MonoShape.small else RectangleShape
         Box(Modifier.size(22.dp).border(2.dp, scheme.outline, boxShape).padding(4.dp)) {
-            if (checked) Box(Modifier.fillMaxSize().background(scheme.onBackground, boxShape))
+            if (checked) Box(Modifier.fillMaxSize().background(accent.fill, boxShape))
         }
         Text(label, color = scheme.onBackground, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
     }
@@ -292,7 +295,7 @@ fun <T> ChoiceDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(18.dp).border(2.dp, scheme.outline, dotShape).padding(3.dp)) {
-                    if (value == selected) Box(Modifier.fillMaxSize().background(scheme.onBackground, dotShape))
+                    if (value == selected) Box(Modifier.fillMaxSize().background(accent.fill, dotShape))
                 }
                 Text(label, color = scheme.onBackground, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
             }

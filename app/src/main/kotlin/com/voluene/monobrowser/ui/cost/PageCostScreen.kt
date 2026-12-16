@@ -40,6 +40,7 @@ import com.voluene.monobrowser.cost.SiteTotal
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -210,7 +211,7 @@ private fun CostRow(title: String, line: String, detail: String?, fraction: Floa
 internal fun CostBar(fraction: Float, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 3.dp) {
     val scheme = MaterialTheme.colorScheme
     Box(modifier.fillMaxWidth().height(height).background(scheme.outlineVariant)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height).background(scheme.onBackground))
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height).background(accent.fill))
     }
 }
 

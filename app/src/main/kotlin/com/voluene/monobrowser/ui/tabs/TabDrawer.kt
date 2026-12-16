@@ -115,6 +115,7 @@ import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.ui.theme.clearUiBlur
 import com.voluene.monobrowser.ui.theme.setUiBlur
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -529,8 +530,8 @@ private fun DrawerRow(
     val dragged = drag.id == tab.id && drag.moved
     val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
     val label = TabStripLogic.label(tab.title, host, untitled)
-    val fillActive = if (tokens.isMaterial) scheme.onBackground.copy(alpha = 0.12f) else scheme.onBackground
-    val fg = if (active && !tokens.isMaterial) scheme.background else scheme.onBackground
+    val fillActive = if (tokens.isMaterial) accent.fill.copy(alpha = 0.12f) else accent.fill
+    val fg = if (active && !tokens.isMaterial) accent.on else scheme.onBackground
     val shape = MonoShape.medium
     val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     fun anchor(): PointerAnchor = bounds[0]?.let { PointerAnchor.Below(it.left.toInt(), it.top.toInt(), it.bottom.toInt()) } ?: PointerAnchor.Point(0, 0)

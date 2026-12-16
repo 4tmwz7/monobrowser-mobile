@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ob_colors_heading">Kolory</string>
+    <string name="ob_colors_text">Wybierz jasny lub ciemny motyw i paletę kolorów. Jedno i drugie zmienisz później w ustawieniach.</string>
+    <string name="ob_colors_mode">Jasny czy ciemny</string>
+    <string name="ob_colors_palette">Paleta</string>
+    <string name="ob_colors_dynamic_hint">Kolory są dobierane do tapety.</string>
+    <string name="palette_mono">Czarno-biała</string>
+    <string name="palette_dynamic">Z tapety</string>
+    <string name="palette_blue">Niebieska</string>
+    <string name="palette_green">Zielona</string>
+    <string name="palette_purple">Fioletowa</string>
+    <string name="palette_orange">Pomarańczowa</string>
+    <string name="palette_rose">Różowa</string>
+    <string name="settings_palette">Paleta kolorów</string>
+    <string name="settings_palette_theme_override">Motyw %1$s ma własne kolory. Wybranie palety przełącza na motyw domyślny.</string>
+    <string name="settings_theme_default_palette">Domyślny (%1$s)</string>
+</resources>

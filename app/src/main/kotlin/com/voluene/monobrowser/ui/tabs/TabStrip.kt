@@ -90,6 +90,7 @@ import androidx.compose.foundation.layout.widthIn
 import com.voluene.monobrowser.ui.start.StartIcons
 import com.voluene.monobrowser.ui.start.rememberFavicon
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.launch
 
 /** What the tab bar shows (equal models let unchanged rows skip recomposition; already restricted to the current workspace; locked private tabs arrive without title / address). */
@@ -320,11 +321,11 @@ private fun StripTab(
     val audible = tab.id in model.audible
     val dragged = drag.id == tab.id && drag.moved
     val bg = when {
-        active -> scheme.onBackground
+        active -> accent.fill
         tab.isPrivate -> scheme.onBackground.copy(alpha = 0.14f).compositeOver(scheme.background)
         else -> scheme.background
     }
-    val fg = if (active) scheme.background else scheme.onBackground
+    val fg = if (active) accent.on else scheme.onBackground
     val label = TabStripLogic.label(tab.title, UrlUtils.shortUrlLabel(tab.url).substringBefore('/'), model.untitled)
     val iconOnly = layout == ItemLayout.RAIL || (layout == ItemLayout.STRIP && !TabStripLogic.showsTitle(width.value, tab.pinned))
     val widthDp = if (layout == ItemLayout.ROW) 999f else width.value
@@ -393,7 +394,7 @@ private fun StripTab(
             if (tab.isLoading) Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(2.dp).background(fg.copy(alpha = 0.55f)))
             if (mark == StripMark.FOCUSED_PANE || mark == StripMark.OTHER_PANE) {
                 // A tab shown in a pane of the split view: underlined (the focused pane's is the inverted active one).
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(if (active) scheme.background else scheme.onBackground))
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(if (active) fg else scheme.onBackground))
             }
             Row(
                 Modifier.fillMaxSize().padding(start = if (iconOnly) 0.dp else 8.dp, end = if (iconOnly) 0.dp else 2.dp),

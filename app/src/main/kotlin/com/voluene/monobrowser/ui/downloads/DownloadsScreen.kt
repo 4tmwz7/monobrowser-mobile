@@ -41,6 +41,7 @@ import com.voluene.monobrowser.ui.common.ScreenScaffold
 import com.voluene.monobrowser.ui.update.UpdateDownloadEntry
 import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.update.UpdatePhase
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,7 +96,7 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                     if (item.isActive) {
                         Box(Modifier.fillMaxWidth().height(4.dp).border(1.dp, scheme.outline, RectangleShape)) {
                             val fraction = if (item.percent >= 0) item.percent / 100f else 0f
-                            Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(scheme.onBackground))
+                            Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent.fill))
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

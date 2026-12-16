@@ -43,6 +43,7 @@ import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.theme.MonoShape
 import com.voluene.monobrowser.util.UrlUtils
+import com.voluene.monobrowser.ui.theme.accent
 import kotlinx.coroutines.launch
 
 // ---- menu and palette rows ----
@@ -189,9 +190,9 @@ fun CobrowseChip(manager: TabManager, modifier: Modifier = Modifier) {
 private fun ChipButton(text: String, inverted: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Text(
-        text, color = if (inverted) scheme.background else scheme.onBackground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        text, color = if (inverted) accent.on else scheme.onBackground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 8.dp).background(if (inverted) scheme.onBackground else scheme.background).clickable(onClick = onClick)
+        modifier = Modifier.padding(start = 8.dp).background(if (inverted) accent.fill else scheme.background).clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
     )
 }

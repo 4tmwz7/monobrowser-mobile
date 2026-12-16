@@ -14,16 +14,18 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.voluene.monobrowser.settings.AppPalette
 import com.voluene.monobrowser.settings.CustomTheme
 import com.voluene.monobrowser.settings.ResolvedTheme
 import com.voluene.monobrowser.settings.ThemeMode
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.settings.Themes
 
-/** Strictly flat; rectangular unless "Rounded corners" is on or the style is MATERIAL (see [MonoShapes]). No dynamic color / Material You. */
+/** Strictly flat; rectangular unless "Rounded corners" is on or the style is MATERIAL (see [MonoShapes]). Colours: see `Themes.resolve`. */
 private fun materialShapes(shapes: MonoShapes) = Shapes(
     extraSmall = RoundedCornerShape(shapes.radius(ShapeSize.Small)),
     small = RoundedCornerShape(shapes.radius(ShapeSize.Small)),
@@ -68,12 +70,20 @@ fun MonoTheme(
     custom: CustomTheme? = null,
     roundedCorners: Boolean = false,
     uiStyle: UiStyle = UiStyle.MONO,
+    palette: AppPalette = AppPalette.MONO,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val resolved = remember(themeId, mode, systemDark, custom) { Themes.resolve(themeId, mode, systemDark, custom) }
-    val scheme = remember(resolved) { resolved.toColorScheme() }
     val context = LocalContext.current
+    // Keyed on the configuration too: a new wallpaper changes the dynamic colours.
+    val configuration = LocalConfiguration.current
+    val resolved = remember(themeId, mode, systemDark, custom, palette, context, configuration) {
+        Themes.resolve(themeId, mode, systemDark, custom, palette, dynamicThemeProvider(context))
+    }
+    val scheme = remember(resolved) { resolved.toColorScheme() }
+    // A colour palette fills controls with its primary colour; everything else keeps the text colour ([accent]).
+    val accented = palette != AppPalette.MONO && Themes.usesPalette(themeId, custom)
+    val accent = remember(scheme, accented) { if (accented) Accent(scheme.primary, scheme.onPrimary) else null }
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -86,7 +96,7 @@ fun MonoTheme(
     val monoShapes = rememberMonoShapes(roundedCorners || material, material)
     val shapes = remember(monoShapes) { materialShapes(monoShapes) }
     val tokens = remember(uiStyle, roundedCorners) { UiTokens.create(uiStyle, roundedCorners, Build.VERSION.SDK_INT) }
-    CompositionLocalProvider(LocalMonoShapes provides monoShapes, LocalUiTokens provides tokens) {
+    CompositionLocalProvider(LocalMonoShapes provides monoShapes, LocalUiTokens provides tokens, LocalAccent provides accent) {
         MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
     }
 }
