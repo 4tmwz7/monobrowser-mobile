@@ -64,12 +64,13 @@ internal class HistoryRecorder(
         val tab = core.tab(tabId) ?: return
         if (tab.isPrivate || tabId == core.glance.value?.id) return
         val host = url?.let(TopSites::hostKey) ?: return
-        // Freshness first (a page reports its icon on every load), then copy and scale off the main thread.
+        // Worth storing? first (a page reports its icon on every load), then copy and scale off the main thread.
+        val version = favicons.version.value
         core.scope.launch(Dispatchers.IO) {
-            if (favicons.isFresh(host)) return@launch
+            if (!favicons.wouldReplace(host, icon.width, icon.height)) return@launch
             val copy = runCatching { icon.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return@launch
             try {
-                runCatching { favicons.save(host, copy) }
+                runCatching { favicons.save(host, copy, version) }
             } finally {
                 copy.recycle()
             }

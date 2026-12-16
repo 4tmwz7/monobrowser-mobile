@@ -161,6 +161,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val favicons = com.voluene.monobrowser.browser.FaviconStore(File(app.filesDir, "favicons"))
     /** Browsing history and the start page's site icons (see [HistoryRecorder]). */
     private val historyRecorder = HistoryRecorder(core, history, favicons)
+    /** Sharper site icons than the WebView reports (see [FaviconFetcher]). */
+    private val faviconFetcher by lazy { FaviconFetcher(core, favicons, adBlocker) }
     val historyRevision: StateFlow<Int> get() = historyRecorder.revision
     private val startPage = StartPageController(core, history, startBackground) { transform -> updateSettings(transform) }
     val downloads = DownloadRepository(app)
@@ -1790,6 +1792,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         highlightControl.onPageFinished(tabId, url)
         elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
+        faviconFetcher.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
         releaseLocalDocument(tabId, url)
         schedulePersist()
