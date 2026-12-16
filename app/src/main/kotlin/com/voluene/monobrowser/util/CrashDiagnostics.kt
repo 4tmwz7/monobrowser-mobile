@@ -175,7 +175,9 @@ object CrashRecorder {
         val file = File(dir(context), STARTUP)
         val before = StartupGuard.parse(runCatching { file.readText() }.getOrNull())
         val count = StartupGuard.onLaunch(before)
-        writeTextAtomically(file, count.toString()) // a torn write would parse as 0 and reset the guard
+        // Atomic rename without fsync: preserves the counter across JVM/native crashes and ANR/LMK kills
+        // (kernel page cache survives process death) without stalling frame 1 on eMMC/UFS storage.
+        writeTextAtomically(file, count.toString(), sync = false) // a torn write would parse as 0 and reset the guard
         launchCount = count
         StartupGuard.safeMode(before)
     }.getOrDefault(false)

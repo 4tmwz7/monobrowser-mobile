@@ -11,13 +11,15 @@ import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.util.CrashRecorder
 import com.voluene.monobrowser.util.LocaleHelper
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
@@ -89,6 +91,27 @@ class MonoApp : Application() {
      */
     var latestSession: com.voluene.monobrowser.data.SessionData? = null
 
+    /** One-shot cold-start preloads kicked off in [onCreate] so IO overlaps with Activity creation. */
+    private var preloadedSettings: Deferred<Pair<com.voluene.monobrowser.settings.AppSettings, Boolean>>? = null
+    private var preloadedSession: Deferred<com.voluene.monobrowser.data.SessionData?>? = null
+
+    /** Consumes the startup preload of `settings.json` (Android 13+; null if already consumed or pre-33). */
+    fun consumePreloadedSettings(): Pair<com.voluene.monobrowser.settings.AppSettings, Boolean>? {
+        val deferred = preloadedSettings ?: return null
+        preloadedSettings = null
+        return runBlocking { deferred.await() }
+    }
+
+    /** Consumes the startup preload of `session.json`; falls back to [fallback] if already consumed. */
+    fun consumePreloadedSession(fallback: () -> com.voluene.monobrowser.data.SessionData?): com.voluene.monobrowser.data.SessionData? {
+        val deferred = preloadedSession
+        if (deferred != null) {
+            preloadedSession = null
+            return runBlocking { deferred.await() }
+        }
+        return fallback()
+    }
+
     /** The browser UI of this process has begun its launch (counted once, see [CrashRecorder.beginLaunch]). */
     var launchBegun = false
 
@@ -117,6 +140,7 @@ class MonoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashRecorder.install(this) // local file only, see Settings -> About
+        preloadStartupFiles()
         handoff.start() // brings the feature back only when the user left it on
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
@@ -226,6 +250,22 @@ class MonoApp : Application() {
             runCatching { stopService(Intent(this@MonoApp, ExitWatchService::class.java)) }
             if (BuildConfig.DEBUG) android.util.Log.d("MonoExit", "drained, ending the process")
             Process.killProcess(Process.myPid())
+        }
+    }
+
+    private fun preloadStartupFiles() {
+        val preloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            preloadedSettings = preloadScope.async {
+                val file = java.io.File(filesDir, "settings.json")
+                val decoded = file.takeIf { it.isFile }?.let {
+                    runCatching { com.voluene.monobrowser.settings.SettingsCodec.decode(it.readText()) }.getOrNull()
+                }
+                if (decoded != null) decoded to true else com.voluene.monobrowser.settings.AppSettings() to false
+            }
+        }
+        preloadedSession = preloadScope.async {
+            com.voluene.monobrowser.data.SessionStore(filesDir).load()
         }
     }
 

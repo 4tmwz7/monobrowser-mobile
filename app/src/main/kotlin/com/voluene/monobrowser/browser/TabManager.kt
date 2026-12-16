@@ -80,10 +80,10 @@ const val PRIVATE_PROFILE_NAME = "private"
 class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, com.voluene.monobrowser.media.WebMediaControl {
     private val monoApp = app as com.voluene.monobrowser.MonoApp
 
-    /** User preferences (`settings.json`); reuses pre-33 LocaleHelper decode when available to avoid double parsing. */
+    /** User preferences (`settings.json`); reuses pre-33 LocaleHelper or 33+ startup IO preload to avoid main-thread disk IO. */
     private val settingsFile = StateFile(
         File(app.filesDir, "settings.json"), AppSettings(), SettingsCodec::decode, SettingsCodec::encode, viewModelScope,
-        preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings(),
+        preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings() ?: monoApp.consumePreloadedSettings(),
     )
     val settings: StateFlow<AppSettings> = settingsFile.state
 
@@ -649,7 +649,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
                 .drop(1).collect { userscriptControl.reapplyAll() }
         }
         // Reopened in the same process (Back closed the Activity): the newest session may still be on its way to disk.
-        val saved = monoApp.latestSession ?: sessionStore.load()
+        val saved = monoApp.latestSession ?: monoApp.consumePreloadedSession { sessionStore.load() }
         // The safe-start tab and message once per process, not again for every manager before the launch settles.
         val announceSafeStart = pool.restoreDisabled && !monoApp.safeStartAnnounced
         if (announceSafeStart) monoApp.safeStartAnnounced = true
