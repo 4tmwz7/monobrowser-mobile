@@ -14,15 +14,13 @@ object PageColor {
         "return /^rgba?\\(/.test(v)?v:'';}return c(document.body)||c(document.documentElement);})()"
 
     /**
-     * Script for the strip the floating bar leaves under (or over) a page: body, else root element, else
-     * `<meta name=theme-color>` (normalised by a canvas to `#rrggbb`), else "". Transparent backgrounds are skipped.
+     * Script for the strip the floating bar leaves under (or over) a page: body, else root element, else "" (the WebView's
+     * own canvas shows there, see [strip]). Transparent backgrounds are skipped. `<meta name=theme-color>` is not used: the
+     * page above the strip would keep its default canvas and a seam would show.
      */
     const val STRIP_SCRIPT = "(function(){function c(e){if(!e)return '';var v=getComputedStyle(e).backgroundColor||'';" +
         "return /^rgba?\\(/.test(v)&&!/^rgba\\(.*,\\s*0\\)$/.test(v)?v:'';}" +
-        "function t(){var m=document.querySelectorAll('meta[name=\"theme-color\"]');for(var i=0;i<m.length;i++){" +
-        "if(m[i].media&&!matchMedia(m[i].media).matches)continue;var x=document.createElement('canvas').getContext('2d');" +
-        "if(!x)break;x.fillStyle='rgba(0,0,0,0)';x.fillStyle=m[i].content;if(x.fillStyle.charAt(0)==='#')return x.fillStyle;}return '';}" +
-        "return c(document.body)||c(document.documentElement)||t();})()"
+        "return c(document.body)||c(document.documentElement);})()"
 
     private val HEX = Regex("""^#([0-9a-f]{6})$""", RegexOption.IGNORE_CASE)
 
