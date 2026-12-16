@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.voluene.monobrowser.R
+import com.voluene.monobrowser.reader.OfflineFiles
 import com.voluene.monobrowser.reader.SavedArticleInfo
 import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.MonoButton
@@ -71,7 +72,13 @@ fun SavedCopyScreen(item: SavedArticleInfo, file: File, textZoom: Int, onOpenLiv
  * Loads [file] from a file:// address. File access is what that needs, and only this throwaway view has it. It is safe
  * to give: the view shows nothing but the archive (every navigation is refused; a tapped link opens in a tab instead),
  * scripts are off, so the archived page has no code that could read a file or reach an app bridge (none is added), file
- * pages may not read other files, any other file or content request is answered empty, and the network is blocked.
+ * pages may not read other files, and the network is blocked.
+ *
+ * Markup alone (an iframe or image with a file:// address) does not reach the app's files either: Chromium renders an
+ * archive from its own parts only and refuses a file:// subresource the archive does not hold. As a second barrier every
+ * request but the archive and embedded data is answered empty ([OfflineFiles.viewerMayLoad]). Loading through a
+ * content:// provider with file access off was not chosen: it depends on the WebView taking the provider's MIME type for
+ * an archive, while the file:// address renders by its extension.
  */
 @SuppressLint("SetJavaScriptEnabled")
 private fun savedCopyWebView(context: Context, file: File, textZoom: Int, onLink: (String) -> Unit, onDead: () -> Unit): WebView {
@@ -99,12 +106,10 @@ private fun savedCopyWebView(context: Context, file: File, textZoom: Int, onLink
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val url = request.url
-                val local = url.scheme == "file" || url.scheme == "content"
-                return if (local && url.toString() != address) {
-                    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                } else {
+                return if (OfflineFiles.viewerMayLoad(request.url.toString(), address)) {
                     null
+                } else {
+                    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
             }
 

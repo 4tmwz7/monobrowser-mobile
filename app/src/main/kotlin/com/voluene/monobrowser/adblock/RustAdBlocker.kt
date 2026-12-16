@@ -92,6 +92,9 @@ class RustAdBlocker internal constructor(
         ok
     }
 
+    /** [done] runs (off the main thread) once the engine has the rules last written by [writeUserRules]. */
+    fun whenRulesApplied(done: () -> Unit) = manager.afterRebuild(done)
+
     /** Downloads all lists now (ignores staleness and the Wi-Fi-only switch). */
     fun updateListsNow() = manager.updateNow()
 

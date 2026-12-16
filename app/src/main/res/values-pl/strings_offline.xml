@@ -20,4 +20,5 @@
     <string name="datasaver_always">Zawsze</string>
     <string name="datasaver_menu_info">Oszczędzanie danych: obrazy wstrzymane</string>
     <string name="datasaver_load_images">Wczytaj obrazy</string>
+    <string name="offline_copy_missing">Zapisanej kopii już nie ma</string>
 </resources>

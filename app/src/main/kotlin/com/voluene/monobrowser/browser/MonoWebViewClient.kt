@@ -195,6 +195,10 @@ class MonoWebViewClient(
      * page in this session ([TabUi.onCertificateError] decides). Anything else is cancelled; for the page itself the
      * warning page is shown, a broken subresource just does not load.
      */
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame) ui.onHttpError(tabId)
+    }
+
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         val fingerprint = certificateFingerprint(error.certificate)
         val problem = CertProblem.refine(

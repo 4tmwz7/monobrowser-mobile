@@ -13,6 +13,8 @@ import com.voluene.monobrowser.elementpicker.NodeInfo
 import com.voluene.monobrowser.elementpicker.PickerMessages
 import com.voluene.monobrowser.elementpicker.PickerScript
 import com.voluene.monobrowser.elementpicker.RemovedElement
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -302,15 +304,23 @@ internal class ElementPickerController(
         }
     }
 
-    /** Every removed element of a site comes back ("Reset all for this site"): one write; [onDone] when it is stored. */
-    fun restoreAll(tabId: Long, elements: List<RemovedElement>, onDone: () -> Unit) {
-        if (core.isPrivate(tabId) || elements.isEmpty()) return onDone()
+    /**
+     * Every removed element of a site comes back ("Reset all for this site"): one write. [onDone] runs once the engine
+     * has the new rules (a reload before that would hide the elements again), with false when they could not be saved.
+     */
+    fun restoreAll(tabId: Long, elements: List<RemovedElement>, onDone: (restored: Boolean) -> Unit) {
+        if (core.isPrivate(tabId) || elements.isEmpty()) return onDone(true)
         core.scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 adBlocker.updateUserRules { current -> elements.fold(current) { text, e -> ElementRules.remove(text, e.line) } }
             }
-            if (ok) _version.value++ else core.toast(R.string.adblock_rules_failed)
-            onDone()
+            if (ok) {
+                _version.value++
+                suspendCoroutine { continuation -> adBlocker.whenRulesApplied { continuation.resume(Unit) } }
+            } else {
+                core.toast(R.string.adblock_rules_failed)
+            }
+            onDone(ok)
         }
     }
 

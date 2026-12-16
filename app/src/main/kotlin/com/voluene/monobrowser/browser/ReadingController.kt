@@ -6,6 +6,7 @@ import com.voluene.monobrowser.notes.NotesRepository
 import com.voluene.monobrowser.reader.Reader
 import com.voluene.monobrowser.reader.ReaderArticle
 import com.voluene.monobrowser.reader.ReadingList
+import com.voluene.monobrowser.util.TrackingParams
 import com.voluene.monobrowser.util.TranslateUrl
 import com.voluene.monobrowser.util.UrlUtils
 import java.util.Locale
@@ -109,8 +110,9 @@ internal class ReadingController(
         player.play(article, from, private = tab?.isPrivate == true, tabId = tab?.id)
     }
 
-    /** Stops read-aloud when the tab whose page / selection / summary is being read closes. */
+    /** Stops read-aloud when the tab whose page / selection / summary is being read closes; its pending save goes too. */
     fun onTabClosing(tabId: Long) {
+        cancelPendingCopy(tabId)
         monoApp.readAloudIfStarted?.stopIfTab(tabId)
     }
 
@@ -130,9 +132,10 @@ internal class ReadingController(
 
     /**
      * "Save for offline": writes the tab's page as a web archive and attaches it to its reading list entry ([entryUrl],
-     * else the page's own), adding the entry when there is none. Never for a private tab, an error page or a file.
+     * else the page's own), adding the entry when there is none. Never for a private tab, an error page or a file. An
+     * entry removed after [since] (when the save was asked for) stays removed.
      */
-    fun saveOffline(tabId: Long, entryUrl: String? = null, onShowList: () -> Unit) {
+    fun saveOffline(tabId: Long, entryUrl: String? = null, since: Long = readingList.removalMark(), onShowList: () -> Unit) {
         val tab = core.tab(tabId) ?: return
         if (tab.isPrivate) return
         val webView = core.webViews[tabId]
@@ -150,11 +153,12 @@ internal class ReadingController(
             val part = readingList.newCopyFile(url) ?: return@evaluateJavascript core.toast(R.string.offline_failed)
             webView.saveWebArchive(part.absolutePath, false) { written ->
                 core.scope.launch {
-                    if (written != null && readingList.commitCopy(entry, part)) {
+                    if (written != null && readingList.commitCopy(entry, part, since)) {
                         core.showMessage(core.str(R.string.offline_saved), core.str(R.string.message_view), onShowList)
                     } else {
                         part.delete()
-                        core.toast(R.string.offline_failed)
+                        // The user deleted the entry meanwhile: nothing failed.
+                        if (!readingList.removedSince(url, since)) core.toast(R.string.offline_failed)
                     }
                 }
             }
@@ -162,12 +166,12 @@ internal class ReadingController(
     }
 
     /** A tab opened to save a list entry's page: tab id -> the entry and what "View" does. */
-    private class PendingCopy(val entryUrl: String, val onShowList: () -> Unit)
+    private class PendingCopy(val entryUrl: String, val since: Long, val onShowList: () -> Unit)
     private val pendingCopies = HashMap<Long, PendingCopy>()
 
     /** Saves [entryUrl]'s page from [tabId], which is loading it, once it has loaded. */
     fun saveOfflineWhenLoaded(tabId: Long, entryUrl: String, onShowList: () -> Unit) {
-        pendingCopies[tabId] = PendingCopy(entryUrl, onShowList)
+        pendingCopies[tabId] = PendingCopy(entryUrl, readingList.removalMark(), onShowList)
     }
 
     /** The user took the tab somewhere else, or the load failed: nothing is saved from it. */
@@ -175,22 +179,35 @@ internal class ReadingController(
         pendingCopies.remove(tabId)
     }
 
+    /** The server answered the page with an error: its "not found" page must not become the saved copy. */
+    fun onHttpError(tabId: Long) {
+        if (pendingCopies.remove(tabId) != null) core.toast(R.string.offline_failed)
+    }
+
     fun onPageFinished(tabId: Long, url: String) {
         val pending = pendingCopies[tabId] ?: return
         if (tabId in core.errorUrls) return cancelPendingCopy(tabId)
-        if (!UrlUtils.isHttpUrl(url)) return
+        if (!UrlUtils.isHttpUrl(url)) {
+            // A blank page may come before the real one; anything else is where the tab ended up.
+            if (!UrlUtils.isAboutBlankUrl(url)) {
+                cancelPendingCopy(tabId)
+                core.toast(R.string.offline_failed)
+            }
+            return
+        }
         // A moment for late content; a redirect in between is followed by its own "finished", which starts over.
         core.mainHandler.postDelayed({
             val tab = core.tab(tabId)
             if (pendingCopies[tabId] !== pending || tab == null || tab.url != url || tab.isLoading) return@postDelayed
             pendingCopies.remove(tabId)
-            // Redirected to another site (a login wall): not the entry's page.
-            if (site(url) != site(pending.entryUrl)) core.toast(R.string.offline_failed)
-            else saveOffline(tabId, pending.entryUrl, pending.onShowList)
+            // Redirected elsewhere (a login wall, "not found"): not the entry's page.
+            if (!SamePage.matches(clean(url), clean(pending.entryUrl))) core.toast(R.string.offline_failed)
+            else saveOffline(tabId, pending.entryUrl, pending.since, pending.onShowList)
         }, COPY_SETTLE_MS)
     }
 
-    private fun site(url: String): String = HostUtils.hostOfUrl(url).orEmpty().removePrefix("www.").removePrefix("m.")
+    /** Tracking parameters may be gone from the loaded address (the "strip tracking" setting). */
+    private fun clean(url: String): String = if (core.settings.stripTracking) TrackingParams.clean(url) else url
 
     /** Opens the page through Google Translate, into the phone's language. */
     fun translatePage(tabId: Long) {

@@ -28,4 +28,5 @@
     <string name="archive_delete_all">Usuń wszystkie</string>
     <string name="archive_delete_all_title">Usunąć wszystkie zarchiwizowane karty?</string>
     <string name="archive_delete_all_text">Lista zostanie wyczyszczona. Tego nie można cofnąć.</string>
+    <string name="site_reset_private">Karta prywatna: resetowane jest tylko to, co pamięta ta karta (uprawnienia, powiększenie, motyw strony, wersja na komputer). Zapisane ustawienia blokowania reklam, ochrony przed odciskiem i usuniętych elementów zostają.</string>
 </resources>

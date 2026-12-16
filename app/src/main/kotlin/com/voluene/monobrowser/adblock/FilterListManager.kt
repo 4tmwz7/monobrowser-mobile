@@ -76,6 +76,9 @@ internal class FilterListManager(
     /** The set of lists or the user rules changed: rebuild the engine from what is on disk (list thread). */
     private var rebuildNext = false
 
+    /** Called once the engine reflects the set and the user rules on disk (list thread), see [afterRebuild]. */
+    private val rebuildWaiters = ArrayList<() -> Unit>()
+
     /** Hash of the custom list ids and the user rules: part of the cache file name (list thread). */
     private var setKey: String? = null
 
@@ -142,6 +145,21 @@ internal class FilterListManager(
     /** The user rules file was rewritten (see [userRulesFile]): rebuild the engine. */
     fun userRulesChanged() = scheduler.execute { changedSet() }
 
+    /**
+     * [done] runs (on the list thread) once the engine includes what [userRulesChanged] was last told about, at once
+     * when nothing waits to be built or there is no engine to build.
+     */
+    fun afterRebuild(done: () -> Unit) = scheduler.execute {
+        rebuildWaiters.add(done)
+        if (rebuildNext) requestRun(force = false) else notifyRebuilt()
+    }
+
+    private fun notifyRebuilt() {
+        val waiting = rebuildWaiters.toList()
+        rebuildWaiters.clear()
+        waiting.forEach { runCatching(it) }
+    }
+
     private fun changedSet() {
         val old = cacheFile
         setKey = null
@@ -193,6 +211,7 @@ internal class FilterListManager(
         state = ListsState.ERROR
         lastError = NATIVE_MISSING
         publishStatus()
+        notifyRebuilt()
     }
 
     private fun requestRun(force: Boolean) {
@@ -227,11 +246,13 @@ internal class FilterListManager(
                 loadCache()
                 runCatching { Thread.currentThread().priority = Thread.MIN_PRIORITY }
             }
-            if (rebuildNext && pending.isEmpty()) {
-                // Only lists were removed or the user rules changed: no download needed.
+            // Only lists were removed or the user rules changed: no download needed. Lists still waiting for a download
+            // bring their own rebuild, unless somebody waits for this one (it may be a long wait, or no network).
+            if (rebuildNext && (pending.isEmpty() || rebuildWaiters.isNotEmpty())) {
                 rebuildNext = false
                 rebuildFromDisk()
             }
+            if (!rebuildNext) notifyRebuilt()
             val aged = RefreshPolicy.isStale(lastBuilt(), clock())
             val wantFull = force || (pending.isEmpty() && (aged || !hasEngine))
             if (!wantFull && pending.isEmpty()) {
@@ -267,6 +288,7 @@ internal class FilterListManager(
         } finally {
             if (state == ListsState.LOADING) state = if (hasEngine) ListsState.READY else ListsState.ERROR
             publishStatus()
+            notifyRebuilt() // also after a crashed round: nobody waits for ever
         }
     }
 

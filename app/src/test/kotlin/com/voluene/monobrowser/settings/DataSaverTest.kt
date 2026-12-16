@@ -22,6 +22,34 @@ class DataSaverTest {
         }
     }
 
+    @Test fun aHandoffKeepsTheNewNetwork() {
+        val state = DefaultNetworkState<String>()
+        state.onNetwork("wifi", false)
+        state.onNetwork("cellular", true)
+        state.onLost("wifi") // the old one, reported late
+        assertTrue(state.mobileData)
+        state.onLost("cellular")
+        assertFalse(state.mobileData)
+    }
+
+    @Test fun aNewNetworkKeepsTheAnswerUntilItsCapabilitiesArrive() {
+        val state = DefaultNetworkState<String>()
+        state.onNetwork("cellular", true)
+        state.onNetwork("cellular2")
+        assertTrue(state.mobileData)
+        state.onLost("cellular")
+        assertTrue(state.mobileData)
+        state.onNetwork("wifi", false)
+        assertFalse(state.mobileData)
+        state.onNetwork(null)
+        assertFalse(state.mobileData)
+    }
+
+    @Test fun theAutoplayGuardLeavesNoMarkInThePage() {
+        assertFalse(DataSaver.AUTOPLAY_GUARD.contains("__mono"))
+        assertFalse(Regex("(window|v)\\.\\w+\\s*=[^=]").containsMatchIn(DataSaver.AUTOPLAY_GUARD))
+    }
+
     @Test fun loadImagesLiftsTheBlockForThatSiteOnly() {
         val site = DataSaver.site("www.example.com")
         assertEquals("example.com", site)
