@@ -11,6 +11,7 @@ import com.voluene.monobrowser.util.UrlUtils
 import java.util.Locale
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Reading the page differently: reader view articles, "save for offline reading", read aloud (the whole page or the
