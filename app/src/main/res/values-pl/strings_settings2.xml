@@ -49,4 +49,5 @@
     <string name="settings2_onboarding_message">Żadne dane nie są usuwane: karty, zakładki, historia i ustawienia zostają. Możesz od nowa wybrać wyszukiwarkę, wygląd, pasek i gesty.</string>
     <string name="settings2_onboarding_confirm">Pokaż</string>
     <string name="settings2_gesture_presets_hint">Nowy: w prawo po pasku – panel kart, w górę – nowa karta. Klasyczny: w bok – przełączanie kart, w górę – siatka kart.</string>
+    <string name="settings2_adblock_link">Ustawienia blokowania reklam</string>
 </resources>
