@@ -6,8 +6,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MenuLayoutTest {
-    @Test fun defaultShowsEverythingInDeclarationOrder() {
-        assertEquals(MenuId.entries.toList(), MenuLayout.visible(emptyList(), emptyList()))
+    @Test fun defaultShowsEverythingInDefaultOrder() {
+        assertEquals(MenuLayout.DEFAULT_ORDER, MenuLayout.visible(emptyList(), emptyList()))
+        // Every entry exactly once: a new MenuId must also be placed in DEFAULT_ORDER.
+        assertEquals(MenuId.entries.toSet(), MenuLayout.DEFAULT_ORDER.toSet())
+        assertEquals(MenuId.entries.size, MenuLayout.DEFAULT_ORDER.size)
+    }
+
+    @Test fun collapsedPartHoldsTheHubsAndTopPageActions() {
+        val head = MenuLayout.DEFAULT_ORDER.filter { it != MenuId.PICTURE_IN_PICTURE }.take(7)
+        assertEquals(
+            listOf(MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS, MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.SHARE),
+            head,
+        )
+        // While a video plays, the video tile takes the 7th slot and Share folds behind "More".
+        assertEquals(MenuId.PICTURE_IN_PICTURE, MenuLayout.DEFAULT_ORDER[6])
+    }
+
+    @Test fun theOldDefaultWrittenOutMigratesToTheNewDefault() {
+        val legacy = MenuId.entries.map { it.name }
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy))
+        // An older version's stored default that lacks later entries is still "the default".
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy.filter { it != MenuId.REMOVE_ELEMENT.name && it != MenuId.EXIT.name }))
+        // A real reordering is kept.
+        val custom = listOf(MenuId.SHARE.name) + legacy.filter { it != MenuId.SHARE.name }
+        assertEquals(custom, MenuLayout.sanitizeOrder(custom))
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(emptyList()))
     }
 
     @Test fun settingsStaysInTheFirstSevenEvenWithTheVideoTile() {
@@ -38,9 +62,9 @@ class MenuLayoutTest {
     @Test fun moveWorksOnTheFullOrder() {
         val moved = MenuLayout.move(emptyList(), MenuId.SETTINGS, -2)
         val order = MenuLayout.order(moved)
-        assertEquals(MenuId.entries.indexOf(MenuId.SETTINGS) - 2, order.indexOf(MenuId.SETTINGS))
-        assertEquals(MenuId.NEW_TAB.name, MenuLayout.move(emptyList(), MenuId.NEW_TAB, -5).first())
-        assertEquals(MenuId.NEW_TAB.name, MenuLayout.move(emptyList(), MenuId.NEW_TAB, -1).first())
+        assertEquals(MenuLayout.DEFAULT_ORDER.indexOf(MenuId.SETTINGS) - 2, order.indexOf(MenuId.SETTINGS))
+        assertEquals(MenuId.BOOKMARKS.name, MenuLayout.move(emptyList(), MenuId.BOOKMARKS, -5).first())
+        assertEquals(MenuId.HISTORY.name, MenuLayout.move(emptyList(), MenuId.HISTORY, -1).first())
         assertEquals(MenuId.PAGE_THEME.name, MenuLayout.move(emptyList(), MenuId.PAGE_THEME, MenuId.entries.size).last())
     }
 

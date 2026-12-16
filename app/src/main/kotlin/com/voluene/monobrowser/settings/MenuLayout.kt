@@ -21,12 +21,11 @@ object MenuTileSizeSerializer : KSerializer<MenuTileSize> {
 
 /**
  * Entries of the main menu (the grid behind the address bar's menu button). The enum name is the stable id stored
- * in the settings; the declaration order is the default order. Add new entries at the end of a release's block:
- * an id that is missing from a stored order is appended automatically.
+ * in the settings. The declaration order is only the historical order (see [MenuLayout.LEGACY_ORDER]); the default
+ * order is [MenuLayout.DEFAULT_ORDER]. Add a new entry at the end here AND at its place in DEFAULT_ORDER: an id that is
+ * missing from a stored order is appended automatically.
  */
 enum class MenuId {
-    // The first seven visible entries are shown before "More": Settings must stay among them, also while the video
-    // tile (PICTURE_IN_PICTURE, only while a video plays) takes a slot - hence Settings before Share.
     NEW_TAB, NEW_PRIVATE_TAB, BOOKMARKS, BOOKMARK_TOGGLE, HISTORY, PICTURE_IN_PICTURE, SETTINGS, SHARE,
     FIND, DOWNLOADS, READER, REOPEN_CLOSED, NOTES, NOTE_ADD, DESKTOP_SITE, PAGE_THEME,
     /** Reads any page aloud (the article when reader view finds one, otherwise the page's visible text). */
@@ -58,7 +57,33 @@ enum class MenuId {
  * so entries added by a later version appear at the end instead of vanishing. Pure, unit-tested.
  */
 object MenuLayout {
-    val DEFAULT_ORDER: List<MenuId> = MenuId.entries.toList()
+    /**
+     * The default order (4 columns). The first seven visible tiles are shown before "More" (two rows):
+     * row 1 the always-available hubs, row 2 the most used page actions. New tab / private tab are folded: the bar's
+     * swipe-up and the tab sidebar already open them. Settings stays among the first seven (code pins it anyway);
+     * the video tile (PICTURE_IN_PICTURE, only while a video plays) takes Share's slot and Share folds behind "More".
+     */
+    val DEFAULT_ORDER: List<MenuId> = listOf(
+        MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS,
+        MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.PICTURE_IN_PICTURE, MenuId.SHARE,
+        MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER,
+        MenuId.READ_ALOUD, MenuId.AI_SUMMARIZE, MenuId.PAGE_THEME, MenuId.DESKTOP_SITE,
+        MenuId.NOTES, MenuId.NOTE_ADD, MenuId.HIGHLIGHTS, MenuId.DEVICES,
+        MenuId.SPLIT_VIEW, MenuId.SWAP_PANES, MenuId.REMOVE_ELEMENT, MenuId.EXIT,
+    )
+
+    /** The default order of versions before 0.4.5 (the enum's declaration order). */
+    val LEGACY_ORDER: List<MenuId> = MenuId.entries.toList()
+
+    /**
+     * True when [stored] is just the old default written out (an editor that saved without moving anything, or a
+     * stored order of an older version that lacks later entries): such a user never chose an order, so the new
+     * default applies. Any real reordering keeps the stored order.
+     */
+    fun isLegacyDefault(stored: List<String>): Boolean {
+        val known = parseIds(stored).distinct()
+        return known.isNotEmpty() && known + LEGACY_ORDER.filter { it !in known } == LEGACY_ORDER
+    }
 
     private fun parseIds(ids: List<String>): List<MenuId> =
         ids.mapNotNull { id -> MenuId.entries.firstOrNull { it.name == id } }
@@ -81,7 +106,8 @@ object MenuLayout {
     fun ids(order: List<MenuId>): List<String> = order.map { it.name }
 
     /** Canonical form of the stored fields; empty (= default) stays empty. */
-    fun sanitizeOrder(stored: List<String>): List<String> = if (stored.isEmpty()) emptyList() else ids(order(stored))
+    fun sanitizeOrder(stored: List<String>): List<String> =
+        if (stored.isEmpty() || isLegacyDefault(stored)) emptyList() else ids(order(stored))
 
     fun sanitizeHidden(stored: List<String>): List<String> = MenuId.entries.filter { it in hidden(stored) }.map { it.name }
 
