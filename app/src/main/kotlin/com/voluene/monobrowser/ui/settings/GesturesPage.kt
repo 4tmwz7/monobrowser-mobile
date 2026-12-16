@@ -59,6 +59,10 @@ internal fun GesturesPage(manager: TabManager, onBack: () -> Unit) {
             fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         SettingRow(stringResource(R.string.gestures_preset), stringResource(presetName(settings.gesturePreset)), onClick = { presetDialog = true })
+        Text(
+            stringResource(R.string.settings2_gesture_presets_hint), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+            fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
         BarGesture.entries.forEach { gesture ->
             SettingRow(
                 stringResource(gestureName(gesture)), stringResource(gestureActionName(bindings.getValue(gesture))),

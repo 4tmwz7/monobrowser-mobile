@@ -165,21 +165,16 @@
 
     <!-- Settings -->
     <string name="settings_title">Ustawienia</string>
-    <string name="settings_section_adblock">Adblock</string>
-    <string name="settings_cat_general">Ogólne</string>
-    <string name="settings_cat_general_hint">Wyszukiwarka, start, język</string>
-    <string name="settings_cat_start">Strona startowa</string>
-    <string name="settings_cat_start_hint">Nowa karta, najczęstsze witryny, tło</string>
+    <string name="settings_cat_general">Ogólne i wyszukiwanie</string>
+    <string name="settings_cat_general_hint">Wyszukiwarka, start, nowa karta, język</string>
     <string name="settings_cat_appearance">Wygląd</string>
-    <string name="settings_cat_appearance_hint">Motyw, położenie i układ paska</string>
-    <string name="settings_cat_tabs">Karty i gesty</string>
-    <string name="settings_cat_tabs_hint">Przytrzymanie linku, gesty, skróty</string>
+    <string name="settings_cat_appearance_hint">Styl, kolory, motyw</string>
     <string name="settings_cat_pages">Strony</string>
-    <string name="settings_cat_pages_hint">Motyw stron, rozmiar tekstu, wideo</string>
-    <string name="settings_cat_privacy">Prywatność i blokowanie</string>
-    <string name="settings_cat_privacy_hint">Blokowanie, wyjątki, uprawnienia, dane</string>
-    <string name="settings_cat_sync">Synchronizacja i kopia</string>
-    <string name="settings_cat_sync_hint">Kopia zapasowa, synchronizacja zakładek i notatek</string>
+    <string name="settings_cat_pages_hint">Wyświetlanie, czytnik, linki, wideo</string>
+    <string name="settings_cat_privacy">Prywatność i bezpieczeństwo</string>
+    <string name="settings_cat_privacy_hint">Uprawnienia, dane, karty prywatne</string>
+    <string name="settings_cat_sync">Kopia i synchronizacja</string>
+    <string name="settings_cat_sync_hint">Plik kopii, zakładki i notatki</string>
     <string name="settings_cat_about">O aplikacji i aktualizacje</string>
     <string name="settings_cat_about_hint">Wersja, aktualizacje, licencje, strona</string>
     <string name="settings_search_engine">Wyszukiwarka</string>
@@ -240,13 +235,10 @@
     <string name="adblock_state_error">Niedostępny (nie udało się wczytać list)</string>
     <string name="adblock_state_waiting_network">Czekam na połączenie z siecią</string>
     <string name="adblock_state_waiting_wifi">Czekam na Wi-Fi</string>
-    <string name="adblock_status">Stan</string>
     <string name="adblock_lists">Listy filtrów</string>
     <string name="adblock_lists_count">Pobrano %1$d z %2$d</string>
     <string name="adblock_last_update">Ostatnia aktualizacja</string>
     <string name="adblock_never">Nigdy</string>
-    <string name="adblock_update_now">Aktualizuj listy teraz</string>
-    <string name="adblock_update_now_hint">Pobiera wszystkie listy filtrów ponownie</string>
     <string name="adblock_wifi_only">Aktualizuj listy tylko przez Wi-Fi</string>
     <string name="adblock_wifi_only_hint">Automatyczne aktualizacje pomijają dane komórkowe i sieci z limitem.</string>
     <string name="about_version">Wersja %1$s</string>
@@ -375,8 +367,6 @@
     <string name="update_latest">Najnowsza wersja</string>
     <string name="update_latest_unknown">Nieznana</string>
     <string name="update_last_check">Ostatnie sprawdzenie</string>
-    <string name="update_check_now">Sprawdź aktualizacje</string>
-    <string name="update_install_version">Aktualizuj do %1$s</string>
 
     <!-- Start page, reader view, desktop site -->
     <string name="menu_desktop_site">Wersja na komputer</string>
@@ -968,7 +958,6 @@
     <string name="settings_cost_reset_hint">Usuwa zapisane sumy dla witryn i sumy otwartych kart.</string>
 
     <!-- Osobna tożsamość dla witryn, losowanie odcisku przeglądarki -->
-    <string name="settings_section_identity">Tożsamość witryn</string>
     <string name="settings_site_isolation">Osobna tożsamość dla witryn</string>
     <string name="settings_site_isolation_hint">Każda witryna dostaje własne ciasteczka, dane i pamięć podręczną, więc jedna strona nie rozpozna Cię na innej. To może Cię wylogować i zepsuć logowanie obejmujące kilka witryn (SSO): takie witryny połącz w „Połączone witryny”. Każda tożsamość to osobny profil silnika, więc zużywa więcej pamięci.</string>
     <string name="settings_site_isolation_unsupported">Niedostępne: ta wersja Android System WebView nie ma osobnych profili. Zaktualizuj WebView, aby z tego skorzystać.</string>

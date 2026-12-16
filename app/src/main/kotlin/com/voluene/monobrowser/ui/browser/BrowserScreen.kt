@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +62,7 @@ import com.voluene.monobrowser.ui.update.UpdateBanner
 import com.voluene.monobrowser.handoff.DevicesAction
 import com.voluene.monobrowser.handoff.DevicesEntry
 import com.voluene.monobrowser.handoff.HandoffMenu
-import com.voluene.monobrowser.settings.SettingsCategory
+import com.voluene.monobrowser.settings.SettingsTarget
 import com.voluene.monobrowser.ui.handoff.CobrowseChip
 import com.voluene.monobrowser.ui.handoff.ContinueSheet
 import com.voluene.monobrowser.ui.handoff.DevicePick
@@ -301,9 +302,11 @@ fun BrowserScreen(manager: TabManager) {
     var devicesMenu by remember { mutableStateOf(false) }
     var devicePick by remember { mutableStateOf<DevicePick?>(null) }
     var continueFrom by remember { mutableStateOf<Pair<String, String>?>(null) }
-    /** Where Settings opens: 0 the category list, 1 Settings -> Devices, 2 its pairing page. */
-    var settingsTarget by remember { mutableIntStateOf(0) }
-    LaunchedEffect(overlay) { if (overlay != Overlay.Settings) settingsTarget = 0 }
+    /** Where Settings opens; null: the category list. */
+    var settingsTarget by remember { mutableStateOf<SettingsTarget?>(null) }
+    LaunchedEffect(overlay) { if (overlay != Overlay.Settings) settingsTarget = null }
+    // The welcome flow asked for again in the settings (not stored: a new installation is told apart from a repeat).
+    var onboardingAgain by rememberSaveable { mutableStateOf(false) }
     // The private tab's own UI closes when the active tab leaves it or private tabs lock over it (one rule for every
     // way out, see PrivateLock.dismissPrivateScoped). Decided here, during composition, so the next tab's first frame
     // never shows it; [privateScopeEpoch] re-keys the overlay layer below, so nothing of it plays an exit animation
@@ -569,8 +572,8 @@ fun BrowserScreen(manager: TabManager) {
         val id = entry.deviceId
         val name = entry.deviceName ?: handoffState.value.peers.firstOrNull { it.id == id }?.name
         when (entry.action) {
-            DevicesAction.SETTINGS -> { settingsTarget = 1; overlay = Overlay.Settings }
-            DevicesAction.PAIR -> { settingsTarget = 2; overlay = Overlay.Settings }
+            DevicesAction.SETTINGS -> { settingsTarget = SettingsTarget.DEVICES; overlay = Overlay.Settings }
+            DevicesAction.PAIR -> { settingsTarget = SettingsTarget.PAIRING; overlay = Overlay.Settings }
             DevicesAction.STOP -> manager.handoff.stopCobrowse()
             DevicesAction.SEND -> if (id != null && name != null) manager.handoffSendTab(tabId, id, name) else devicePick = DevicePick(entry.action, tabId)
             DevicesAction.CONTINUE -> if (id != null && name != null) continueFrom = id to name else devicePick = DevicePick(entry.action, tabId)
@@ -1898,8 +1901,12 @@ fun BrowserScreen(manager: TabManager) {
                 manager = manager,
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
-                startCategory = if (settingsTarget >= 1) SettingsCategory.DEVICES else null,
-                startPage = settingsTarget == 2,
+                onShowOnboarding = {
+                    onboardingAgain = true
+                    overlay = Overlay.None
+                    manager.updateSettings { it.copy(onboardingDone = false) }
+                },
+                target = settingsTarget,
             )
             Overlay.Notes -> NotesScreen(
                 repository = manager.notes,
@@ -2229,6 +2236,11 @@ fun BrowserScreen(manager: TabManager) {
                     siteInfo = manager.siteInfo(tab.id)
                 },
                 removedElements = removedElements,
+                onAdblockSettings = {
+                    siteInfo = null
+                    settingsTarget = SettingsTarget.AD_BLOCKING
+                    overlay = Overlay.Settings
+                },
                 onRestoreElement = { element -> manager.restoreElement(tab.id, element) },
                 costPanel = if (settings.pageCostEnabled) ({ manager.costPanel(tab.id) }) else null,
                 onDismiss = { siteInfo = null },
@@ -2372,7 +2384,11 @@ fun BrowserScreen(manager: TabManager) {
             OnboardingScreen(
                 settings = settings,
                 onChange = manager::updateSettings,
-                onFinish = { manager.updateSettings { it.copy(onboardingDone = true) } },
+                onFinish = {
+                    onboardingAgain = false
+                    manager.updateSettings { it.copy(onboardingDone = true) }
+                },
+                firstRun = !onboardingAgain,
             )
         }
     }

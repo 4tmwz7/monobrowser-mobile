@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_group_basic">Basic</string>
+    <string name="settings_group_protection">Protection</string>
+    <string name="settings_group_browsing">Browsing</string>
+    <string name="settings_group_more">More</string>
+    <string name="settings_cat_bar">Bar &amp; gestures</string>
+    <string name="settings_cat_bar_hint">Address bar, menu, swipes</string>
+    <string name="settings_cat_adblock">Ad blocking</string>
+    <string name="settings_cat_adblock_hint">Filter lists, exceptions</string>
+    <string name="settings_cat_performance">Performance</string>
+    <string name="settings_cat_performance_hint">Page cost, background tabs</string>
+    <string name="settings_section_search">Search</string>
+    <string name="settings_section_startup">Startup</string>
+    <string name="settings_section_newtab">New tab</string>
+    <string name="settings_section_bar">Bar</string>
+    <string name="settings_section_gestures">Gestures</string>
+    <string name="settings_section_websites">Websites</string>
+    <string name="settings_section_data">Browsing data</string>
+    <string name="settings_section_isolation">Isolation</string>
+    <string name="settings_section_display">Display</string>
+    <string name="settings_section_links">Links</string>
+    <string name="settings_section_video">Video</string>
+    <string name="settings_section_scripts">Scripts</string>
+    <string name="settings_needs_start_page">Available when new tab is the MonoBrowser start page</string>
+    <string name="settings_needs_start_bookmarks">Turn on bookmarks on the start page first</string>
+    <string name="settings_needs_favicons">Turn on site icons first</string>
+    <string name="settings_needs_mono">Only in the Mono style; Material is always rounded</string>
+    <string name="settings_needs_measure">Turn on “Measure page cost” first</string>
+    <string name="settings_needs_isolation">Turn on site isolation first</string>
+    <string name="settings_needs_fingerprint">Turn on fingerprint randomization first</string>
+    <string name="settings_needs_ai">Turn on AI on this device first</string>
+    <string name="settings_needs_private_lock">Turn on the private tabs lock first</string>
+    <string name="settings2_reader_size">Reader text size</string>
+    <string name="settings2_reader_size_value">%1$d sp</string>
+    <string name="settings2_reader_serif">Serif font in the reader</string>
+    <string name="settings2_reader_serif_hint">Off uses a sans-serif font</string>
+    <string name="settings2_private_tabs_hint">Lock, hiding in Recents</string>
+    <string name="settings2_identity">Identity isolation</string>
+    <string name="settings2_identity_on">On: every site keeps its own cookies and data</string>
+    <string name="settings2_identity_off">Off: sites share cookies as usual</string>
+    <string name="settings2_identity_unsupported">Not available with this Android System WebView</string>
+    <string name="settings2_fingerprint_follows_on">Follows site isolation (now on).</string>
+    <string name="settings2_fingerprint_follows_off">Follows site isolation (now off).</string>
+    <string name="settings2_updates">Updates</string>
+    <string name="settings2_check">Check</string>
+    <string name="settings2_onboarding">Show the welcome screens again</string>
+    <string name="settings2_onboarding_hint">Pick the search engine, look, bar and gestures again</string>
+    <string name="settings2_onboarding_message">No data is erased: tabs, bookmarks, history and settings stay. You can pick the search engine, look, bar and gestures again.</string>
+    <string name="settings2_onboarding_confirm">Show</string>
+    <string name="settings2_gesture_presets_hint">New: swipe the bar right for the tab sidebar, up for a new tab. Classic: sideways switches tabs, up shows the tab grid.</string>
+    <!-- Search keywords of each settings row, Polish and English together (with the names of the categories it used to be in). -->
+    <string name="settings_kw_search_engine" translatable="false">wyszukiwarka, search engine, google, duckduckgo, bing, brave, startpage, szukanie, adres wyszukiwania, custom url</string>
+    <string name="settings_kw_search_suggestions" translatable="false">podpowiedzi, sugestie, suggestions, autocomplete, wyszukiwarka, search</string>
+    <string name="settings_kw_startup" translatable="false">uruchamianie, start, startup, launch, przywróć karty, restore tabs, sesja, session</string>
+    <string name="settings_kw_language" translatable="false">język, language, polski, english, angielski, tłumaczenie</string>
+    <string name="settings_kw_default_browser" translatable="false">domyślna przeglądarka, default browser, systemowa, linki z aplikacji</string>
+    <string name="settings_kw_newtab_page" translatable="false">Start page, Strona startowa, nowa karta, new tab, strona domowa, homepage, home</string>
+    <string name="settings_kw_newtab_focus" translatable="false">Start page, Strona startowa, klawiatura, keyboard, focus, nowa karta, new tab, pasek adresu, address</string>
+    <string name="settings_kw_top_sites" translatable="false">Start page, Strona startowa, najczęstsze witryny, top sites, most visited, ulubione, favorites, kafelki, tiles</string>
+    <string name="settings_kw_start_bookmarks" translatable="false">Start page, Strona startowa, zakładki, bookmarks, foldery, folders</string>
+    <string name="settings_kw_favicons" translatable="false">Start page, Strona startowa, ikony witryn, site icons, favicon, grayscale, skala szarości</string>
+    <string name="settings_kw_start_background" translatable="false">Start page, Strona startowa, tło, background, tapeta, wallpaper, obraz, picture, photo, zdjęcie</string>
+    <string name="settings_kw_ui_style" translatable="false">Appearance, Wygląd, styl, style, material, mono, design, interfejs</string>
+    <string name="settings_kw_palette" translatable="false">Appearance, Wygląd, paleta, palette, kolor, kolory, color, colour, accent, akcent, dynamic</string>
+    <string name="settings_kw_theme" translatable="false">Appearance, Wygląd, motyw, theme, kolory, colours, ciemny, dark, jasny, light, custom, własny</string>
+    <string name="settings_kw_mode" translatable="false">Appearance, Wygląd, tryb jasny, tryb ciemny, ciemny, dark mode, jasny, light, noc, night, motyw, theme</string>
+    <string name="settings_kw_rounded_corners" translatable="false">Appearance, Wygląd, zaokrąglone rogi, rounded corners, narożniki, kształt, shape</string>
+    <string name="settings_kw_toolbar_position" translatable="false">Appearance, Wygląd, położenie paska, toolbar position, address bar, pasek adresu, góra, dół, top, bottom</string>
+    <string name="settings_kw_bar_style" translatable="false">Appearance, Wygląd, styl paska, bar style, pływający, floating, przypięty, docked, pigułka</string>
+    <string name="settings_kw_tab_bar" translatable="false">Appearance, Wygląd, pasek kart, tab bar, tabs, karty, strip, sidebar, boczny</string>
+    <string name="settings_kw_tab_sidebar_style" translatable="false">Appearance, Wygląd, widok kart, tab view, previews, podgląd, podglądy, miniatury, thumbnails, grid, siatka, karty, tabs, sidebar, panel</string>
+    <string name="settings_kw_bar_layout" translatable="false">Appearance, Wygląd, układ paska, bar layout, przyciski, buttons, pasek adresu, address bar, toolbar, licznik kart</string>
+    <string name="settings_kw_menu_layout" translatable="false">Appearance, Wygląd, układ menu, menu layout, kafelki, tiles, kolejność, order</string>
+    <string name="settings_kw_full_address" translatable="false">Appearance, Wygląd, pełny adres, full address, url, domena, domain</string>
+    <string name="settings_kw_always_show_bar" translatable="false">Appearance, Wygląd, zawsze pokazuj pasek, always show bar, chowanie paska, hide toolbar, przewijanie, scroll</string>
+    <string name="settings_kw_gestures" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, gesty, gestures, swipe, przesunięcie, pasek adresu, address bar, panel kart, sidebar</string>
+    <string name="settings_kw_gesture_tips" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, wskazówki, tips, pomoc, help, gesty, gestures, samouczek, tutorial</string>
+    <string name="settings_kw_adblock" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, reklamy, ads, adblock, blokowanie reklam, ad blocking, trackers, trackery, śledzenie, ublock</string>
+    <string name="settings_kw_exceptions" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, wyjątki, exceptions, whitelist, biała lista, dozwolone witryny, reklamy, ads, adblock</string>
+    <string name="settings_kw_reset_stats" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, statystyki, stats, statistics, licznik zablokowanych, blocked counter, reset, zeruj, reklamy, ads</string>
+    <string name="settings_kw_adblock_card" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, listy filtrów, filter lists, aktualizacja list, update lists, status, adblock, reklamy, ads, easylist</string>
+    <string name="settings_kw_adblock_wifi_only" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, wifi, wi-fi, dane komórkowe, mobile data, listy filtrów, filter lists, adblock, reklamy</string>
+    <string name="settings_kw_adblock_custom" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, własne listy, custom lists, moje reguły, my rules, filtry, filters, adblock, reklamy, ads</string>
+    <string name="settings_kw_https_only" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, https, http, szyfrowanie, encryption, bezpieczne połączenie, secure connection, certyfikat</string>
+    <string name="settings_kw_strip_tracking" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, śledzenie, tracking, utm, parametry, parameters, czyste linki, clean links, prywatność, privacy</string>
+    <string name="settings_kw_permissions" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, uprawnienia, permissions, kamera, camera, mikrofon, microphone, lokalizacja, location</string>
+    <string name="settings_kw_fingerprint" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, odcisk przeglądarki, fingerprint, fingerprinting, śledzenie, tracking, canvas, szum, noise</string>
+    <string name="settings_kw_fingerprint_exceptions" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, odcisk przeglądarki, fingerprint, wyjątki, exceptions</string>
+    <string name="settings_kw_clear_data" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, wyczyść dane, clear data, historia, history, ciasteczka, cookies, pamięć podręczna, cache, usuń, delete</string>
+    <string name="settings_kw_clear_on_exit" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, przy wyjściu, on exit, wyczyść, clear, historia, history, ciasteczka, cookies, cache</string>
+    <string name="settings_kw_private_tabs" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, karty prywatne, private tabs, incognito, blokada, lock, odcisk palca, biometria</string>
+    <string name="settings_kw_private_lock" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, karty prywatne, private tabs, incognito, blokada, lock, odcisk palca, biometria, biometric, pin, hasło</string>
+    <string name="settings_kw_private_secure" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, karty prywatne, private tabs, incognito, zrzuty ekranu, screenshots, ostatnie, recents</string>
+    <string name="settings_kw_private_clear_shared" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, karty prywatne, private tabs, incognito, ciasteczka, cookies, dane witryn, site data</string>
+    <string name="settings_kw_identity" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, tożsamość witryn, site identity, izolacja, isolation, ciasteczka, cookies, kontenery, containers, profile</string>
+    <string name="settings_kw_site_isolation" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, tożsamość witryn, site identity, izolacja, isolation, ciasteczka, cookies, kontenery, containers</string>
+    <string name="settings_kw_identity_links" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, połączone witryny, linked sites, tożsamość, identity, logowanie, login, sso</string>
+    <string name="settings_kw_identity_keep" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, tożsamość, identity, usuwanie, delete, dni, days, ciasteczka, cookies</string>
+    <string name="settings_kw_identity_max" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, tożsamość, identity, limit, profile, profiles</string>
+    <string name="settings_kw_identity_clear_all" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, tożsamość, identity, wyczyść, clear, usuń, delete, ciasteczka, cookies, wyloguj, sign out</string>
+    <string name="settings_kw_page_theme" translatable="false">motyw stron, page theme, ciemny, dark, jasny, light, prefers-color-scheme, strony, pages</string>
+    <string name="settings_kw_darken_pages" translatable="false">przyciemnianie, darken, ciemny, dark, dark mode, strony, pages, noc, night</string>
+    <string name="settings_kw_site_themes" translatable="false">motyw witryny, site themes, ciemny, dark, jasny, light, wyjątki, strony, pages</string>
+    <string name="settings_kw_text_size" translatable="false">rozmiar tekstu, text size, czcionka, font, zoom, powiększenie, dostępność, accessibility</string>
+    <string name="settings_kw_site_zoom" translatable="false">powiększenie, zoom, skala, rozmiar, witryny, reset</string>
+    <string name="settings_kw_reader_font" translatable="false">czytnik, reader, tryb czytania, reading mode, czcionka, font, rozmiar tekstu, text size</string>
+    <string name="settings_kw_reader_serif" translatable="false">czytnik, reader, tryb czytania, reading mode, czcionka, font, szeryfowa, serif, sans</string>
+    <string name="settings_kw_link_long_press" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, przytrzymanie linku, long press, glance, podgląd, preview, menu linku, link menu</string>
+    <string name="settings_kw_pip" translatable="false">pływające okno, floating window, picture in picture, pip, wideo, video, film, w tle, background</string>
+    <string name="settings_kw_pip_page" translatable="false">pływające okno, floating window, picture in picture, pip, wideo, video, cała strona, whole page</string>
+    <string name="settings_kw_hdr_video" translatable="false">hdr, wideo, video, jasność, brightness, ekran</string>
+    <string name="settings_kw_userscripts" translatable="false">userscripty, userscripts, skrypty, scripts, tampermonkey, greasemonkey, rozszerzenia, extensions, javascript</string>
+    <string name="settings_kw_page_cost" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, koszt stron, page cost, bateria, battery, dane, data usage, procesor, cpu, wydajność, performance</string>
+    <string name="settings_kw_page_cost_measure" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, koszt stron, page cost, pomiar, measure, bateria, battery, cpu, wydajność, performance</string>
+    <string name="settings_kw_throttle_background" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, karty w tle, background tabs, spowalnianie, throttle, bateria, battery, cpu, wydajność, performance</string>
+    <string name="settings_kw_page_cost_reset" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, koszt stron, page cost, reset, wyczyść, clear, statystyki, stats</string>
+    <string name="settings_kw_ai_enabled" translatable="false">ai, sztuczna inteligencja, artificial intelligence, gemini, nano, podsumowanie, summary, summarize</string>
+    <string name="settings_kw_ai_status" translatable="false">ai, model, gemini, nano, pobieranie, download, status</string>
+    <string name="settings_kw_ai_language" translatable="false">ai, język, language, podsumowanie, summary</string>
+    <string name="settings_kw_ai_info" translatable="false">ai, informacje, info, prywatność, chmura, cloud, on device</string>
+    <string name="settings_kw_backup" translatable="false">Sync and backup, Synchronizacja i kopia, kopia zapasowa, backup, eksport, export, import, przenoszenie</string>
+    <string name="settings_kw_sync_setup" translatable="false">Sync and backup, Synchronizacja i kopia, synchronizacja, sync, plik, file, chmura, cloud, desktop</string>
+    <string name="settings_kw_sync_file" translatable="false">Sync and backup, Synchronizacja i kopia, synchronizacja, sync, plik, file</string>
+    <string name="settings_kw_sync_now" translatable="false">Sync and backup, Synchronizacja i kopia, synchronizacja, sync, teraz, now</string>
+    <string name="settings_kw_sync_what" translatable="false">Sync and backup, Synchronizacja i kopia, synchronizacja, sync, zakładki, bookmarks, notatki, notes</string>
+    <string name="settings_kw_sync_stop" translatable="false">Sync and backup, Synchronizacja i kopia, synchronizacja, sync, wyłącz, stop, disconnect</string>
+    <string name="settings_kw_devices_enable" translatable="false">urządzenia, devices, parowanie, pairing, wysyłanie kart, send tab, handoff, sieć, network, komputer</string>
+    <string name="settings_kw_devices_name" translatable="false">urządzenia, devices, nazwa telefonu, device name</string>
+    <string name="settings_kw_devices_pair" translatable="false">urządzenia, devices, sparuj, pair, qr, kod, code, komputer, desktop</string>
+    <string name="settings_kw_devices_list" translatable="false">urządzenia, devices, sparowane, paired, zapomnij, forget</string>
+    <string name="settings_kw_about_app" translatable="false">About and updates, O aplikacji i aktualizacje, wersja, version, monobrowser, informacje</string>
+    <string name="settings_kw_update_card" translatable="false">About and updates, O aplikacji i aktualizacje, aktualizacja, update, sprawdź, check, nowa wersja, what is new, co nowego</string>
+    <string name="settings_kw_update_auto" translatable="false">About and updates, O aplikacji i aktualizacje, automatyczne aktualizacje, auto update</string>
+    <string name="settings_kw_crash_report" translatable="false">About and updates, O aplikacji i aktualizacje, raport o błędzie, crash report, awaria, diagnostyka</string>
+    <string name="settings_kw_licenses" translatable="false">About and updates, O aplikacji i aktualizacje, licencje, licenses, open source</string>
+    <string name="settings_kw_website" translatable="false">About and updates, O aplikacji i aktualizacje, strona projektu, website, www</string>
+    <string name="settings_kw_onboarding_again" translatable="false">ekrany powitalne, welcome, onboarding, pierwsze uruchomienie, first run, od nowa, start over, kreator, setup</string>
+    <string name="settings2_adblock_link">Ad blocking settings</string>
+</resources>

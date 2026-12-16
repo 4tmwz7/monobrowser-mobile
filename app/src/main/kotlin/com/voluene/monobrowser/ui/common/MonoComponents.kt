@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.ui.common
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -168,7 +169,7 @@ fun ScreenScaffold(title: String, onClose: () -> Unit, actions: @Composable () -
  * In the MATERIAL style: a pill track with a round thumb.
  */
 @Composable
-fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     // One animated value drives position and colours; it is only read in the draw phase (no recomposition per frame).
@@ -182,7 +183,8 @@ fun MonoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier
     val material = tokens.isMaterial
     Box(
         modifier.size(width = 46.dp, height = 26.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange).handCursor()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .then(if (enabled) Modifier.handCursor() else Modifier.alpha(0.4f))
             .drawBehind {
                 val f = t.value.coerceIn(0f, 1f)
                 if (material) {

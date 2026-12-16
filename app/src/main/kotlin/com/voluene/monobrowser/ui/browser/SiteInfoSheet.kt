@@ -71,6 +71,8 @@ fun SiteInfoSheet(
     onToggleFingerprint: () -> Unit = {},
     /** Elements the user removed on this site (picker rules in "My rules"); the section is hidden when there are none. */
     removedElements: List<com.voluene.monobrowser.elementpicker.RemovedElement> = emptyList(),
+    /** Opens Settings at Ad blocking; null leaves the button out. */
+    onAdblockSettings: (() -> Unit)? = null,
     onRestoreElement: (com.voluene.monobrowser.elementpicker.RemovedElement) -> Unit = {},
     /** The cost of this page (estimates); null hides the section. Asked again while the sheet is open. */
     costPanel: (() -> com.voluene.monobrowser.cost.SiteCostPanel)? = null,
@@ -122,6 +124,9 @@ fun SiteInfoSheet(
                     enabled = adblockEnabled,
                     onToggle = onToggleAdblock,
                 )
+                if (onAdblockSettings != null) {
+                    MonoButton(stringResource(R.string.settings2_adblock_link), onAdblockSettings, Modifier.fillMaxWidth())
+                }
                 ToggleRow(stringResource(R.string.menu_desktop_site), null, desktopMode, true, onToggleDesktop)
                 // Zoom remembered for this site (text size, pinch zoom); Reset brings back the defaults.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

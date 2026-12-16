@@ -106,7 +106,11 @@ fun rememberDefaultBrowserRequest(): () -> Unit {
  * with an animated demo) and default browser. Every choice is applied immediately; [onFinish] marks the flow as done.
  */
 @Composable
-fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSettings) -> Unit, onFinish: () -> Unit) {
+fun OnboardingScreen(
+    settings: AppSettings, onChange: ((AppSettings) -> AppSettings) -> Unit, onFinish: () -> Unit,
+    /** False when the flow is shown again from the settings: the user's look is kept until they pick another one. */
+    firstRun: Boolean = true,
+) {
     val scheme = MaterialTheme.colorScheme
     val tokens = LocalUiTokens.current
     val requestDefault = rememberDefaultBrowserRequest()
@@ -117,7 +121,7 @@ fun OnboardingScreen(settings: AppSettings, onChange: ((AppSettings) -> AppSetti
     LaunchedEffect(Unit) {
         if (!lookSeeded) {
             lookSeeded = true
-            if (step == 0) onChange { OnboardingLogic.seedLook(it, Build.VERSION.SDK_INT) }
+            if (firstRun && step == 0) onChange { OnboardingLogic.seedLook(it, Build.VERSION.SDK_INT) }
         }
     }
     // The custom search address typed on the "search" page; the page cannot be left while that row holds no valid address.
