@@ -33,6 +33,7 @@ object WidgetUpdates {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queued = ConcurrentHashMap.newKeySet<WidgetKind>()
     private const val COALESCE_MS = 250L
+    private const val INITIAL_REFRESH_DELAY_MS = 1_500L
     private const val HISTORY_MS = 60_000L
     private val locks: Map<WidgetKind, Any> = WidgetKind.entries.associateWith { Any() }
 
@@ -111,9 +112,9 @@ object WidgetUpdates {
     }
 
     /**
-     * Hooks the app's data once (called by the TabManager): saved articles, notes, the pinned / hidden start page sites,
-     * the history (most visited sites) and the UI style. Everything is refreshed once now, too (a theme change or an
-     * update may have happened while the app was closed).
+     * Hooks the app's data once (called by the TabManager after the first frame): saved articles, notes, the pinned /
+     * hidden start page sites, the history (most visited sites) and the UI style. Schedules a delayed initial refresh so
+     * widget IPC / disk reads do not compete with first WebView and adblock startup.
      */
     @OptIn(FlowPreview::class)
     fun attach(
@@ -124,7 +125,10 @@ object WidgetUpdates {
         settings: Flow<AppSettings>,
         historyRevision: Flow<Int>,
     ) {
-        refresh(app)
+        appScope.launch {
+            delay(INITIAL_REFRESH_DELAY_MS)
+            refresh(app)
+        }
         appScope.launch { readingList.drop(1).collect { refresh(app, WidgetKind.READING) } }
         // A note file is written about half a second after the last keystroke.
         appScope.launch { notes.drop(1).debounce(900).collect { refresh(app, WidgetKind.NOTE) } }

@@ -66,6 +66,9 @@ class MonoApp : Application() {
     /** Media playing in pages, for WebMediaService. */
     val webMedia: com.voluene.monobrowser.media.WebMediaHub by lazy { com.voluene.monobrowser.media.WebMediaHub(this) }
 
+    /** Browsing history database; process-wide so TabManager and home-screen widgets share one SQLiteOpenHelper. */
+    val historyDb: com.voluene.monobrowser.data.HistoryDb by lazy { com.voluene.monobrowser.data.HistoryDb(this) }
+
     /**
      * Background writer for the tab state files (`tabstate/<id>.bin`): writes, deletes, prunes and the reads of woken tabs
      * run in the order they were asked for (a prune or a read never overtakes a blob write) and outlive the ViewModel,

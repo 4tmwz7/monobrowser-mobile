@@ -136,7 +136,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** HTTPS-Only, certificate warnings, error pages (see [LoadGuard]). */
     private val loadGuard = LoadGuard(core, commands, appearance)
 
-    val history = HistoryDb(app)
+    val history: HistoryDb = monoApp.historyDb
 
     /** Blocked-request counters of normal tabs (process-wide, `block-stats.json`): today and total. */
     val blockStats: com.voluene.monobrowser.adblock.BlockStats get() = monoApp.blockStats
@@ -631,7 +631,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private var pendingPrivateWarning = false
 
     init {
-        com.voluene.monobrowser.widget.WidgetUpdates.attach(app, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         webMedia.control = this
         monoApp.exitCleaner = exitCleaner
         handoff.host = handoffControl
@@ -712,6 +711,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
+        com.voluene.monobrowser.widget.WidgetUpdates.attach(monoApp, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS) updater.notificationGate = updateGate
         if (pendingPrivateWarning) {
             pendingPrivateWarning = false
@@ -1559,7 +1559,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // Private tabs are never kept: their cookies and storage go with them.
         if (hadPrivate) pool.deletePrivateProfile()
         if (hadPrivate && !pool.hasPrivateProfile && settingsFile.value.privateClearShared) privacy.clearSharedWebData()
-        historyRecorder.close()
     }
 
     /** Workspaces and tabs from a backup: tabs arrive asleep (they load when shown); private tabs here are kept. */
