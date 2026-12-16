@@ -19,7 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -55,44 +58,63 @@ import com.voluene.monobrowser.util.MarkdownLite
 fun MarkdownView(markdown: String, onLink: (String) -> Unit, modifier: Modifier = Modifier, onToggleTask: ((Int) -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     val blocks = remember(markdown) { MarkdownLite.parse(markdown) }
-    val fg = scheme.onBackground
+    val currentOnLink by rememberUpdatedState(onLink)
+    val stableOnLink = remember { { url: String -> currentOnLink(url) } }
+    val currentOnToggle by rememberUpdatedState(onToggleTask)
+    val hasToggle = onToggleTask != null
+    val stableOnToggle = remember(hasToggle) {
+        if (hasToggle) { line: Int -> currentOnToggle?.invoke(line); Unit } else null
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { block ->
-            when (block) {
-                is MdBlock.Heading -> Text(
-                    annotated(block.spans, onLink, scheme.surfaceVariant), color = fg, fontWeight = FontWeight.Bold,
-                    fontSize = when (block.level) { 1 -> 24.sp; 2 -> 20.sp; 3 -> 17.sp; else -> 15.sp },
-                )
-                is MdBlock.Paragraph -> Text(annotated(block.spans, onLink, scheme.surfaceVariant), color = fg, fontSize = 15.sp)
-                is MdBlock.Bullets -> block.items.forEachIndexed { index, item ->
-                    val task = block.tasks.getOrNull(index)
-                    if (task != null) TaskItem(task, item, onLink, scheme.surfaceVariant, onToggleTask)
-                    else Item("▪", item, onLink, scheme.surfaceVariant)
-                }
-                is MdBlock.Numbered -> block.items.forEachIndexed { index, item -> Item("${index + 1}.", item, onLink, scheme.surfaceVariant) }
-                is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(3.dp).fillMaxHeight().background(scheme.outline))
-                    Text(
-                        annotated(block.spans, onLink, scheme.surfaceVariant), color = fg.copy(alpha = 0.8f), fontSize = 15.sp,
-                        fontStyle = FontStyle.Italic, modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
-                is MdBlock.Code -> Box(
-                    Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(scheme.surfaceVariant).border(1.dp, scheme.outlineVariant, com.voluene.monobrowser.ui.theme.MonoShape.medium)
-                        .horizontalScroll(rememberScrollState()).padding(10.dp),
-                ) { Text(block.text, color = fg, fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false) }
-                MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+        blocks.forEachIndexed { index, block ->
+            key(index) {
+                MarkdownBlock(block, stableOnLink, scheme.surfaceVariant, stableOnToggle)
             }
         }
     }
 }
 
 @Composable
+private fun MarkdownBlock(block: MdBlock, onLink: (String) -> Unit, codeBackground: Color, onToggleTask: ((Int) -> Unit)?) {
+    val scheme = MaterialTheme.colorScheme
+    val fg = scheme.onBackground
+    when (block) {
+        is MdBlock.Heading -> Text(
+            rememberAnnotated(block.spans, onLink, codeBackground), color = fg, fontWeight = FontWeight.Bold,
+            fontSize = when (block.level) { 1 -> 24.sp; 2 -> 20.sp; 3 -> 17.sp; else -> 15.sp },
+        )
+        is MdBlock.Paragraph -> Text(rememberAnnotated(block.spans, onLink, codeBackground), color = fg, fontSize = 15.sp)
+        is MdBlock.Bullets -> block.items.forEachIndexed { index, item ->
+            val task = block.tasks.getOrNull(index)
+            if (task != null) TaskItem(task, item, onLink, codeBackground, onToggleTask)
+            else Item("▪", item, onLink, codeBackground)
+        }
+        is MdBlock.Numbered -> block.items.forEachIndexed { index, item -> Item("${index + 1}.", item, onLink, codeBackground) }
+        is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(scheme.outline))
+            Text(
+                rememberAnnotated(block.spans, onLink, codeBackground), color = fg.copy(alpha = 0.8f), fontSize = 15.sp,
+                fontStyle = FontStyle.Italic, modifier = Modifier.padding(start = 10.dp),
+            )
+        }
+        is MdBlock.Code -> Box(
+            Modifier.fillMaxWidth().clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(codeBackground).border(1.dp, scheme.outlineVariant, com.voluene.monobrowser.ui.theme.MonoShape.medium)
+                .horizontalScroll(rememberScrollState()).padding(10.dp),
+        ) { Text(block.text, color = fg, fontFamily = FontFamily.Monospace, fontSize = 13.sp, softWrap = false) }
+        MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outline))
+    }
+}
+
+@Composable
+private fun rememberAnnotated(spans: List<MdSpan>, onLink: (String) -> Unit, codeBackground: Color): AnnotatedString =
+    remember(spans, onLink, codeBackground) { annotated(spans, onLink, codeBackground) }
+
+@Composable
 private fun Item(marker: String, spans: List<MdSpan>, onLink: (String) -> Unit, codeBackground: Color) {
     val fg = MaterialTheme.colorScheme.onBackground
     Row {
         Text(marker, color = fg, fontSize = 15.sp, modifier = Modifier.width(24.dp))
-        Text(annotated(spans, onLink, codeBackground), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(rememberAnnotated(spans, onLink, codeBackground), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -113,7 +135,7 @@ private fun TaskItem(task: MdTask, spans: List<MdSpan>, onLink: (String) -> Unit
                 if (task.checked) Box(Modifier.fillMaxSize().background(fg, boxShape))
             }
         }
-        val text = annotated(spans, onLink, codeBackground)
+        val text = rememberAnnotated(spans, onLink, codeBackground)
         Text(
             text, color = if (task.checked) fg.copy(alpha = 0.55f) else fg, fontSize = 15.sp,
             textDecoration = if (task.checked) TextDecoration.LineThrough else null,
