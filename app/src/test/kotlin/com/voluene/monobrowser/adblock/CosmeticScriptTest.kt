@@ -29,7 +29,12 @@ class CosmeticScriptTest {
         assertTrue(js.contains("queueAttr"))
         assertTrue(js.contains("queueSub"))
         assertTrue(js.contains("if (genericHide) return;"))
+        assertTrue(js.contains(CosmeticScript.GENERIC_BRIDGE))
+        assertTrue(js.contains("requestIdleCallback"))
+        assertTrue(js.contains("firstElementChild"))
+        assertTrue(js.contains("isConnected"))
         assertFalse(js.contains("\$BRIDGE_NAME"))
+        assertFalse(js.contains("\$GENERIC_BRIDGE"))
     }
 
     @Test fun documentStartRunsScriptletsFirstAndFallsBackWhenEvalIsBlocked() {

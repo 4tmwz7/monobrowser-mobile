@@ -8,6 +8,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * [AdBlocker] backed by adblock-rust (JNI). Thread-safe: [shouldBlock] runs on WebView IO threads.
@@ -161,7 +165,35 @@ class RustAdBlocker internal constructor(
      */
     override fun attach(webView: WebView) {
         if (NativeAdblock.failed) return
-        webView.addJavascriptInterface(Bridge(java.lang.ref.WeakReference(webView)), CosmeticScript.BRIDGE_NAME)
+        val weak = java.lang.ref.WeakReference(webView)
+        webView.addJavascriptInterface(Bridge(weak), CosmeticScript.BRIDGE_NAME)
+        if (com.voluene.monobrowser.browser.WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            runCatching {
+                WebViewCompat.addWebMessageListener(webView, CosmeticScript.GENERIC_BRIDGE, setOf("*")) { _, message, _, _, replyProxy ->
+                    val data = message.data ?: return@addWebMessageListener
+                    val s1 = data.indexOf('\u0000')
+                    if (s1 <= 0) return@addWebMessageListener
+                    val s2 = data.indexOf('\u0000', s1 + 1)
+                    if (s2 < 0) return@addWebMessageListener
+                    val pageUrl = data.substring(0, s1)
+                    if (!isEnabledFor(pageUrl) || engine == null) return@addWebMessageListener
+                    val classes = data.substring(s1 + 1, s2).take(MAX_BRIDGE_ARG)
+                    val ids = data.substring(s2 + 1).take(MAX_BRIDGE_ARG)
+                    genericScope.launch {
+                        val e = engine ?: return@launch
+                        val css = try {
+                            e.genericCss(pageUrl, classes, ids)
+                        } catch (t: Throwable) {
+                            Log.e(NativeAdblock.TAG, "generic cosmetic failed", t)
+                            ""
+                        }
+                        if (css.isNotEmpty()) {
+                            weak.get()?.post { runCatching { replyProxy.postMessage(css) } }
+                        }
+                    }
+                }
+            }
+        }
         if (com.voluene.monobrowser.browser.WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             runCatching { WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScript.DOCUMENT_START, setOf("*")) }
                 .onSuccess { documentStartScript = true }
@@ -194,12 +226,31 @@ class RustAdBlocker internal constructor(
          * moment later than a document-start script (the first page scripts may already have run).
          */
         @JavascriptInterface
-        fun scriptletsRefused() {
+        fun scriptletsRefused(pageUrl: String?) {
             val view = webView.get() ?: return
+            val url = pageUrl?.takeIf { it.isNotEmpty() }
+            if (url != null) {
+                // Compute scriptlets on the JavaBridge background thread instead of blocking the main thread.
+                val js = this@RustAdBlocker.injectedScript(url) ?: return
+                val wrapped = CosmeticScript.wrapScriptlets(js)
+                val expectedHost = HostUtils.hostOfUrl(url)
+                view.post {
+                    val current = view.url ?: return@post
+                    if (HostUtils.hostOfUrl(current) == expectedHost) {
+                        view.evaluateJavascript(wrapped, null)
+                    }
+                }
+                return
+            }
             view.post {
-                val url = view.url ?: return@post
-                val js = this@RustAdBlocker.injectedScript(url) ?: return@post
-                view.evaluateJavascript(CosmeticScript.wrapScriptlets(js), null)
+                val current = view.url ?: return@post
+                genericScope.launch {
+                    val js = this@RustAdBlocker.injectedScript(current) ?: return@launch
+                    val wrapped = CosmeticScript.wrapScriptlets(js)
+                    view.post {
+                        if (view.url == current) view.evaluateJavascript(wrapped, null)
+                    }
+                }
             }
         }
 
@@ -227,6 +278,7 @@ class RustAdBlocker internal constructor(
 
     private companion object {
         const val MAX_BRIDGE_ARG = 200_000
+        val genericScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 }
 
