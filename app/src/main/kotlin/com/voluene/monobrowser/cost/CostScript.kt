@@ -46,12 +46,9 @@ if(FRAME[e.initiatorType]||!(e.duration>8))return;
 S.e+=EST[e.initiatorType]||EST.other}
 function obs(type,fn){try{var o=new PerformanceObserver(function(l){try{l.getEntries().forEach(fn)}catch(e){}});o.observe({type:type,buffered:true})}catch(e){}}
 obs('resource',res);
-if(top){
 obs('navigation',function(e){S.n++;S.k+=e.transferSize||0});
-var sup=w.PerformanceObserver&&PerformanceObserver.supportedEntryTypes;
-if(sup&&sup.indexOf('long-animation-frame')>=0){obs('long-animation-frame',function(e){S.lo+=e.duration})}
-else{obs('longtask',function(e){S.lt+=e.duration});obs('long-animation-frame',function(e){S.lo+=e.duration})}
-}
+obs('longtask',function(e){S.lt+=e.duration});
+obs('long-animation-frame',function(e){S.lo+=e.duration});
 var ost=w.setTimeout,osi=w.setInterval,oci=w.clearInterval,oraf=w.requestAnimationFrame,A=Array.prototype.slice,ivs={};
 function runSt(f){S.t++;return f.call(w)}
 function runStA(f,a){S.t++;return f.apply(w,a)}
@@ -69,7 +66,7 @@ return id};
 w.clearInterval=function(id){if(ivs[id]){delete ivs[id];S.iv--}return oci.apply(w,arguments)};
 if(oraf)w.requestAnimationFrame=function(f){
 if(typeof f!=='function')return oraf.apply(w,arguments);
-S.fr++;return oraf.call(w,f)};
+return oraf.call(w,function(t){S.fr++;return f(t)})};
 function playing(list){for(var i=0;i<list.length;i++){var e=list[i];if(!e.paused&&!e.ended&&e.readyState>2)return true}return false}
 function changed(){return S.k!==L.k||S.e!==L.e||S.n!==L.n||S.lt!==L.lt||S.lo!==L.lo||S.t!==L.t||S.fr!==L.fr||S.v!==L.v||S.a!==L.a||S.iv!==L.iv}
 function applyReply(r){

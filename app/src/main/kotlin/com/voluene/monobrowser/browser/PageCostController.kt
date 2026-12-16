@@ -84,6 +84,9 @@ internal class PageCostController(
     private var capacityAt = Long.MIN_VALUE
     private var capacity = CostModel.DEFAULT_CAPACITY_MAH
 
+    /** Serialized background dispatcher so async WebMessage reports parse off the UI thread in arrival order. */
+    private val parseDispatcher = kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
+
     init {
         core.scope.launch(kotlinx.coroutines.Dispatchers.IO) { startNetwork = networkNow() }
         startTicker()
@@ -125,8 +128,11 @@ internal class PageCostController(
     private fun handleAsyncReport(tabId: Long, json: String?): Int {
         if (!enabled) return -1
         if (json != null) {
-            PageReport.parse(json)?.let { report ->
-                ingest(tabId, report, SystemClock.elapsedRealtime())
+            val at = SystemClock.elapsedRealtime()
+            core.scope.launch(parseDispatcher) {
+                PageReport.parse(json)?.let { report ->
+                    core.mainHandler.post { ingest(tabId, report, at) }
+                }
             }
         }
         val slowMs = if (tabId in slow) ThrottlePolicy.SLOW_INTERVAL_MS else 0

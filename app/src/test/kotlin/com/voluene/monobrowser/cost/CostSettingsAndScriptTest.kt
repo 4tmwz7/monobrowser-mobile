@@ -27,8 +27,8 @@ class CostSettingsAndScriptTest {
         for (needle in listOf("longtask", "long-animation-frame", "transferSize", "__monoSlow", "pagehide", "visibilitychange", "B.report", CostScript.MSG_BRIDGE, "postMessage", "runSt")) {
             assertTrue(needle, js.contains(needle))
         }
-        // requestAnimationFrame counts without allocating a wrapper closure per frame.
-        assertTrue(js.contains("S.fr++;return oraf.call(w,f)"))
+        // requestAnimationFrame counts callbacks only when they actually execute (not cancelled/unfired ones).
+        assertTrue(js.contains("return oraf.call(w,function(t){S.fr++;return f(t)})"))
     }
 
     @Test fun aReportOfTheScriptsShapeIsAcceptedWithinTheSizeLimit() {
