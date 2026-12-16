@@ -163,21 +163,16 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
-    <string name="settings_section_adblock">Adblock</string>
-    <string name="settings_cat_general">General</string>
-    <string name="settings_cat_general_hint">Search engine, startup, language</string>
-    <string name="settings_cat_start">Start page</string>
-    <string name="settings_cat_start_hint">New tab, top sites, background</string>
+    <string name="settings_cat_general">General &amp; search</string>
+    <string name="settings_cat_general_hint">Search, startup, new tab, language</string>
     <string name="settings_cat_appearance">Appearance</string>
-    <string name="settings_cat_appearance_hint">Theme, toolbar position and layout</string>
-    <string name="settings_cat_tabs">Tabs and gestures</string>
-    <string name="settings_cat_tabs_hint">Link long-press, gestures, shortcuts</string>
+    <string name="settings_cat_appearance_hint">Style, colours, theme</string>
     <string name="settings_cat_pages">Pages</string>
-    <string name="settings_cat_pages_hint">Page theme, text size, video</string>
-    <string name="settings_cat_privacy">Privacy and blocking</string>
-    <string name="settings_cat_privacy_hint">Blocking, exceptions, permissions, data</string>
-    <string name="settings_cat_sync">Sync and backup</string>
-    <string name="settings_cat_sync_hint">Backup file, sync of bookmarks and notes</string>
+    <string name="settings_cat_pages_hint">Display, reader, links, video</string>
+    <string name="settings_cat_privacy">Privacy &amp; security</string>
+    <string name="settings_cat_privacy_hint">Permissions, data, private tabs</string>
+    <string name="settings_cat_sync">Backup &amp; sync</string>
+    <string name="settings_cat_sync_hint">Backup file, bookmarks and notes</string>
     <string name="settings_cat_about">About and updates</string>
     <string name="settings_cat_about_hint">Version, updates, licenses, website</string>
     <string name="settings_search_engine">Search engine</string>
@@ -238,13 +233,10 @@
     <string name="adblock_state_error">Not available (lists could not be loaded)</string>
     <string name="adblock_state_waiting_network">Waiting for a network connection</string>
     <string name="adblock_state_waiting_wifi">Waiting for Wi-Fi</string>
-    <string name="adblock_status">Status</string>
     <string name="adblock_lists">Filter lists</string>
     <string name="adblock_lists_count">%1$d of %2$d downloaded</string>
     <string name="adblock_last_update">Last update</string>
     <string name="adblock_never">Never</string>
-    <string name="adblock_update_now">Update lists now</string>
-    <string name="adblock_update_now_hint">Downloads all filter lists again</string>
     <string name="adblock_wifi_only">Update lists on Wi-Fi only</string>
     <string name="adblock_wifi_only_hint">Automatic updates skip mobile data and metered networks.</string>
     <string name="about_version">Version %1$s</string>
@@ -373,8 +365,6 @@
     <string name="update_latest">Latest version</string>
     <string name="update_latest_unknown">Unknown</string>
     <string name="update_last_check">Last checked</string>
-    <string name="update_check_now">Check for updates</string>
-    <string name="update_install_version">Update to %1$s</string>
 
     <!-- Start page, reader view, desktop site -->
     <string name="menu_desktop_site">Desktop site</string>
@@ -962,7 +952,6 @@
     <string name="settings_cost_reset_hint">Deletes the saved per-site totals and the totals of the open tabs.</string>
 
     <!-- Separate identity per site, fingerprint randomization -->
-    <string name="settings_section_identity">Site identity</string>
     <string name="settings_site_isolation">Separate identity for each site</string>
     <string name="settings_site_isolation_hint">Every site gets its own cookies, storage and cache, so one site cannot recognise you on another. This can sign you out and break logins that span several sites (single sign-on): link such sites under \"Linked sites\". Each identity is a separate engine profile, so it uses more memory.</string>
     <string name="settings_site_isolation_unsupported">Not available: this version of Android System WebView has no separate profiles. Update WebView to use it.</string>

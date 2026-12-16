@@ -10,7 +10,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.ListsState as State
 import com.voluene.monobrowser.browser.TabManager
@@ -29,7 +33,6 @@ import com.voluene.monobrowser.settings.Themes
 import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
-import com.voluene.monobrowser.ui.update.UpdateNotesSheet
 import com.voluene.monobrowser.ui.update.updateStatusText
 import com.voluene.monobrowser.update.UpdatePhase
 import com.voluene.monobrowser.settings.Palettes
@@ -47,6 +50,9 @@ internal class SettingsEnv(
     val showClearOnExit: () -> Unit,
     val showSyncSetup: () -> Unit,
     val showSyncStop: () -> Unit,
+    val showUpdateNotes: () -> Unit,
+    /** Asks before showing the welcome screens again. */
+    val showOnboardingAgain: () -> Unit,
     /** Opens the options of the paired device with this id (rename / forget). */
     val showDevice: (String) -> Unit,
     val names: SettingsNames,
@@ -147,16 +153,17 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             }
         }
 
-        // ---- Start page (the page rows only apply while a new tab shows the start page, not a home page) ----
+        // ---- New tab (the start page rows only apply while a new tab shows the start page, not a home page) ----
         SettingsItem.NEWTAB_PAGE -> {
             SettingRow(stringResource(R.string.settings_newtab_page), names.newTab[settings.newTabPage], onClick = { env.showDialog("newtab") })
             if (settings.newTabPage == NewTabPage.HOMEPAGE) {
                 SettingRow(stringResource(R.string.settings_homepage_url), settings.homepageUrl.ifEmpty { stringResource(R.string.settings_homepage_unset) }, onClick = { env.showDialog("homepage") })
             }
         }
-        SettingsItem.TOP_SITES -> if (settings.newTabPage != NewTabPage.HOMEPAGE) {
-            SwitchRow(stringResource(R.string.settings_top_sites), stringResource(R.string.settings_top_sites_hint), settings.showTopSites) { v -> env.update { it.copy(showTopSites = v) } }
-            if (settings.hiddenTopSites.isNotEmpty()) {
+        SettingsItem.TOP_SITES -> {
+            val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
+            SwitchRow(stringResource(R.string.settings_top_sites), reasonUnless(startPage, R.string.settings_needs_start_page, R.string.settings_top_sites_hint), settings.showTopSites, startPage) { v -> env.update { it.copy(showTopSites = v) } }
+            if (startPage && settings.hiddenTopSites.isNotEmpty()) {
                 SettingRow(
                     stringResource(R.string.settings_restore_top_sites),
                     stringResource(R.string.settings_restore_top_sites_hint, settings.hiddenTopSites.size),
@@ -164,32 +171,45 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 )
             }
         }
-        SettingsItem.START_BOOKMARKS -> if (settings.newTabPage != NewTabPage.HOMEPAGE) {
+        SettingsItem.START_BOOKMARKS -> {
+            val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
             val bookmarkData by manager.bookmarks.collectAsState()
-            SwitchRow(stringResource(R.string.settings_start_bookmarks), stringResource(R.string.settings_start_bookmarks_hint), settings.showStartBookmarks) { v -> env.update { it.copy(showStartBookmarks = v) } }
-            if (settings.showStartBookmarks) {
-                SettingRow(
-                    stringResource(R.string.settings_start_bookmarks_choose),
-                    stringResource(R.string.settings_start_bookmarks_count, bookmarkData.startPage.size),
-                    onClick = { env.open(Page.StartPicker) },
-                )
-            }
-        }
-        SettingsItem.FAVICONS -> if (settings.newTabPage != NewTabPage.HOMEPAGE) {
-            SwitchRow(stringResource(R.string.settings_favicons), stringResource(R.string.settings_favicons_hint), settings.showFavicons) { v -> env.update { it.copy(showFavicons = v) } }
-            if (settings.showFavicons) {
-                SwitchRow(stringResource(R.string.settings_favicons_gray), null, settings.faviconsGrayscale) { v -> env.update { it.copy(faviconsGrayscale = v) } }
-            }
-        }
-        SettingsItem.START_BACKGROUND -> if (settings.newTabPage != NewTabPage.HOMEPAGE) {
+            SwitchRow(stringResource(R.string.settings_start_bookmarks), reasonUnless(startPage, R.string.settings_needs_start_page, R.string.settings_start_bookmarks_hint), settings.showStartBookmarks, startPage) { v -> env.update { it.copy(showStartBookmarks = v) } }
             SettingRow(
-                stringResource(R.string.settings_start_background),
-                stringResource(if (settings.startBackground > 0) R.string.settings_start_background_set else R.string.settings_start_background_none),
-                onClick = { env.open(Page.StartBackground) },
+                stringResource(R.string.settings_start_bookmarks_choose),
+                when {
+                    !startPage -> stringResource(R.string.settings_needs_start_page)
+                    !settings.showStartBookmarks -> stringResource(R.string.settings_needs_start_bookmarks)
+                    else -> stringResource(R.string.settings_start_bookmarks_count, bookmarkData.startPage.size)
+                },
+                enabled = startPage && settings.showStartBookmarks,
+                onClick = { env.open(Page.StartPicker) },
             )
         }
-        SettingsItem.NEWTAB_FOCUS -> if (settings.newTabPage != NewTabPage.HOMEPAGE) {
-            SwitchRow(stringResource(R.string.settings_newtab_focus), stringResource(R.string.settings_newtab_focus_hint), settings.newTabFocusAddress) { v -> env.update { it.copy(newTabFocusAddress = v) } }
+        SettingsItem.FAVICONS -> {
+            val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
+            SwitchRow(stringResource(R.string.settings_favicons), reasonUnless(startPage, R.string.settings_needs_start_page, R.string.settings_favicons_hint), settings.showFavicons, startPage) { v -> env.update { it.copy(showFavicons = v) } }
+            SwitchRow(
+                stringResource(R.string.settings_favicons_gray),
+                when {
+                    !startPage -> stringResource(R.string.settings_needs_start_page)
+                    !settings.showFavicons -> stringResource(R.string.settings_needs_favicons)
+                    else -> null
+                },
+                settings.faviconsGrayscale, startPage && settings.showFavicons,
+            ) { v -> env.update { it.copy(faviconsGrayscale = v) } }
+        }
+        SettingsItem.START_BACKGROUND -> {
+            val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
+            SettingRow(
+                stringResource(R.string.settings_start_background),
+                reasonUnless(startPage, R.string.settings_needs_start_page, if (settings.startBackground > 0) R.string.settings_start_background_set else R.string.settings_start_background_none),
+                enabled = startPage, onClick = { env.open(Page.StartBackground) },
+            )
+        }
+        SettingsItem.NEWTAB_FOCUS -> {
+            val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
+            SwitchRow(stringResource(R.string.settings_newtab_focus), reasonUnless(startPage, R.string.settings_needs_start_page, R.string.settings_newtab_focus_hint), settings.newTabFocusAddress, startPage) { v -> env.update { it.copy(newTabFocusAddress = v) } }
         }
 
         // ---- Appearance ----
@@ -205,7 +225,10 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             onClick = { env.showDialog("uiStyle") },
         )
         // Rounded corners are an option of the MONO look; MATERIAL is always rounded.
-        SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) SwitchRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.roundedCorners) { v -> env.update { it.copy(roundedCorners = v) } }
+        SettingsItem.ROUNDED_CORNERS -> {
+            val mono = settings.uiStyle == UiStyle.MONO
+            SwitchRow(stringResource(R.string.settings_rounded), reasonUnless(mono, R.string.settings_needs_mono, R.string.settings_rounded_hint), settings.roundedCorners, mono) { v -> env.update { it.copy(roundedCorners = v) } }
+        }
         SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
         SettingsItem.PALETTE -> PaletteRow(settings) { palette -> env.update { Palettes.choose(it, palette) } }
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
@@ -216,16 +239,18 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.ALWAYS_SHOW_BAR -> SwitchRow(stringResource(R.string.settings_always_show_bar), stringResource(R.string.settings_always_show_bar_hint), settings.alwaysShowBar) { v -> env.update { it.copy(alwaysShowBar = v) } }
         SettingsItem.FULL_ADDRESS -> SwitchRow(stringResource(R.string.settings_full_address), stringResource(R.string.settings_full_address_hint), settings.showFullAddress) { v -> env.update { it.copy(showFullAddress = v) } }
 
-        // ---- Tabs and gestures ----
-        SettingsItem.LINK_LONG_PRESS -> SettingRow(stringResource(R.string.settings_link_longpress), names.links[settings.linkLongPress], onClick = { env.showDialog("linkLongPress") })
+        // ---- Gestures ----
         SettingsItem.GESTURES -> SettingRow(stringResource(R.string.settings_gestures), stringResource(R.string.settings_gestures_hint), onClick = { env.open(Page.Gestures) })
         SettingsItem.GESTURE_TIPS -> SettingRow(stringResource(R.string.tips_title), stringResource(R.string.tips_hint), onClick = { env.open(Page.Tips) })
+
+        // ---- Performance ----
         SettingsItem.PAGE_COST -> SettingRow(stringResource(R.string.cost_title), stringResource(R.string.settings_cost_hint), onClick = { env.open(Page.Cost) })
         SettingsItem.PAGE_COST_MEASURE -> SwitchRow(stringResource(R.string.settings_cost_measure), stringResource(R.string.settings_cost_measure_hint), settings.pageCostEnabled) { v -> env.update { it.copy(pageCostEnabled = v) } }
-        SettingsItem.THROTTLE_BACKGROUND -> SettingRow(
-            stringResource(R.string.settings_throttle), stringResource(R.string.settings_throttle_hint), enabled = settings.pageCostEnabled,
-            onClick = { env.update { it.copy(throttleBackgroundTabs = !it.throttleBackgroundTabs) } },
-        ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.throttleBackgroundTabs && settings.pageCostEnabled, { v -> env.update { it.copy(throttleBackgroundTabs = v) } }) }
+        SettingsItem.THROTTLE_BACKGROUND -> SwitchRow(
+            stringResource(R.string.settings_throttle), reasonUnless(settings.pageCostEnabled, R.string.settings_needs_measure, R.string.settings_throttle_hint),
+            settings.throttleBackgroundTabs && settings.pageCostEnabled, settings.pageCostEnabled,
+        ) { v -> env.update { it.copy(throttleBackgroundTabs = v) } }
+        SettingsItem.PAGE_COST_RESET -> SettingRow(stringResource(R.string.settings_cost_reset), stringResource(R.string.settings_cost_reset_hint), onClick = { manager.resetPageCost() })
 
         // ---- Pages ----
         SettingsItem.PAGE_THEME -> SettingRow(stringResource(R.string.settings_page_theme), names.modes[settings.pageThemeMode], onClick = { env.showDialog("pageMode") })
@@ -247,6 +272,17 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 SettingRow(stringResource(R.string.settings_site_zoom_reset), stringResource(R.string.settings_site_zoom_none), enabled = false)
             }
         }
+        SettingsItem.READER_FONT -> SettingRow(stringResource(R.string.settings2_reader_size), stringResource(R.string.settings2_reader_size_value, settings.readerFontSize)) {
+            // The same range and step as the reader's own A- / A+ buttons.
+            val range = AppSettings.READER_FONT_RANGE
+            fun step(delta: Int) = env.update { it.copy(readerFontSize = (it.readerFontSize + delta).coerceIn(range)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MonoButton("A\u2212", { step(-2) }, enabled = settings.readerFontSize > range.first)
+                MonoButton("A+", { step(2) }, enabled = settings.readerFontSize < range.last)
+            }
+        }
+        SettingsItem.READER_SERIF -> SwitchRow(stringResource(R.string.settings2_reader_serif), stringResource(R.string.settings2_reader_serif_hint), settings.readerSerif) { v -> env.update { it.copy(readerSerif = v) } }
+        SettingsItem.LINK_LONG_PRESS -> SettingRow(stringResource(R.string.settings_link_longpress), names.links[settings.linkLongPress], onClick = { env.showDialog("linkLongPress") })
         SettingsItem.PIP -> SwitchRow(stringResource(R.string.settings_pip), stringResource(R.string.settings_pip_hint), settings.autoPictureInPicture) { v -> env.update { it.copy(autoPictureInPicture = v) } }
         SettingsItem.PIP_PAGE -> SwitchRow(stringResource(R.string.settings_pip_page), stringResource(R.string.settings_pip_page_hint), settings.pipWholePage) { v -> env.update { it.copy(pipWholePage = v) } }
         // Only where the screen can show HDR (the window's display; re-read when the app moves to another display).
@@ -277,14 +313,20 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 com.voluene.monobrowser.ui.ai.modelStatusText(model),
                 onClick = if (downloadable) ({ manager.downloadAiModel() }) else if (model.downloading) null else ({ manager.refreshAiModel() }),
             )
+        } else {
+            SettingRow(stringResource(R.string.settings_ai_status), stringResource(R.string.settings_needs_ai), enabled = false)
         }
-        SettingsItem.AI_LANGUAGE -> if (settings.aiEnabled) {
+        SettingsItem.AI_LANGUAGE -> {
             val language = java.util.Locale.forLanguageTag(manager.aiLanguage).let { it.getDisplayLanguage(it).replaceFirstChar { c -> c.titlecase(it) } }
-            SettingRow(stringResource(R.string.settings_ai_language), stringResource(R.string.settings_ai_language_value, language))
+            SettingRow(
+                stringResource(R.string.settings_ai_language),
+                if (settings.aiEnabled) stringResource(R.string.settings_ai_language_value, language) else stringResource(R.string.settings_needs_ai),
+                enabled = settings.aiEnabled,
+            )
         }
         SettingsItem.AI_INFO -> SettingRow(stringResource(R.string.settings_ai_info), stringResource(R.string.settings_ai_info_text))
 
-        // ---- Privacy and blocking ----
+        // ---- Ad blocking, privacy and security ----
         SettingsItem.ADBLOCK -> SwitchRow(stringResource(R.string.settings_adblock), stringResource(R.string.settings_adblock_hint), settings.adblockEnabled) { v -> env.update { it.copy(adblockEnabled = v) } }
         SettingsItem.EXCEPTIONS -> {
             val exceptions by manager.adBlocker.exceptions.hostsFlow.collectAsState()
@@ -296,7 +338,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         SettingsItem.RESET_STATS -> {
             SettingRow(stringResource(R.string.settings_reset_stats), stringResource(R.string.settings_reset_stats_hint), onClick = { manager.resetBlockStats() })
         }
-        SettingsItem.PAGE_COST_RESET -> SettingRow(stringResource(R.string.settings_cost_reset), stringResource(R.string.settings_cost_reset_hint), onClick = { manager.resetPageCost() })
         SettingsItem.HTTPS_ONLY -> SwitchRow(stringResource(R.string.settings_https_only), stringResource(R.string.settings_https_only_hint), settings.httpsOnly) { v -> env.update { it.copy(httpsOnly = v) } }
         SettingsItem.CLEAR_ON_EXIT -> {
             val selection = com.voluene.monobrowser.settings.ClearOnExit.parse(settings.clearOnExit)
@@ -308,46 +349,54 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 onClick = env.showClearOnExit,
             )
         }
-        SettingsItem.ADBLOCK_STATUS -> {
+        SettingsItem.ADBLOCK_CARD -> {
             val lists by manager.adBlocker.listsStatus.collectAsState()
-            Section(stringResource(R.string.settings_section_adblock))
-            val stateLabel = when (lists.state) {
-                State.IDLE -> R.string.adblock_state_idle
-                State.LOADING -> R.string.adblock_state_loading
-                State.READY -> R.string.adblock_state_ready
-                State.ERROR -> R.string.adblock_state_error
-                State.WAITING_NETWORK -> R.string.adblock_state_waiting_network
-                State.WAITING_WIFI -> R.string.adblock_state_waiting_wifi
-            }
-            SettingRow(stringResource(R.string.adblock_status), stringResource(stateLabel))
-        }
-        SettingsItem.ADBLOCK_LISTS -> {
-            val lists by manager.adBlocker.listsStatus.collectAsState()
-            SettingRow(stringResource(R.string.adblock_lists), stringResource(R.string.adblock_lists_count, lists.listsOnDisk, lists.listsTotal))
-        }
-        SettingsItem.ADBLOCK_LAST_UPDATE -> {
-            val lists by manager.adBlocker.listsStatus.collectAsState()
-            SettingRow(
-                stringResource(R.string.adblock_last_update),
-                if (lists.lastUpdateMs > 0) formatTime(lists.lastUpdateMs) else stringResource(R.string.adblock_never),
+            val state = stringResource(
+                when (lists.state) {
+                    State.IDLE -> R.string.adblock_state_idle
+                    State.LOADING -> R.string.adblock_state_loading
+                    State.READY -> R.string.adblock_state_ready
+                    State.ERROR -> R.string.adblock_state_error
+                    State.WAITING_NETWORK -> R.string.adblock_state_waiting_network
+                    State.WAITING_WIFI -> R.string.adblock_state_waiting_wifi
+                },
             )
+            val count = stringResource(R.string.adblock_lists_count, lists.listsOnDisk, lists.listsTotal)
+            val updated = if (lists.lastUpdateMs > 0) formatTime(lists.lastUpdateMs) else stringResource(R.string.adblock_never)
+            SettingRow(
+                stringResource(R.string.adblock_lists),
+                "$state  \u00b7  $count\n${stringResource(R.string.adblock_last_update)}: $updated",
+            ) {
+                MonoButton(stringResource(R.string.update_action_update), manager.adBlocker::updateListsNow, enabled = !lists.updating)
+            }
         }
-        SettingsItem.ADBLOCK_UPDATE_NOW -> {
-            val lists by manager.adBlocker.listsStatus.collectAsState()
-            SettingRow(stringResource(R.string.adblock_update_now), stringResource(R.string.adblock_update_now_hint), enabled = !lists.updating, onClick = manager.adBlocker::updateListsNow)
-        }
+        SettingsItem.PRIVATE_TABS -> SettingRow(stringResource(R.string.settings_section_private), stringResource(R.string.settings2_private_tabs_hint), onClick = { env.open(Page.PrivateTabs) })
+        SettingsItem.IDENTITY -> SettingRow(
+            stringResource(R.string.settings2_identity),
+            stringResource(
+                when {
+                    !manager.identitySupported -> R.string.settings2_identity_unsupported
+                    settings.siteIsolation -> R.string.settings2_identity_on
+                    else -> R.string.settings2_identity_off
+                },
+            ),
+            onClick = { env.open(Page.Identity) },
+        )
         SettingsItem.PRIVATE_LOCK -> {
-            Section(stringResource(R.string.settings_section_private))
             val context = LocalContext.current
             // Without a screen lock there is nothing to ask for: the switch is off and says why.
             val secure = remember { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
-            SettingRow(
+            SwitchRow(
                 stringResource(R.string.settings_private_lock),
                 stringResource(if (secure) R.string.settings_private_lock_hint else R.string.settings_private_lock_no_screen_lock),
-                enabled = secure, onClick = { env.update { it.copy(privateLock = !it.privateLock) } },
-            ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.privateLock && secure, { v -> env.update { it.copy(privateLock = v) } }) }
-            if (settings.privateLock && secure) {
-                SettingRow(stringResource(R.string.settings_private_lock_delay), privateLockDelayLabel(settings.privateLockDelaySec), onClick = { env.showDialog("privateLockDelay") })
+                settings.privateLock && secure, secure,
+            ) { v -> env.update { it.copy(privateLock = v) } }
+            if (secure) {
+                SettingRow(
+                    stringResource(R.string.settings_private_lock_delay),
+                    if (settings.privateLock) privateLockDelayLabel(settings.privateLockDelaySec) else stringResource(R.string.settings_needs_private_lock),
+                    enabled = settings.privateLock, onClick = { env.showDialog("privateLockDelay") },
+                )
             }
         }
         SettingsItem.PRIVATE_SECURE -> SwitchRow(stringResource(R.string.settings_private_secure), stringResource(R.string.settings_private_secure_hint), settings.privateSecure) { v -> env.update { it.copy(privateSecure = v) } }
@@ -355,52 +404,66 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             SwitchRow(stringResource(R.string.settings_private_clear_shared), stringResource(R.string.settings_private_clear_shared_hint), settings.privateClearShared) { v -> env.update { it.copy(privateClearShared = v) } }
         }
         SettingsItem.SITE_ISOLATION -> {
-            Section(stringResource(R.string.settings_section_identity))
             val supported = manager.identitySupported
-            SettingRow(
+            SwitchRow(
                 stringResource(R.string.settings_site_isolation),
                 stringResource(if (supported) R.string.settings_site_isolation_hint else R.string.settings_site_isolation_unsupported),
-                enabled = supported, onClick = { env.update { it.copy(siteIsolation = !it.siteIsolation) } },
-            ) { com.voluene.monobrowser.ui.common.MonoSwitch(settings.siteIsolation && supported, { v -> env.update { it.copy(siteIsolation = v) } }) }
+                settings.siteIsolation && supported, supported,
+            ) { v -> env.update { it.copy(siteIsolation = v) } }
         }
-        SettingsItem.IDENTITY_LINKS -> if (settings.siteIsolation && manager.identitySupported) {
+        SettingsItem.IDENTITY_LINKS -> if (manager.identitySupported) {
+            val on = settings.siteIsolation
             SettingRow(
                 stringResource(R.string.settings_identity_links),
-                stringResource(R.string.settings_identity_links_summary, settings.identityLinks.size),
-                onClick = { env.open(Page.IdentityLinks) },
+                if (on) stringResource(R.string.settings_identity_links_summary, settings.identityLinks.size) else stringResource(R.string.settings_needs_isolation),
+                enabled = on, onClick = { env.open(Page.IdentityLinks) },
             )
         }
-        SettingsItem.IDENTITY_KEEP -> if (settings.siteIsolation && manager.identitySupported) {
-            SettingRow(stringResource(R.string.settings_identity_keep), identityKeepLabel(settings.identityKeepDays), onClick = { env.showDialog("identityKeep") })
+        SettingsItem.IDENTITY_KEEP -> if (manager.identitySupported) {
+            val on = settings.siteIsolation
+            SettingRow(
+                stringResource(R.string.settings_identity_keep),
+                if (on) identityKeepLabel(settings.identityKeepDays) else stringResource(R.string.settings_needs_isolation),
+                enabled = on, onClick = { env.showDialog("identityKeep") },
+            )
         }
-        SettingsItem.IDENTITY_MAX -> if (settings.siteIsolation && manager.identitySupported) {
-            SettingRow(stringResource(R.string.settings_identity_max), stringResource(R.string.settings_identity_count, settings.identityMaxProfiles), onClick = { env.showDialog("identityMax") })
+        SettingsItem.IDENTITY_MAX -> if (manager.identitySupported) {
+            val on = settings.siteIsolation
+            SettingRow(
+                stringResource(R.string.settings_identity_max),
+                if (on) stringResource(R.string.settings_identity_count, settings.identityMaxProfiles) else stringResource(R.string.settings_needs_isolation),
+                enabled = on, onClick = { env.showDialog("identityMax") },
+            )
         }
-        SettingsItem.IDENTITY_CLEAR_ALL -> if (settings.siteIsolation && manager.identitySupported) {
+        SettingsItem.IDENTITY_CLEAR_ALL -> if (manager.identitySupported) {
+            val on = settings.siteIsolation
             val profileCount by androidx.compose.runtime.produceState<Int?>(null, manager) {
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { manager.identityProfileCount() }
             }
             SettingRow(
                 stringResource(R.string.settings_identity_clear_all),
-                stringResource(R.string.settings_identity_clear_all_hint, profileCount ?: 0),
-                onClick = { env.showDialog("identityClearAll") },
+                if (on) stringResource(R.string.settings_identity_clear_all_hint, profileCount ?: 0) else stringResource(R.string.settings_needs_isolation),
+                enabled = on, onClick = { env.showDialog("identityClearAll") },
             )
         }
         SettingsItem.FINGERPRINT -> {
             val supported = manager.fingerprintSupported
             // Unset follows site isolation; touching the switch makes it an explicit choice.
             val on = (settings.fingerprintRandomization ?: settings.siteIsolation) && supported
-            SettingRow(
-                stringResource(R.string.settings_fingerprint),
-                stringResource(if (supported) R.string.settings_fingerprint_hint else R.string.settings_fingerprint_unsupported),
-                enabled = supported, onClick = { env.update { it.copy(fingerprintRandomization = !on) } },
-            ) { com.voluene.monobrowser.ui.common.MonoSwitch(on, { v -> env.update { it.copy(fingerprintRandomization = v) } }) }
+            val hint = stringResource(if (supported) R.string.settings_fingerprint_hint else R.string.settings_fingerprint_unsupported)
+            val follows = if (supported && settings.fingerprintRandomization == null) {
+                stringResource(if (on) R.string.settings2_fingerprint_follows_on else R.string.settings2_fingerprint_follows_off)
+            } else null
+            SwitchRow(stringResource(R.string.settings_fingerprint), listOfNotNull(follows, hint).joinToString("\n"), on, supported) { v ->
+                env.update { it.copy(fingerprintRandomization = v) }
+            }
         }
-        SettingsItem.FINGERPRINT_EXCEPTIONS -> if ((settings.fingerprintRandomization ?: settings.siteIsolation) && manager.fingerprintSupported) {
+        SettingsItem.FINGERPRINT_EXCEPTIONS -> if (manager.fingerprintSupported) {
+            val on = settings.fingerprintRandomization ?: settings.siteIsolation
             SettingRow(
                 stringResource(R.string.settings_fingerprint_exceptions),
-                stringResource(R.string.settings_fingerprint_exceptions_count, settings.fingerprintExceptions.size),
-                onClick = { env.open(Page.FingerprintExceptions) },
+                if (on) stringResource(R.string.settings_fingerprint_exceptions_count, settings.fingerprintExceptions.size) else stringResource(R.string.settings_needs_fingerprint),
+                enabled = on, onClick = { env.open(Page.FingerprintExceptions) },
             )
         }
         SettingsItem.ADBLOCK_CUSTOM -> SettingRow(
@@ -461,6 +524,34 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 com.voluene.monobrowser.ui.common.AppLogo(size = 40.dp)
             }
         }
+        SettingsItem.UPDATE_CARD -> if (manager.updater.enabled) {
+            val updater = manager.updater
+            val status by updater.status.collectAsState()
+            val release = status.release
+            val installable = release != null && status.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.FAILED, UpdatePhase.NEEDS_PERMISSION)
+            val busy = status.phase == UpdatePhase.CHECKING || status.phase.isBusy
+            val latest = release?.version ?: if (status.phase == UpdatePhase.UP_TO_DATE) updater.currentVersionName else stringResource(R.string.update_latest_unknown)
+            val lastCheck = if (status.lastCheckMs > 0) formatTime(status.lastCheckMs) else stringResource(R.string.adblock_never)
+            val lines = listOf(
+                "${stringResource(R.string.update_current)}: ${updater.currentVersionName}",
+                "${stringResource(R.string.update_latest)}: $latest",
+                "${stringResource(R.string.update_last_check)}: $lastCheck",
+                updateStatusText(status),
+            )
+            SettingRow(stringResource(R.string.settings2_updates), lines.joinToString("\n")) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (installable) {
+                        MonoButton(stringResource(R.string.update_action_update), updater::startUpdate, inverted = true)
+                        MonoButton(stringResource(R.string.update_action_notes), env.showUpdateNotes)
+                    } else {
+                        MonoButton(stringResource(R.string.settings2_check), updater::checkNow, enabled = !busy)
+                    }
+                }
+            }
+        }
+        SettingsItem.UPDATE_AUTO -> if (manager.updater.enabled) {
+            SwitchRow(stringResource(R.string.update_auto), stringResource(R.string.update_auto_hint), settings.autoUpdateCheck) { v -> env.update { it.copy(autoUpdateCheck = v) } }
+        }
         SettingsItem.CRASH_REPORT -> {
             // Only when the app crashed since the report was last deleted (local file, nothing is sent anywhere).
             var deleted by remember { mutableStateOf(false) }
@@ -476,55 +567,15 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 }
             }
         }
-        SettingsItem.UPDATE_AUTO -> if (manager.updater.enabled) {
-            SwitchRow(stringResource(R.string.update_auto), stringResource(R.string.update_auto_hint), settings.autoUpdateCheck) { v -> env.update { it.copy(autoUpdateCheck = v) } }
-        }
-        SettingsItem.UPDATE_CURRENT -> if (manager.updater.enabled) {
-            SettingRow(stringResource(R.string.update_current), manager.updater.currentVersionName)
-        }
-        SettingsItem.UPDATE_LATEST -> if (manager.updater.enabled) {
-            val status by manager.updater.status.collectAsState()
-            SettingRow(
-                stringResource(R.string.update_latest),
-                status.release?.version ?: if (status.phase == UpdatePhase.UP_TO_DATE) manager.updater.currentVersionName else stringResource(R.string.update_latest_unknown),
-            )
-        }
-        SettingsItem.UPDATE_LAST_CHECK -> if (manager.updater.enabled) {
-            val status by manager.updater.status.collectAsState()
-            SettingRow(
-                stringResource(R.string.update_last_check),
-                if (status.lastCheckMs > 0) formatTime(status.lastCheckMs) else stringResource(R.string.adblock_never),
-            )
-        }
-        SettingsItem.UPDATE_CHECK_NOW -> if (manager.updater.enabled) {
-            val status by manager.updater.status.collectAsState()
-            val busy = status.phase == UpdatePhase.CHECKING || status.phase.isBusy
-            SettingRow(stringResource(R.string.update_check_now), updateStatusText(status), enabled = !busy, onClick = manager.updater::checkNow)
-        }
-        SettingsItem.UPDATE_INSTALL -> if (manager.updater.enabled) {
-            val updater = manager.updater
-            val status by updater.status.collectAsState()
-            val release = status.release
-            if (release != null && status.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.FAILED, UpdatePhase.NEEDS_PERMISSION)) {
-                SettingRow(stringResource(R.string.update_install_version, release.version), onClick = updater::startUpdate) {
-                    MonoButton(stringResource(R.string.update_action_update), updater::startUpdate, inverted = true)
-                }
-            }
-        }
-        SettingsItem.UPDATE_NOTES -> if (manager.updater.enabled) {
-            val updater = manager.updater
-            val status by updater.status.collectAsState()
-            val release = status.release
-            if (release != null && status.phase in setOf(UpdatePhase.AVAILABLE, UpdatePhase.FAILED, UpdatePhase.NEEDS_PERMISSION)) {
-                var showNotes by remember { mutableStateOf(false) }
-                if (showNotes) UpdateNotesSheet(updater, release, env.onOpenUrl, onDismiss = { showNotes = false })
-                SettingRow(stringResource(R.string.update_action_notes), release.version, onClick = { showNotes = true })
-            }
-        }
         SettingsItem.LICENSES -> SettingRow(stringResource(R.string.about_licenses), stringResource(R.string.about_licenses_hint), onClick = { env.open(Page.Licenses) })
         SettingsItem.WEBSITE -> SettingRow(stringResource(R.string.about_website), WEBSITE.removePrefix("https://"), onClick = { env.onOpenUrl(WEBSITE) })
+        SettingsItem.ONBOARDING_AGAIN -> SettingRow(stringResource(R.string.settings2_onboarding), stringResource(R.string.settings2_onboarding_hint), onClick = env.showOnboardingAgain)
     }
 }
+
+/** The [hint] of a row, or why it is greyed out while another setting rules it out. */
+@Composable
+private fun reasonUnless(applies: Boolean, reason: Int, hint: Int): String = stringResource(if (applies) hint else reason)
 
 @Composable
 internal fun exitDataLabels(): Map<com.voluene.monobrowser.settings.ExitData, String> = mapOf(

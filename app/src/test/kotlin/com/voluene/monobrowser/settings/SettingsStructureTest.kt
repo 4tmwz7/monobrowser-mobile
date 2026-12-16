@@ -25,13 +25,37 @@ class SettingsStructureTest {
     }
 
     @Test fun settingsSitWhereOneWouldLookForThem() {
-        assertEquals(SettingsCategory.GENERAL, SettingsStructure.categoryOf(SettingsItem.SEARCH_ENGINE))
-        assertEquals(SettingsCategory.START_PAGE, SettingsStructure.categoryOf(SettingsItem.START_BACKGROUND))
-        assertEquals(SettingsCategory.APPEARANCE, SettingsStructure.categoryOf(SettingsItem.BAR_LAYOUT))
-        assertEquals(SettingsCategory.PAGES, SettingsStructure.categoryOf(SettingsItem.SITE_THEMES))
-        assertEquals(SettingsCategory.PRIVACY, SettingsStructure.categoryOf(SettingsItem.ADBLOCK))
-        assertEquals(SettingsCategory.PRIVACY, SettingsStructure.categoryOf(SettingsItem.ADBLOCK_WIFI_ONLY))
-        assertEquals(SettingsCategory.ABOUT, SettingsStructure.categoryOf(SettingsItem.UPDATE_CHECK_NOW))
+        fun check(category: SettingsCategory, vararg items: SettingsItem) =
+            items.forEach { assertEquals(it.name, category, SettingsStructure.categoryOf(it)) }
+        check(SettingsCategory.GENERAL, SettingsItem.SEARCH_ENGINE, SettingsItem.START_BACKGROUND, SettingsItem.NEWTAB_PAGE)
+        check(SettingsCategory.APPEARANCE, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.ROUNDED_CORNERS)
+        check(SettingsCategory.BAR_GESTURES, SettingsItem.BAR_LAYOUT, SettingsItem.MENU_LAYOUT, SettingsItem.GESTURES, SettingsItem.GESTURE_TIPS)
+        check(SettingsCategory.ADBLOCK, SettingsItem.ADBLOCK, SettingsItem.ADBLOCK_CARD, SettingsItem.ADBLOCK_WIFI_ONLY, SettingsItem.RESET_STATS)
+        check(SettingsCategory.PRIVACY, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT, SettingsItem.PRIVATE_LOCK, SettingsItem.SITE_ISOLATION)
+        check(SettingsCategory.PAGES, SettingsItem.SITE_THEMES, SettingsItem.READER_FONT, SettingsItem.LINK_LONG_PRESS, SettingsItem.USERSCRIPTS)
+        check(SettingsCategory.PERFORMANCE, SettingsItem.PAGE_COST, SettingsItem.THROTTLE_BACKGROUND, SettingsItem.PAGE_COST_RESET)
+        check(SettingsCategory.ABOUT, SettingsItem.UPDATE_CARD, SettingsItem.ONBOARDING_AGAIN)
+    }
+
+    @Test fun theGroupsCoverEveryCategoryOnce() {
+        assertEquals(SettingsGroup.entries, SettingsStructure.groups.map { it.first })
+        assertEquals(SettingsCategory.entries, SettingsStructure.groups.flatMap { it.second })
+    }
+
+    @Test fun subPageItemsAreNotOnTheCategoryPage() {
+        SettingsCategory.entries.forEach { c ->
+            val rows = SettingsStructure.blocks(c).flatMap { it.items }
+            SettingsStructure.items(c).forEach { item ->
+                val parent = SettingsStructure.parentOf(item)
+                if (parent == null) assertTrue("$item is not on its page", item in rows)
+                else {
+                    assertTrue("$item is also on the category page", item !in rows)
+                    assertTrue("$parent is missing from $c", parent in rows)
+                }
+            }
+        }
+        assertEquals(SettingsItem.PRIVATE_TABS, SettingsStructure.parentOf(SettingsItem.PRIVATE_SECURE))
+        assertEquals(SettingsItem.IDENTITY, SettingsStructure.parentOf(SettingsItem.IDENTITY_MAX))
     }
 
     @Test fun devicesHaveTheirOwnCategoryAfterSync() {

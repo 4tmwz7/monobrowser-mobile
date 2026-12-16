@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -304,6 +305,8 @@ fun BrowserScreen(manager: TabManager) {
     /** Where Settings opens: 0 the category list, 1 Settings -> Devices, 2 its pairing page. */
     var settingsTarget by remember { mutableIntStateOf(0) }
     LaunchedEffect(overlay) { if (overlay != Overlay.Settings) settingsTarget = 0 }
+    // The welcome flow asked for again in the settings (not stored: a new installation is told apart from a repeat).
+    var onboardingAgain by rememberSaveable { mutableStateOf(false) }
     // The private tab's own UI closes when the active tab leaves it or private tabs lock over it (one rule for every
     // way out, see PrivateLock.dismissPrivateScoped). Decided here, during composition, so the next tab's first frame
     // never shows it; [privateScopeEpoch] re-keys the overlay layer below, so nothing of it plays an exit animation
@@ -1894,6 +1897,11 @@ fun BrowserScreen(manager: TabManager) {
                 manager = manager,
                 onOpenUrl = { manager.newTab(url = it); overlay = Overlay.None },
                 onClose = { overlay = Overlay.None },
+                onShowOnboarding = {
+                    onboardingAgain = true
+                    overlay = Overlay.None
+                    manager.updateSettings { it.copy(onboardingDone = false) }
+                },
                 startCategory = if (settingsTarget >= 1) SettingsCategory.DEVICES else null,
                 startPage = settingsTarget == 2,
             )
@@ -2368,7 +2376,11 @@ fun BrowserScreen(manager: TabManager) {
             OnboardingScreen(
                 settings = settings,
                 onChange = manager::updateSettings,
-                onFinish = { manager.updateSettings { it.copy(onboardingDone = true) } },
+                onFinish = {
+                    onboardingAgain = false
+                    manager.updateSettings { it.copy(onboardingDone = true) }
+                },
+                firstRun = !onboardingAgain,
             )
         }
     }

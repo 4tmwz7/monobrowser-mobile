@@ -29,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -38,6 +37,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.voluene.monobrowser.settings.SettingsCategory
+import com.voluene.monobrowser.settings.SettingsGroup
+import com.voluene.monobrowser.settings.SettingsItem
+import com.voluene.monobrowser.settings.SettingsSection
 import com.voluene.monobrowser.settings.SettingsStructure
 import com.voluene.monobrowser.ui.browser.MenuIcons
 import androidx.compose.material3.Text
@@ -108,7 +110,7 @@ private fun settingMatchesWords(words: List<String>, title: String, subtitle: St
     return words.all { haystack.contains(it) }
 }
 
-internal enum class Page { Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
+internal enum class Page { PrivateTabs, Identity, Theme, ThemeEditor, SiteThemes, Exceptions, Permissions, Licenses, Tips, Gestures, BarLayout, MenuLayout, StartBackground, StartPicker, Userscripts, FilterLists, Backup, Cost, IdentityLinks, FingerprintExceptions, Pairing }
 
 internal const val WEBSITE = "https://monobrowser.vercel.app"
 
@@ -120,7 +122,10 @@ private val LocalSettingsCategoryLabel = androidx.compose.runtime.compositionLoc
  * rows of one category on a page pushed over it (sub-pages such as the bar layout are pushed over that). Back goes up one level.
  */
 @Composable
-fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: () -> Unit, startCategory: SettingsCategory? = null, startPage: Boolean = false) {
+fun SettingsScreen(
+    manager: TabManager, onOpenUrl: (String) -> Unit, onClose: () -> Unit, onShowOnboarding: () -> Unit,
+    startCategory: SettingsCategory? = null, startPage: Boolean = false,
+) {
     var category by remember { mutableStateOf(startCategory) }
     var page by remember { mutableStateOf<Page?>(if (startPage) Page.Pairing else null) }
     var device by remember { mutableStateOf<String?>(null) }
@@ -130,6 +135,8 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
     var clearOnExitDialog by remember { mutableStateOf(false) }
     var syncSetup by remember { mutableStateOf(false) }
     var syncStop by remember { mutableStateOf(false) }
+    var updateNotes by remember { mutableStateOf(false) }
+    var onboardingAgain by remember { mutableStateOf(false) }
     val settings by manager.settings.collectAsState()
     val env = SettingsEnv(
         manager, settings, onOpenUrl,
@@ -139,11 +146,20 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
         showClearOnExit = { clearOnExitDialog = true },
         showSyncSetup = { syncSetup = true },
         showSyncStop = { syncStop = true },
+        showUpdateNotes = { updateNotes = true },
+        showOnboardingAgain = { onboardingAgain = true },
         showDevice = { device = it },
         names = rememberSettingsNames(),
     )
-    // The colour editor goes back to the theme list, every other sub-page to its category.
-    val back = { page = if (page == Page.ThemeEditor) Page.Theme else null }
+    // The colour editor goes back to the theme list and the linked sites to the identity page, every other sub-page to
+    // its category.
+    val back = {
+        page = when (page) {
+            Page.ThemeEditor -> Page.Theme
+            Page.IdentityLinks -> Page.Identity
+            else -> null
+        }
+    }
     val window = com.voluene.monobrowser.ui.common.rememberWindowClass()
     if (window.twoPaneSettings) {
         // Tablets, unfolded landscape, DeX: the category list beside the open category (the first one at the start);
@@ -161,7 +177,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
             Box(Modifier.fillMaxHeight().width(1.dp).background(scheme.outline))
             Box(Modifier.weight(1f).fillMaxHeight().consumeWindowInsets(side.only(WindowInsetsSides.Start))) {
                 androidx.compose.runtime.key(shownCategory) { CategoryPage(shownCategory, env, showClose = false) {} }
-                com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) { page = it } }
+                com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, env, back) { page = it } }
             }
         }
     } else {
@@ -172,7 +188,7 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
         com.voluene.monobrowser.ui.common.PushedPage(category, onBack = { category = null }, backEnabled = page == null) { shown ->
             CategoryPage(shown, env) { category = null }
         }
-        com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, manager, back) { page = it } }
+        com.voluene.monobrowser.ui.common.PushedPage(page, onBack = back) { shown -> SettingsSubPage(shown, env, back) { page = it } }
     }
     // Dialogs are drawn last: over every page. `currentDialog` reads the LIVE dialog key: ChoiceDialog runs its
     // selection and its dismissal in one handler, so a chain (engine -> custom address, new tab -> homepage)
@@ -182,6 +198,18 @@ fun SettingsScreen(manager: TabManager, onOpenUrl: (String) -> Unit, onClose: ()
     if (clearOnExitDialog) ClearOnExitDialog(manager) { clearOnExitDialog = false }
     if (syncSetup) SyncSetupDialog(manager) { syncSetup = false }
     device?.let { DeviceDialogs(manager.handoff, it) { device = null } }
+    if (updateNotes) {
+        val status by manager.updater.status.collectAsState()
+        status.release?.let { release ->
+            com.voluene.monobrowser.ui.update.UpdateNotesSheet(manager.updater, release, onOpenUrl, onDismiss = { updateNotes = false })
+        }
+    }
+    if (onboardingAgain) {
+        ConfirmDialog(
+            stringResource(R.string.settings2_onboarding), stringResource(R.string.settings2_onboarding_message),
+            stringResource(R.string.settings2_onboarding_confirm), onConfirm = onShowOnboarding, onDismiss = { onboardingAgain = false },
+        )
+    }
     if (syncStop) {
         ConfirmDialog(
             stringResource(R.string.sync_stop), stringResource(R.string.sync_stop_message), stringResource(R.string.sync_stop_confirm),
@@ -195,8 +223,11 @@ private const val TWO_PANE_LIST_DP = 360
 
 /** A sub-page of a setting (theme list, bar layout, ...). */
 @Composable
-private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit, open: (Page) -> Unit) {
+private fun SettingsSubPage(shown: Page, env: SettingsEnv, back: () -> Unit, open: (Page) -> Unit) {
+        val manager = env.manager
         when (shown) {
+            Page.PrivateTabs -> ItemsSubPage(SettingsItem.PRIVATE_TABS, R.string.settings_section_private, env, back)
+            Page.Identity -> ItemsSubPage(SettingsItem.IDENTITY, R.string.settings2_identity, env, back)
             Page.Theme -> ThemePage(manager, back, open)
             Page.ThemeEditor -> ThemeEditorPage(manager, back)
             Page.SiteThemes -> SiteThemesPage(manager, back)
@@ -223,6 +254,14 @@ private fun SettingsSubPage(shown: Page, manager: TabManager, back: () -> Unit, 
                 com.voluene.monobrowser.ui.onboarding.GestureTips(Modifier.padding(20.dp), current)
             }
         }
+}
+
+/** The sub-page of the row [parent]: the items listed for it in [SettingsStructure]. */
+@Composable
+private fun ItemsSubPage(parent: SettingsItem, title: Int, env: SettingsEnv, back: () -> Unit) {
+    SubPage(stringResource(title), back) {
+        SettingsStructure.subPageItems(parent).forEach { SettingItem(it, env) }
+    }
 }
 
 // ---- building blocks ----
@@ -304,8 +343,8 @@ internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolea
 }
 
 @Composable
-internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
-    SettingRow(title, subtitle, onClick = { onChange(!checked) }) { MonoSwitch(checked, onChange) }
+internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
+    SettingRow(title, subtitle, enabled, onClick = { onChange(!checked) }) { MonoSwitch(checked, onChange, enabled = enabled) }
 
 @Composable
 internal fun SubPage(title: String, onBack: () -> Unit, showClose: Boolean = true, content: @Composable () -> Unit) {
@@ -323,12 +362,13 @@ internal fun formatTime(ms: Long): String =
 private fun categoryTitle(category: SettingsCategory): String = stringResource(
     when (category) {
         SettingsCategory.GENERAL -> R.string.settings_cat_general
-        SettingsCategory.START_PAGE -> R.string.settings_cat_start
         SettingsCategory.APPEARANCE -> R.string.settings_cat_appearance
-        SettingsCategory.TABS_GESTURES -> R.string.settings_cat_tabs
-        SettingsCategory.PAGES -> R.string.settings_cat_pages
-        SettingsCategory.AI -> R.string.settings_cat_ai
+        SettingsCategory.BAR_GESTURES -> R.string.settings_cat_bar
+        SettingsCategory.ADBLOCK -> R.string.settings_cat_adblock
         SettingsCategory.PRIVACY -> R.string.settings_cat_privacy
+        SettingsCategory.PAGES -> R.string.settings_cat_pages
+        SettingsCategory.PERFORMANCE -> R.string.settings_cat_performance
+        SettingsCategory.AI -> R.string.settings_cat_ai
         SettingsCategory.SYNC -> R.string.settings_cat_sync
         SettingsCategory.DEVICES -> R.string.settings_cat_devices
         SettingsCategory.ABOUT -> R.string.settings_cat_about
@@ -339,12 +379,13 @@ private fun categoryTitle(category: SettingsCategory): String = stringResource(
 private fun categorySummary(category: SettingsCategory): String = stringResource(
     when (category) {
         SettingsCategory.GENERAL -> R.string.settings_cat_general_hint
-        SettingsCategory.START_PAGE -> R.string.settings_cat_start_hint
         SettingsCategory.APPEARANCE -> R.string.settings_cat_appearance_hint
-        SettingsCategory.TABS_GESTURES -> R.string.settings_cat_tabs_hint
-        SettingsCategory.PAGES -> R.string.settings_cat_pages_hint
-        SettingsCategory.AI -> R.string.settings_cat_ai_hint
+        SettingsCategory.BAR_GESTURES -> R.string.settings_cat_bar_hint
+        SettingsCategory.ADBLOCK -> R.string.settings_cat_adblock_hint
         SettingsCategory.PRIVACY -> R.string.settings_cat_privacy_hint
+        SettingsCategory.PAGES -> R.string.settings_cat_pages_hint
+        SettingsCategory.PERFORMANCE -> R.string.settings_cat_performance_hint
+        SettingsCategory.AI -> R.string.settings_cat_ai_hint
         SettingsCategory.SYNC -> R.string.settings_cat_sync_hint
         SettingsCategory.DEVICES -> R.string.settings_cat_devices_hint
         SettingsCategory.ABOUT -> R.string.settings_cat_about_hint
@@ -353,15 +394,40 @@ private fun categorySummary(category: SettingsCategory): String = stringResource
 
 private fun categoryIcon(category: SettingsCategory): ImageVector = when (category) {
     SettingsCategory.GENERAL -> Icons.Filled.Settings
-    SettingsCategory.START_PAGE -> Icons.Filled.Home
     SettingsCategory.APPEARANCE -> MenuIcons.Contrast
-    SettingsCategory.TABS_GESTURES -> MenuIcons.Tabs
-    SettingsCategory.PAGES -> MenuIcons.Article
-    SettingsCategory.AI -> MenuIcons.Sparkle
+    SettingsCategory.BAR_GESTURES -> MenuIcons.Tabs
+    SettingsCategory.ADBLOCK -> MenuIcons.Shield
     SettingsCategory.PRIVACY -> Icons.Filled.Lock
+    SettingsCategory.PAGES -> MenuIcons.Article
+    SettingsCategory.PERFORMANCE -> MenuIcons.Speed
+    SettingsCategory.AI -> MenuIcons.Sparkle
     SettingsCategory.SYNC -> Icons.Filled.Refresh
     SettingsCategory.DEVICES -> MenuIcons.Desktop
     SettingsCategory.ABOUT -> Icons.Filled.Info
+}
+
+private fun groupTitle(group: SettingsGroup): Int = when (group) {
+    SettingsGroup.BASIC -> R.string.settings_group_basic
+    SettingsGroup.PROTECTION -> R.string.settings_group_protection
+    SettingsGroup.BROWSING -> R.string.settings_group_browsing
+    SettingsGroup.MORE -> R.string.settings_group_more
+}
+
+private fun sectionTitle(section: SettingsSection): Int = when (section) {
+    SettingsSection.SEARCH -> R.string.settings_section_search
+    SettingsSection.STARTUP -> R.string.settings_section_startup
+    SettingsSection.NEW_TAB -> R.string.settings_section_newtab
+    SettingsSection.BAR -> R.string.settings_section_bar
+    SettingsSection.GESTURES -> R.string.settings_section_gestures
+    SettingsSection.FILTER_LISTS -> R.string.adblock_lists
+    SettingsSection.WEBSITES -> R.string.settings_section_websites
+    SettingsSection.DATA -> R.string.settings_section_data
+    SettingsSection.ISOLATION -> R.string.settings_section_isolation
+    SettingsSection.DISPLAY -> R.string.settings_section_display
+    SettingsSection.READER -> R.string.menu_reader
+    SettingsSection.LINKS -> R.string.settings_section_links
+    SettingsSection.VIDEO -> R.string.settings_section_video
+    SettingsSection.SCRIPTS -> R.string.settings_section_scripts
 }
 
 /**
@@ -378,8 +444,11 @@ private fun CategoriesPage(env: SettingsEnv, query: String, onQuery: (String) ->
         )
         if (query.isBlank()) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-                SettingsStructure.categories.forEach { category ->
-                    CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category), selected = category == selected) { open(category) }
+                SettingsStructure.groups.forEach { (group, categories) ->
+                    Section(stringResource(groupTitle(group)))
+                    categories.forEach { category ->
+                        CategoryRow(categoryTitle(category), categorySummary(category), categoryIcon(category), selected = category == selected) { open(category) }
+                    }
                 }
             }
         } else {
@@ -432,7 +501,10 @@ private fun CategoryRow(title: String, summary: String, icon: ImageVector, selec
 @Composable
 private fun CategoryPage(category: SettingsCategory, env: SettingsEnv, showClose: Boolean = true, onBack: () -> Unit) {
     SubPage(categoryTitle(category), onBack, showClose) {
-        SettingsStructure.items(category).forEach { SettingItem(it, env) }
+        SettingsStructure.blocks(category).forEach { block ->
+            block.section?.let { Section(stringResource(sectionTitle(it))) }
+            block.items.forEach { SettingItem(it, env) }
+        }
     }
 }
 
