@@ -58,7 +58,7 @@ function getter(P,n){var d=Obj.getOwnPropertyDescriptor(P,n);return d&&d.get?unc
 var qsa=uncurry(Document.prototype.querySelectorAll),efp=uncurry(Document.prototype.elementsFromPoint);
 var mkEl=uncurry(Document.prototype.createElement),getAttr=uncurry(Element.prototype.getAttribute),setAttr=uncurry(Element.prototype.setAttribute);
 var rectOf=uncurry(Element.prototype.getBoundingClientRect),append=uncurry(Node.prototype.appendChild),removeChild=uncurry(Node.prototype.removeChild);
-var contains=uncurry(Node.prototype.contains),addL=uncurry(EventTarget.prototype.addEventListener);
+var contains=uncurry(Node.prototype.contains),addL=uncurry(EventTarget.prototype.addEventListener),remL=uncurry(EventTarget.prototype.removeEventListener);
 var stopNow=uncurry(Event.prototype.stopImmediatePropagation),stopProp=uncurry(Event.prototype.stopPropagation),prevent=uncurry(Event.prototype.preventDefault);
 var setText=uncurry(Obj.getOwnPropertyDescriptor(Node.prototype,'textContent').set);
 var gTag=getter(Element.prototype,'localName'),gParent=getter(Node.prototype,'parentElement'),gKids=getter(Element.prototype,'children');
@@ -66,7 +66,7 @@ var gType=getter(Node.prototype,'nodeType'),gConn=getter(Node.prototype,'isConne
 var gHtml=getter(Document.prototype,'documentElement'),gBody=getter(Document.prototype,'body'),gHead=getter(Document.prototype,'head');
 var gAdopted=getter(Document.prototype,'adoptedStyleSheets');
 var rafCall=uncurry(win.requestAnimationFrame),defProp=Obj.defineProperty,stringify=JS.stringify,parse=JS.parse;
-var S={on:false,token:'',anc:[],level:-1,hov:null,prev:null,ov:null,box:null,lab:null,tStart:null,moved:false,lastTouch:0,raf:0,post:null,br:null};
+var S={on:false,ls:false,token:'',anc:[],level:-1,hov:null,prev:null,ov:null,box:null,lab:null,tStart:null,moved:false,lastTouch:0,raf:0,post:null,br:null};
 function bridge(){if(S.post)return true;var b=win[BRIDGE];
 if(b&&typeof b.postMessage==='function'){S.br=b;S.post=uncurry(b.postMessage);return true}return false}
 try{bridge()}catch(e){}
@@ -146,20 +146,25 @@ function onSwallow(e){if(S.on&&gTrusted(e))swallow(e)}
 function onMouseMove(e){if(!S.on||!gTrusted(e)||DateNow()-S.lastTouch<900||S.prev||S.level>=0)return;var el=pointEl(e.clientX,e.clientY);if(ok(el))show(el)}
 function onScroll(){sched()}
 var PASSIVE={capture:true,passive:true},ACTIVE={capture:true};
-addL(win,'touchstart',onTouchStart,PASSIVE);addL(win,'touchmove',onTouchMove,PASSIVE);
-addL(win,'touchend',onTouchEnd,PASSIVE);addL(win,'touchcancel',onTouchEnd,PASSIVE);
-addL(win,'mousemove',onMouseMove,PASSIVE);addL(win,'scroll',onScroll,PASSIVE);addL(win,'resize',onScroll,PASSIVE);
-addL(win,'click',onClick,ACTIVE);
-['dblclick','auxclick','contextmenu','mousedown','mouseup','pointerdown','pointerup','pointercancel','submit','dragstart','selectstart'].forEach(function(n){addL(win,n,onSwallow,ACTIVE)});
+var SWALLOW=['dblclick','auxclick','contextmenu','mousedown','mouseup','pointerdown','pointerup','pointercancel','submit','dragstart','selectstart'];
+function listen(on){
+if(S.ls===on)return;S.ls=on;
+var fn=on?addL:remL;
+fn(win,'touchstart',onTouchStart,PASSIVE);fn(win,'touchmove',onTouchMove,PASSIVE);
+fn(win,'touchend',onTouchEnd,PASSIVE);fn(win,'touchcancel',onTouchEnd,PASSIVE);
+fn(win,'mousemove',onMouseMove,PASSIVE);fn(win,'scroll',onScroll,PASSIVE);fn(win,'resize',onScroll,PASSIVE);
+fn(win,'click',onClick,ACTIVE);
+for(var i=0;i<SWALLOW.length;i++)fn(win,SWALLOW[i],onSwallow,ACTIVE)}
 function stop(){
 unprev();
+listen(false);
 S.on=false;S.tStart=null;
 if(S.ov){try{try{S.ov.hidePopover()}catch(e){}var p=gParent(S.ov);if(p)removeChild(p,S.ov)}catch(e){}}
 S.ov=S.box=S.lab=null;S.anc=[];S.level=-1;S.hov=null;return 1}
 function start(token){
 if(typeof token!=='string'||!token||!bridge())return 0;
 if(S.on)stop();
-S.token=token;S.on=true;S.anc=[];S.level=-1;S.hov=null;ensureOverlay();return 1}
+S.token=token;S.on=true;S.anc=[];S.level=-1;S.hov=null;listen(true);ensureOverlay();return 1}
 function test(level,json){
 unprev();var el=S.anc[level];if(!S.on||!el||!gConn(el))return -1;
 var list;try{list=parse(json)}catch(e){return -1}

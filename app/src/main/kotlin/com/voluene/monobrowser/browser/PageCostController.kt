@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.HostUtils
 import com.voluene.monobrowser.cost.AppTotals
@@ -107,10 +108,30 @@ internal class PageCostController(
 
     // --- Wiring ---
 
-    /** A WebView was made: its pages report through the bridge; the document-start script is added only while enabled. */
+    /** A WebView was made: its pages report through an async WebMessageListener (or the legacy bridge); the document-start script is added only while enabled. */
     fun wire(tabId: Long, webView: WebView) {
-        webView.addJavascriptInterface(CostBridge(tabId), CostScript.BRIDGE)
+        val wiredAsync = WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER) && runCatching {
+            WebViewCompat.addWebMessageListener(webView, CostScript.MSG_BRIDGE, setOf("*")) { _, message, _, _, replyProxy ->
+                val code = handleAsyncReport(tabId, message.data)
+                runCatching { replyProxy.postMessage(code.toString()) }
+            }
+        }.isSuccess
+        if (!wiredAsync) {
+            webView.addJavascriptInterface(CostBridge(tabId), CostScript.BRIDGE)
+        }
         syncScript(tabId, webView)
+    }
+
+    private fun handleAsyncReport(tabId: Long, json: String?): Int {
+        if (!enabled) return -1
+        if (json != null) {
+            PageReport.parse(json)?.let { report ->
+                ingest(tabId, report, SystemClock.elapsedRealtime())
+            }
+        }
+        val slowMs = if (tabId in slow) ThrottlePolicy.SLOW_INTERVAL_MS else 0
+        val bg = if (tabId !in visibleTabs) 1 else 0
+        return (slowMs shl 1) or bg
     }
 
     private fun syncScript(tabId: Long, webView: WebView) {

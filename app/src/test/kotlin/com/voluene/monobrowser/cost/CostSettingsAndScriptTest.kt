@@ -24,9 +24,11 @@ class CostSettingsAndScriptTest {
             assertEquals("$open$close", js.count { it == open }, js.count { it == close })
         }
         // Everything the app relies on is there.
-        for (needle in listOf("longtask", "long-animation-frame", "transferSize", "__monoSlow", "pagehide", "visibilitychange", "B.report")) {
+        for (needle in listOf("longtask", "long-animation-frame", "transferSize", "__monoSlow", "pagehide", "visibilitychange", "B.report", CostScript.MSG_BRIDGE, "postMessage", "runSt")) {
             assertTrue(needle, js.contains(needle))
         }
+        // requestAnimationFrame counts without allocating a wrapper closure per frame.
+        assertTrue(js.contains("S.fr++;return oraf.call(w,f)"))
     }
 
     @Test fun aReportOfTheScriptsShapeIsAcceptedWithinTheSizeLimit() {

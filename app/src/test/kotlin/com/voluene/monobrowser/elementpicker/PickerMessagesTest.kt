@@ -82,6 +82,10 @@ class PickerMessagesTest {
         // Untrusted events are ignored; the token never goes through JSON.stringify.
         assertTrue(js.contains("gTrusted(e)"))
         assertFalse(js.contains("stringify({"))
+        // Event listeners are attached lazily on start() and detached on stop() rather than eagerly at document-start.
+        assertTrue(js.contains("removeEventListener"))
+        assertTrue(js.contains("listen(true)"))
+        assertTrue(js.contains("listen(false)"))
         assertEquals(
             "(typeof window.__monoPickApi==='function'?window.__monoPickApi(\"k3y\",'test',0,\"x\"):-1)",
             PickerScript.call("k3y", "test", "0", "\"x\""),
