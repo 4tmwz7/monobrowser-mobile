@@ -41,6 +41,9 @@
     <string name="settings2_identity_off">Off: sites share cookies as usual</string>
     <string name="settings2_fingerprint_follows_on">Follows site isolation (now on).</string>
     <string name="settings2_fingerprint_follows_off">Follows site isolation (now off).</string>
+    <string name="settings2_colours">Colours</string>
+    <string name="settings2_more_themes">More themes…</string>
+    <string name="settings2_mode_fixed">Set by the %1$s theme</string>
     <string name="settings2_updates">Updates</string>
     <string name="settings2_check">Check</string>
     <string name="settings2_onboarding">Show the welcome screens again</string>
@@ -61,8 +64,7 @@
     <string name="settings_kw_favicons" translatable="false">Start page, Strona startowa, ikony witryn, site icons, favicon, grayscale, skala szarości</string>
     <string name="settings_kw_start_background" translatable="false">Start page, Strona startowa, tło, background, tapeta, wallpaper, obraz, picture, photo, zdjęcie</string>
     <string name="settings_kw_ui_style" translatable="false">Appearance, Wygląd, styl, style, material, mono, design, interfejs</string>
-    <string name="settings_kw_palette" translatable="false">Appearance, Wygląd, paleta, palette, kolor, kolory, color, colour, accent, akcent, dynamic</string>
-    <string name="settings_kw_theme" translatable="false">Appearance, Wygląd, motyw, theme, kolory, colours, ciemny, dark, jasny, light, custom, własny</string>
+    <string name="settings_kw_palette" translatable="false">Appearance, Wygląd, kolory, colours, paleta kolorów, color palette, motyw kolorystyczny, color theme, colour, accent, akcent, dynamic, motyw, theme, more themes, więcej motywów, ciemny, dark, jasny, light, custom, własny</string>
     <string name="settings_kw_mode" translatable="false">Appearance, Wygląd, tryb jasny, tryb ciemny, ciemny, dark mode, jasny, light, noc, night, motyw, theme</string>
     <string name="settings_kw_rounded_corners" translatable="false">Appearance, Wygląd, zaokrąglone rogi, rounded corners, narożniki, kształt, shape</string>
     <string name="settings_kw_toolbar_position" translatable="false">Appearance, Wygląd, położenie paska, toolbar position, address bar, pasek adresu, góra, dół, top, bottom</string>

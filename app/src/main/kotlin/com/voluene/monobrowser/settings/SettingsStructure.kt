@@ -19,7 +19,10 @@ enum class SettingsItem {
     NEWTAB_PAGE, NEWTAB_FOCUS, TOP_SITES, START_BOOKMARKS, FAVICONS, START_BACKGROUND,
 
     // Appearance
-    UI_STYLE, PALETTE, THEME, MODE, ROUNDED_CORNERS,
+    UI_STYLE,
+    /** The colours: palettes of the default theme, and the way to the other themes. */
+    PALETTE,
+    MODE, ROUNDED_CORNERS,
 
     // Bar and gestures
     TOOLBAR_POSITION, BAR_STYLE, TAB_BAR, TAB_SIDEBAR_STYLE, BAR_LAYOUT, MENU_LAYOUT, FULL_ADDRESS, ALWAYS_SHOW_BAR, GESTURES, GESTURE_TIPS,
@@ -89,7 +92,7 @@ object SettingsStructure {
             ),
         ),
         SettingsCategory.APPEARANCE to listOf(
-            block(null, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.THEME, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS),
+            block(null, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.MODE, SettingsItem.ROUNDED_CORNERS),
         ),
         SettingsCategory.BAR_GESTURES to listOf(
             block(

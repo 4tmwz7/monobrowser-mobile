@@ -12,7 +12,4 @@
     <string name="palette_purple">Purple</string>
     <string name="palette_orange">Orange</string>
     <string name="palette_rose">Rose</string>
-    <string name="settings_palette">Color palette</string>
-    <string name="settings_palette_theme_override">The %1$s theme has its own colors. Picking a palette switches to the default theme.</string>
-    <string name="settings_theme_default_palette">Default (%1$s)</string>
 </resources>

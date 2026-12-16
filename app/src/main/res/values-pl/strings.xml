@@ -196,8 +196,7 @@
     <string name="settings_toolbar_bottom">Dół</string>
     <string name="settings_toolbar_top">Góra</string>
     <string name="settings_theme">Motyw kolorystyczny</string>
-    <string name="settings_theme_default">Domyślny (monochromatyczny)</string>
-    <string name="settings_theme_hint">Kolory działają od razu. Motyw domyślny podąża za ustawieniem jasny/ciemny; pozostałe motywy są na stałe jasne lub ciemne.</string>
+    <string name="settings_theme_hint">Kolory działają od razu. Każdy motyw na tej liście jest na stałe jasny lub ciemny; aby wrócić do domyślnego, wybierz paletę w „Kolorach”.</string>
     <string name="settings_mode">Jasny / ciemny</string>
     <string name="settings_mode_system">Jak w systemie</string>
     <string name="settings_mode_light">Jasny</string>

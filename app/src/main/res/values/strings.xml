@@ -194,8 +194,7 @@
     <string name="settings_toolbar_bottom">Bottom</string>
     <string name="settings_toolbar_top">Top</string>
     <string name="settings_theme">Color theme</string>
-    <string name="settings_theme_default">Default (monochrome)</string>
-    <string name="settings_theme_hint">Colors apply immediately. The default theme follows the light/dark setting; the other themes are fixed light or dark.</string>
+    <string name="settings_theme_hint">Colors apply immediately. Each theme here is fixed light or dark; pick a palette under Colours to go back to the default theme.</string>
     <string name="settings_mode">Light / dark</string>
     <string name="settings_mode_system">Follow system</string>
     <string name="settings_mode_light">Light</string>

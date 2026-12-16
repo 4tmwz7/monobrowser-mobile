@@ -18,7 +18,6 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.START_BACKGROUND -> R.string.settings_kw_start_background
     SettingsItem.UI_STYLE -> R.string.settings_kw_ui_style
     SettingsItem.PALETTE -> R.string.settings_kw_palette
-    SettingsItem.THEME -> R.string.settings_kw_theme
     SettingsItem.MODE -> R.string.settings_kw_mode
     SettingsItem.ROUNDED_CORNERS -> R.string.settings_kw_rounded_corners
     SettingsItem.TOOLBAR_POSITION -> R.string.settings_kw_toolbar_position

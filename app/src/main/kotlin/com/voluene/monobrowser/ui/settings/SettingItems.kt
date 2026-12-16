@@ -22,7 +22,7 @@ import com.voluene.monobrowser.search.SearchSuggestions
 import com.voluene.monobrowser.settings.AppLanguage
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.LinkLongPress
-import com.voluene.monobrowser.settings.CustomThemes
+import com.voluene.monobrowser.settings.ColourChoice
 import com.voluene.monobrowser.settings.NewTabPage
 import com.voluene.monobrowser.settings.SearchEngine
 import com.voluene.monobrowser.settings.SettingsItem
@@ -30,7 +30,6 @@ import com.voluene.monobrowser.settings.StartupMode
 import com.voluene.monobrowser.settings.TabBarMode
 import com.voluene.monobrowser.settings.TabSidebarStyle
 import com.voluene.monobrowser.settings.ThemeMode
-import com.voluene.monobrowser.settings.Themes
 import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
@@ -216,12 +215,6 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
 
         // ---- Appearance ----
-        SettingsItem.THEME -> SettingRow(
-            stringResource(R.string.settings_theme),
-            if (settings.themeId == CustomThemes.ID) stringResource(R.string.settings_theme_custom)
-            else Themes.find(settings.themeId)?.name ?: defaultThemeName(settings),
-            onClick = { env.open(Page.Theme) },
-        )
         SettingsItem.UI_STYLE -> SettingRow(
             stringResource(R.string.settings_ui_style),
             names.uiStyles[settings.uiStyle],
@@ -232,8 +225,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val mono = settings.uiStyle == UiStyle.MONO
             SwitchRow(stringResource(R.string.settings_rounded), reasonUnless(mono, R.string.settings_needs_mono, R.string.settings_rounded_hint), settings.roundedCorners, mono) { v -> env.update { it.copy(roundedCorners = v) } }
         }
-        SettingsItem.MODE -> SettingRow(stringResource(R.string.settings_mode), names.modes[settings.themeMode], onClick = { env.showDialog("mode") })
-        SettingsItem.PALETTE -> PaletteRow(settings) { palette -> env.update { Palettes.choose(it, palette) } }
+        SettingsItem.MODE -> {
+            val colours = ColourChoice.of(settings, android.os.Build.VERSION.SDK_INT)
+            val value = if (colours.fixesLightDark) stringResource(R.string.settings2_mode_fixed, colourName(colours)) else names.modes[settings.themeMode]
+            SettingRow(stringResource(R.string.settings_mode), value, enabled = !colours.fixesLightDark, onClick = { env.showDialog("mode") })
+        }
+        SettingsItem.PALETTE -> ColoursRow(settings, { palette -> env.update { Palettes.choose(it, palette) } }) { env.open(Page.Theme) }
         SettingsItem.TOOLBAR_POSITION -> SettingRow(stringResource(R.string.settings_toolbar), names.toolbar[settings.toolbarPosition], onClick = { env.showDialog("toolbar") })
         SettingsItem.BAR_STYLE -> SettingRow(stringResource(R.string.settings_bar_style), names.barStyles[settings.barStyle], onClick = { env.showDialog("barStyle") })
         SettingsItem.TAB_BAR -> SettingRow(stringResource(R.string.settings_tabbar), names.tabBars[settings.tabBar], onClick = { env.showDialog("tabBar") })

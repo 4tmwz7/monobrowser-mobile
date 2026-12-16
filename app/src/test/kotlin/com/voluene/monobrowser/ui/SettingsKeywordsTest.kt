@@ -45,6 +45,11 @@ class SettingsKeywordsTest {
         assertFinds("font", SettingsItem.TEXT_SIZE, SettingsItem.READER_FONT)
     }
 
+    @Test fun theColoursControlIsFoundByWhatItReplaced() {
+        listOf("paleta kolorów", "color palette", "motyw kolorystyczny", "color theme", "kolory", "custom")
+            .forEach { assertFinds(it, SettingsItem.PALETTE) }
+    }
+
     @Test fun oldRowTitlesFindTheCards() {
         listOf("Check for updates", "Sprawdź aktualizacje", "Current version", "Ostatnie sprawdzenie")
             .forEach { assertFinds(it, SettingsItem.UPDATE_CARD) }

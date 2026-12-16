@@ -95,11 +95,12 @@ import com.voluene.monobrowser.ui.common.TextInputDialog
 import com.voluene.monobrowser.ui.theme.hexColor
 import com.voluene.monobrowser.settings.AppPalette
 import com.voluene.monobrowser.settings.Palettes
+import com.voluene.monobrowser.settings.ColourChoice
+import com.voluene.monobrowser.ui.common.ColourSwatch
+import com.voluene.monobrowser.ui.common.MoreSwatch
 import com.voluene.monobrowser.ui.common.PalettePicker
 import com.voluene.monobrowser.ui.common.paletteName
-import com.voluene.monobrowser.ui.common.shownPalette
 import com.voluene.monobrowser.ui.theme.accent
-import com.voluene.monobrowser.ui.theme.dynamicThemeProvider
 import com.voluene.monobrowser.ui.theme.themeTokens
 import java.time.Instant
 import java.time.ZoneId
@@ -355,36 +356,42 @@ internal fun Section(title: String) {
     )
 }
 
-/** The default theme's name, with its palette once it is not the monochrome one. */
+/** The name of what the colours come from: the palette, the ready-made theme, or "Custom". */
 @Composable
-internal fun defaultThemeName(settings: AppSettings): String {
-    val palette = Palettes.effective(settings.appPalette, android.os.Build.VERSION.SDK_INT)
-    return if (palette == AppPalette.MONO) stringResource(R.string.settings_theme_default)
-    else stringResource(R.string.settings_theme_default_palette, stringResource(paletteName(palette)))
+internal fun colourName(choice: ColourChoice): String = when (choice) {
+    is ColourChoice.Palette -> stringResource(paletteName(choice.palette))
+    is ColourChoice.Ready -> choice.preset.name
+    is ColourChoice.Custom -> stringResource(R.string.settings_theme_custom)
 }
 
-/** The palette swatches, next to "Light / dark"; found by the search under its title and the palettes' names. */
+/**
+ * The colours, one control: the palettes of the default theme, the other theme in use (if any) and the way to all
+ * themes. Found by the search under its title and the palettes' names.
+ */
 @Composable
-internal fun PaletteRow(settings: AppSettings, onSelect: (AppPalette) -> Unit) {
-    val title = stringResource(R.string.settings_palette)
+internal fun ColoursRow(settings: AppSettings, onSelect: (AppPalette) -> Unit, onThemes: () -> Unit) {
+    val title = stringResource(R.string.settings2_colours)
     val sdk = android.os.Build.VERSION.SDK_INT
-    val selected = shownPalette(settings, sdk)
+    val choice = ColourChoice.of(settings, sdk)
+    val name = colourName(choice)
     val names = Palettes.available(sdk).map { stringResource(paletteName(it)) }
     // Among the search results: a plain row that leads here (found by the palettes' names too).
     if (LocalSettingsOpenResult.current != null) {
         val keywords = LocalSettingsKeywords.current + " " + names.joinToString(" ")
-        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsKeywords provides keywords) { SettingRow(title) }
+        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsKeywords provides keywords) { SettingRow(title, name) }
         return
     }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, color = scheme.onBackground, fontSize = 16.sp)
-        // A ready-made or custom theme overrides the palette: say so, nothing is marked.
-        if (selected == null) {
-            val theme = Themes.find(settings.themeId)?.name ?: stringResource(R.string.settings_theme_custom)
-            Text(stringResource(R.string.settings_palette_theme_override, theme), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        PalettePicker((choice as? ColourChoice.Palette)?.palette, settings.themeMode, onSelect, Modifier.padding(top = 10.dp)) {
+            when (choice) {
+                is ColourChoice.Palette -> {}
+                is ColourChoice.Ready -> ColourSwatch(name, true, choice.preset.tokens.accent, choice.preset.tokens.bg, onThemes)
+                is ColourChoice.Custom -> ColourSwatch(name, true, choice.colours.accent, choice.colours.bg, onThemes)
+            }
+            MoreSwatch(stringResource(R.string.settings2_more_themes), onThemes)
         }
-        PalettePicker(selected, settings.themeMode, onSelect, Modifier.padding(top = 10.dp))
     }
     HairLine()
 }
@@ -737,13 +744,6 @@ private fun ThemePage(manager: TabManager, onBack: () -> Unit, open: (Page) -> U
     SubPage(stringResource(R.string.settings_theme), onBack) {
         Text(stringResource(R.string.settings_theme_hint), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         val context = androidx.compose.ui.platform.LocalContext.current
-        val own = Themes.tokens(Themes.DEFAULT_ID, settings.themeMode, systemDark, null, settings.appPalette, dynamicThemeProvider(context))
-        ThemeRow(
-            defaultThemeName(settings), null, settings.themeId == Themes.DEFAULT_ID,
-            swatch = listOf(own.bg, own.fg, own.accent, own.danger),
-        ) {
-            manager.updateSettings { it.copy(themeId = Themes.DEFAULT_ID) }
-        }
         Themes.PRESETS.forEach { preset ->
             ThemeRow(preset.name, preset, settings.themeId == preset.id) { manager.updateSettings { it.copy(themeId = preset.id) } }
         }
