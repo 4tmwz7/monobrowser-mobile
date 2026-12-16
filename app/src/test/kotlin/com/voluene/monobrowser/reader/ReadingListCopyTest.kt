@@ -22,7 +22,9 @@ class ReadingListCopyTest {
     private val id = ReadingListCodec.idFor(url)
     private val stub = ReaderArticle("Title", "a.example", "", url, emptyList())
 
+    /** A list whose start-up cleanup has run: it drops half-written archives, also one a test has just made. */
     private fun list() = ReadingList(File(folder.root, "reading"), CoroutineScope(Dispatchers.Unconfined), File(folder.root, "offline"))
+        .also { runBlocking { it.commitCopy(stub, File(folder.root, "none")) } } // queued behind the cleanup
 
     private suspend fun ReadingList.await(condition: (List<SavedArticleInfo>) -> Boolean) = withTimeout(5_000) { items.first(condition) }
 
