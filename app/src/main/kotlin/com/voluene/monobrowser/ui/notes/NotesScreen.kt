@@ -194,10 +194,9 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
                                     undo = DeletedNote(noteId, cached, modified, wasPinned)
                                     repository.delete(noteId)
                                 } else {
+                                    val deletedText = repository.deleteForUndo(noteId)
                                     scope.launch {
-                                        val text = repository.readAsync(noteId)
-                                        undo = DeletedNote(noteId, text, modified, wasPinned)
-                                        repository.delete(noteId)
+                                        undo = DeletedNote(noteId, deletedText.await(), modified, wasPinned)
                                     }
                                 }
                             },

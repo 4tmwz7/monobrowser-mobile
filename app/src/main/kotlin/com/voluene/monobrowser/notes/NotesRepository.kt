@@ -1,10 +1,13 @@
 package com.voluene.monobrowser.notes
 
 import com.voluene.monobrowser.util.writeTextAtomically
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -134,7 +137,10 @@ class NotesRepository(
     private var prefsLoaded = false
     private val pendingPrefsOps = ArrayList<(NotesPrefs) -> NotesPrefs>()
     private var nextGen = 0L
+    /** Per-note generation for currently in-flight writes/deletes (pruned once settled; guarded by [lock]). */
     private val versions = HashMap<String, Long>()
+    /** Ids whose initial `create()` write coroutine has not finished yet (keeps [writtenVersion] until it finishes). */
+    private val pendingInitial = HashSet<String>()
 
     /**
      * Deleted notes (until saved or restored again): a write already running must not leave their file behind, and the
@@ -205,6 +211,7 @@ class NotesRepository(
             pendingDeletes.remove(id)
             pending[id] = clamped
             cache[id] = clamped
+            pendingInitial.add(id)
             (++nextGen).also { versions[id] = it }
         }
         _notes.update { listOf(metaFor(id, clamped)) + it }
@@ -214,16 +221,17 @@ class NotesRepository(
 
     private fun writeInitial(id: String, text: String, gen: Long) {
         synchronized(writeLock) {
-            val already = writtenVersion[id] ?: 0L
-            if (gen <= already) return
-            if (synchronized(lock) { id in deleted }) return
-            if (!store.write(id, text)) return
-            writtenVersion[id] = gen
-            synchronized(lock) {
-                if (pending[id] === text && versions[id] == gen) pending.remove(id)
-                if (id in deleted) {
-                    store.delete(id)
-                    pendingDeletes.remove(id)
+            try {
+                val already = writtenVersion[id] ?: 0L
+                if (gen <= already) return
+                if (synchronized(lock) { id in deleted }) return
+                if (!store.write(id, text)) return
+                writtenVersion[id] = gen
+                finishWrite(id, text, gen)
+            } finally {
+                synchronized(lock) {
+                    pendingInitial.remove(id)
+                    pruneIfSettled(id)
                 }
             }
         }
@@ -244,10 +252,15 @@ class NotesRepository(
     suspend fun readAsync(id: String): String = readCached(id) ?: withContext(dispatcher) { read(id) }
 
     fun read(id: String): String {
-        readCached(id)?.let { return it }
+        val genBefore = synchronized(lock) {
+            if (id in deleted) return ""
+            pending[id]?.let { return it }
+            cache[id]?.let { return it }
+            nextGen
+        }
         val text = store.read(id) ?: return ""
         synchronized(lock) {
-            if (id !in deleted && id !in pending) cache[id] = text
+            if (id !in deleted && id !in pending && nextGen == genBefore) cache[id] = text
         }
         return text
     }
@@ -293,7 +306,7 @@ class NotesRepository(
      * repository's owner), else on this repository's [dispatcher].
      */
     fun flushAsync(targetScope: CoroutineScope? = null) {
-        if (synchronized(lock) { pending.isEmpty() && pendingDeletes.isEmpty() && !prefsDirty }) return
+        if (synchronized(lock) { pending.isEmpty() && pendingDeletes.isEmpty() && !prefsDirty && pendingPrefsOps.isEmpty() }) return
         val block: suspend CoroutineScope.() -> Unit = {
             val written = synchronized(writeLock) {
                 applyPendingDeletes()
@@ -311,14 +324,45 @@ class NotesRepository(
             if (pendingDeletes.isEmpty()) return
             HashMap(pendingDeletes)
         }
-        batch.forEach { (id, gen) ->
-            val stillDeleted = synchronized(lock) { id in deleted && versions[id] == gen }
-            if (stillDeleted) {
-                store.delete(id)
-                writtenVersion[id] = maxOf(writtenVersion[id] ?: 0L, gen)
+        batch.forEach { (id, gen) -> executeDelete(id, gen) }
+    }
+
+    /** Call with both [writeLock] and [lock] held. Drops version tracking once no write/delete for [id] is in flight. */
+    private fun pruneIfSettled(id: String) {
+        if (id !in pending && id !in pendingDeletes && id !in pendingInitial) {
+            versions.remove(id)
+            writtenVersion.remove(id)
+        }
+    }
+
+    /** Call with [writeLock] held. Deletes [id] if [gen] is still the latest state, then prunes in-flight tracking. */
+    private fun executeDelete(id: String, gen: Long) {
+        val stillDeleted = synchronized(lock) { id in deleted && versions[id] == gen }
+        if (stillDeleted) {
+            store.delete(id)
+            writtenVersion[id] = maxOf(writtenVersion[id] ?: 0L, gen)
+        }
+        synchronized(lock) {
+            if (pendingDeletes[id] == gen) pendingDeletes.remove(id)
+            if (versions[id] == gen) pruneIfSettled(id)
+        }
+    }
+
+    /** Call with [writeLock] held. Clears settled in-flight state and deletes [id] if deleted while the write ran. */
+    private fun finishWrite(id: String, text: String, gen: Long) {
+        val deleteGen = synchronized(lock) {
+            if (pending[id] === text && versions[id] == gen) {
+                pending.remove(id)
+                pruneIfSettled(id)
             }
+            if (id in deleted) versions[id] else null
+        }
+        if (deleteGen != null) {
+            store.delete(id)
+            writtenVersion[id] = maxOf(writtenVersion[id] ?: 0L, deleteGen)
             synchronized(lock) {
-                if (pendingDeletes[id] == gen) pendingDeletes.remove(id)
+                if (pendingDeletes[id] == deleteGen) pendingDeletes.remove(id)
+                if (versions[id] == deleteGen) pruneIfSettled(id)
             }
         }
     }
@@ -332,21 +376,19 @@ class NotesRepository(
         batch.forEach { (id, text, gen) ->
             val already = writtenVersion[id] ?: 0L
             if (gen > 0L && gen <= already) {
-                synchronized(lock) { if (pending[id] === text && versions[id] == gen) pending.remove(id) }
+                synchronized(lock) {
+                    if (pending[id] === text && versions[id] == gen) {
+                        pending.remove(id)
+                        pruneIfSettled(id)
+                    }
+                }
                 return@forEach
             }
-            // Deleted or restored since the copy was taken: that newer state wins.
+            // Deleted or superseded since the copy was taken: that newer state wins.
             if (synchronized(lock) { pending[id] !== text || versions[id] != gen }) return@forEach
             if (!store.write(id, text)) return@forEach
             if (gen > 0L) writtenVersion[id] = gen
-            synchronized(lock) {
-                if (pending[id] === text && versions[id] == gen) pending.remove(id)
-                // Deleted while the file was being written.
-                if (id in deleted) {
-                    store.delete(id)
-                    pendingDeletes.remove(id)
-                }
-            }
+            finishWrite(id, text, gen)
             written[id] = text
         }
         return written
@@ -354,6 +396,9 @@ class NotesRepository(
 
     /** Call with [writeLock] held. */
     private fun writePrefsIfDirty() {
+        if (synchronized(lock) { !prefsLoaded && (prefsDirty || pendingPrefsOps.isNotEmpty()) }) {
+            loadPrefs()
+        }
         val next = synchronized(lock) {
             if (!prefsLoaded || !prefsDirty) return
             prefsDirty = false
@@ -386,16 +431,24 @@ class NotesRepository(
         _notes.update { list -> list.filterNot { it.id == id } }
         updatePrefs { it.withPinned(id, false) }
         scope.launch(dispatcher) {
-            synchronized(writeLock) {
-                val stillDeleted = synchronized(lock) { id in deleted && versions[id] == gen }
-                if (stillDeleted) {
-                    store.delete(id)
-                    writtenVersion[id] = maxOf(writtenVersion[id] ?: 0L, gen)
-                }
-                synchronized(lock) {
-                    if (pendingDeletes[id] == gen) pendingDeletes.remove(id)
-                }
-            }
+            synchronized(writeLock) { executeDelete(id, gen) }
+        }
+    }
+
+    /**
+     * Reads [id]'s text (for Undo) and deletes the note on the repository's [scope], so leaving the UI while an
+     * uncached note is being read from disk never cancels the delete.
+     */
+    fun deleteForUndo(id: String): Deferred<String> {
+        val cached = readCached(id)
+        if (cached != null) {
+            delete(id)
+            return CompletableDeferred(cached)
+        }
+        return scope.async(dispatcher) {
+            val text = read(id)
+            delete(id)
+            text
         }
     }
 
@@ -522,6 +575,10 @@ class NotesRepository(
             cache.clear()
         }
         _notes.value = store.list()
+    }
+
+    internal fun trackedVersionCount(): Int = synchronized(writeLock) {
+        synchronized(lock) { versions.size + writtenVersion.size + pendingInitial.size }
     }
 
     fun titleOf(id: String): String = _notes.value.firstOrNull { it.id == id }?.title.orEmpty()
