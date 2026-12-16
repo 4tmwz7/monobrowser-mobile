@@ -94,7 +94,7 @@ internal object ReadingRenderer : WidgetRenderer {
             if (data == null) return@forEachIndexed
             v.setTextViewText(mono, data.monogram)
             v.setTextViewText(title, data.title)
-            v.setTextViewText(meta, ReadingRows.meta(data, context.getString(R.string.widget_minutes, data.minutes), context.getString(R.string.widget_offline)))
+            v.setTextViewText(meta, ReadingRows.meta(data, if (data.minutes > 0) context.getString(R.string.widget_minutes, data.minutes) else "", context.getString(R.string.widget_offline)))
             v.setOnClickPendingIntent(row, WidgetIntents.action(context, WidgetIntents.request(WidgetKind.READING, 1 + i), IncomingIntent.ACTION_OPEN_ARTICLE, data.id))
         }
         return v

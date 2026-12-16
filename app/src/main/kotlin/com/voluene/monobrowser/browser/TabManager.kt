@@ -547,6 +547,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         toast(R.string.cost_reset_done)
     }
 
+    // Reader view, read aloud, saving pages (see ReadingController). Declared before init: navigating calls it.
+    private val reading = ReadingController(core, commands, monoApp, readingList, notes) { privateSession.locked.value }
+
     // --- WebViews (see WebViewPool; declared before init, which opens the first tab) ---
 
     private val pool = WebViewPool(core, commands, webViewHooks(), this, this, monoApp, sessionStore, appearance, adBlocker, maxLive)
@@ -1118,6 +1121,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
         val resolved = UrlUtils.resolveInput(input, settingsFile.value.searchTemplate)?.let(::cleanUrl) ?: return
         val url = loadGuard.beginNavigation(id, resolved)
+        reading.cancelPendingCopy(id)
         errorUrls.remove(id)
         identity.onNewNavigation(id)
         if (tab(id)?.pageGone.let { it != null && it != PageGone.NONE }) {
@@ -1201,6 +1205,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     fun goBackOrForward(id: Long, steps: Int) {
         val webView = webViews[id] ?: return
+        reading.cancelPendingCopy(id)
         val history = webView.copyBackForwardList()
         // Beyond the WebView's own list (and its cut): a stored segment of another identity.
         val ownAhead = ((identity.liveCut(id) ?: (history.size - 1)).coerceAtMost(history.size - 1) - history.currentIndex).coerceAtLeast(0)
@@ -1230,6 +1235,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Back / forward: the page theme of the target site is applied before the history entry is shown. */
     private fun goHistory(id: Long, delta: Int) {
         val webView = webViews[id] ?: return
+        reading.cancelPendingCopy(id)
         val history = webView.copyBackForwardList()
         val cut = identity.liveCut(id)
         val ownStep = if (delta < 0) webView.canGoBack() else webView.canGoForward() && (cut == null || history.currentIndex < cut)
@@ -1789,6 +1795,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         zoomControl.applyPageScale(tabId, url)
         loadGuard.onPageFinished(tabId, url)
         reading.probeReader(tabId, url)
+        reading.onPageFinished(tabId, url)
         highlightControl.onPageFinished(tabId, url)
         elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
@@ -2249,8 +2256,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // --- Reader view, read aloud, notes (see ReadingController) ---
 
-    private val reading = ReadingController(core, commands, monoApp, readingList, notes) { privateSession.locked.value }
-
     /** Extracts the active page's text; [onResult] gets null when the page is not an article (main thread). */
     fun extractArticle(tabId: Long, onResult: (ReaderArticle?) -> Unit) = reading.extractArticle(tabId, onResult)
 
@@ -2265,6 +2270,16 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** "Save for offline reading" without opening reader view. */
     fun saveForLater(tabId: Long, onShowList: () -> Unit) = reading.saveForLater(tabId, onShowList)
+
+    /** "Save for offline": the tab's page as a web archive on its reading list entry (see [ReadingController.saveOffline]). */
+    fun saveOffline(tabId: Long, onShowList: () -> Unit) = reading.saveOffline(tabId, onShowList = onShowList)
+
+    /** The same for a list entry: its page is opened in a new tab and saved once it has loaded. */
+    fun saveEntryOffline(url: String, onShowList: () -> Unit) {
+        if (!UrlUtils.isHttpUrl(url)) return
+        val id = newTab(url = url)
+        reading.saveOfflineWhenLoaded(id, url, onShowList) // after newTab: its own navigation must not cancel this
+    }
 
     /** Opens the page through Google Translate, into the phone's language. */
     fun translatePage(tabId: Long) = reading.translatePage(tabId)
@@ -2428,6 +2443,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onLoadError(tabId: Long, failedUrl: String, kind: ErrorKind) {
         if (pool.loadingTransports.remove(tabId)) { pool.enforceSleepPolicy(); pool.rebuildStaleTransport(tabId) }
+        reading.cancelPendingCopy(tabId)
         loadGuard.onLoadError(tabId, failedUrl, kind)
     }
 
@@ -2455,6 +2471,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** A link tapped in a page: when it carries tracking parameters, load the clean URL instead. */
     override fun cleanNavigation(tabId: Long, url: String): Boolean {
+        reading.cancelPendingCopy(tabId) // a tapped link: the user went elsewhere
         val clean = cleanUrl(url)
         if (clean === url) return false
         return loadMain(tabId, clean)

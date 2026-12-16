@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_save">Save for offline</string>
+    <string name="offline_save_short">Save offline</string>
+    <string name="offline_update">Update saved copy</string>
+    <string name="offline_saved">Page saved for offline</string>
+    <string name="offline_failed">Could not save this page for offline</string>
+    <string name="offline_delete_copy">Delete saved copy</string>
+    <string name="offline_open_reader">Open in reader view</string>
+    <string name="offline_load_live">Load live version</string>
+    <string name="offline_banner">Saved copy from %1$s</string>
+    <string name="offline_copy_size">Saved copy %1$s</string>
+    <string name="offline_total_size">Saved copies take %1$s</string>
+    <string name="offline_item_options">Page options</string>
+</resources>

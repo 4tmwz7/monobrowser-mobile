@@ -306,7 +306,7 @@ private fun ColumnScope.StartSections(
                 Column(Modifier.fillMaxWidth().clickable { onOpenSaved(item) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(item.title.ifBlank { item.url }, color = fg, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${item.site}  \u00b7  ${stringResource(R.string.reader_minutes, item.minutes)}",
+                        if (item.hasText) "${item.site}  \u00b7  ${stringResource(R.string.reader_minutes, item.minutes)}" else item.site,
                         color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }

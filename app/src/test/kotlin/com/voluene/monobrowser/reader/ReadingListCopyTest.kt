@@ -1,0 +1,76 @@
+package com.voluene.monobrowser.reader
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ReadingListCopyTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val url = "https://a.example/page"
+    private val id = ReadingListCodec.idFor(url)
+    private val stub = ReaderArticle("Title", "a.example", "", url, emptyList())
+
+    private fun list() = ReadingList(File(folder.root, "reading"), CoroutineScope(Dispatchers.Unconfined), File(folder.root, "offline"))
+
+    private suspend fun ReadingList.await(condition: (List<SavedArticleInfo>) -> Boolean) = withTimeout(5_000) { items.first(condition) }
+
+    private fun ReadingList.part(text: String = "archive") = newCopyFile(url)!!.apply { writeText(text) }
+
+    @Test fun aCopyAddsTheMissingEntryAndGoesWithIt() = runBlocking {
+        val list = list()
+        assertTrue(list.commitCopy(stub, list.part()))
+        val item = list.await { it.isNotEmpty() }.single()
+        assertEquals(7L, item.offlineBytes)
+        assertFalse(item.hasText)
+        assertEquals("$id.mht", list.copyFile(id)!!.name)
+
+        list.remove(url)
+        list.await { it.isEmpty() }
+        assertNull(list.copyFile(id))
+        assertEquals(emptyList<String>(), File(folder.root, "offline").list()!!.toList())
+    }
+
+    @Test fun anExistingEntryKeepsItsTextAndCanLoseItsCopy() = runBlocking {
+        val list = list()
+        list.save(stub.copy(blocks = listOf(ReaderBlock(BlockKind.PARAGRAPH, "Some words."))))
+        list.await { it.isNotEmpty() }
+        assertTrue(list.commitCopy(stub, list.part()))
+        assertTrue(list.items.value.single().let { it.hasText && it.hasCopy })
+
+        list.removeCopy(url)
+        val item = list.await { entries -> entries.singleOrNull()?.hasCopy == false }.single()
+        assertTrue(item.hasText)
+    }
+
+    @Test fun anEmptyArchiveIsRefused() = runBlocking {
+        val list = list()
+        assertFalse(list.commitCopy(stub, list.part("")))
+        assertTrue(list.items.value.isEmpty())
+        assertEquals(emptyList<String>(), File(folder.root, "offline").list()!!.toList())
+    }
+
+    @Test fun leftoversGoAtStartAndSyncRemovalDeletesTheCopy() = runBlocking {
+        val offline = File(folder.root, "offline").apply { mkdirs() }
+        File(offline, "$id.mht").writeText("left behind")
+        File(offline, "$id.1.part.mht").writeText("half")
+        val list = list()
+        withTimeout(5_000) { while (offline.list()!!.isNotEmpty()) delay(5) }
+
+        assertTrue(list.commitCopy(stub, list.part()))
+        list.applySynced(emptyMap())
+        assertTrue(list.items.value.isEmpty())
+        assertNull(list.copyFile(id))
+    }
+}

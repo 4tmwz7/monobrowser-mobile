@@ -43,7 +43,7 @@ internal object WidgetData {
 
     private fun article(file: File): SavedArticleInfo? {
         val (article, savedAt) = runCatching { ReadingListCodec.decode(file.readText()) }.getOrNull() ?: return null
-        return SavedArticleInfo(file.name.removeSuffix(".json"), article.url, article.title, article.site, article.readingMinutes, savedAt)
+        return ReadingListCodec.info(file.name.removeSuffix(".json"), article, savedAt)
     }
 
     /** The most recently edited note with any text: [NoteCard.Model], or null. */

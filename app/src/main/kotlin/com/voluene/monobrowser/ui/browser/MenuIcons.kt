@@ -23,6 +23,10 @@ object MenuIcons {
     val RemoveElement: ImageVector by lazy {
         icon("RemoveElement", "M3,5h2V3C3.9,3 3,3.9 3,5zM3,13h2v-2H3v2zM7,21h2v-2H7v2zM3,9h2V7H3v2zM13,3h-2v2h2V3zM19,3v2h2C21,3.9 20.1,3 19,3zM5,21v-2H3C3,20.1 3.9,21 5,21zM3,17h2v-2H3v2zM9,3H7v2h2V3zM11,21h2v-2h-2v2zM19,13h2v-2h-2v2zM19,21c1.1,0 2,-0.9 2,-2h-2v2zM19,9h2V7h-2v2zM19,17h2v-2h-2v2zM15,21h2v-2h-2v2zM15,5h2V3h-2v2zM8.4,7L12,10.6L15.6,7L17,8.4L13.4,12L17,15.6L15.6,17L12,13.4L8.4,17L7,15.6L10.6,12L7,8.4Z")
     }
+    /** A tick over a base line in a circle (save the page for offline use). */
+    val Offline: ImageVector by lazy {
+        icon("Offline", "M12,2C6.5,2 2,6.5 2,12s4.5,10 10,10 10,-4.5 10,-10S17.5,2 12,2zM17,18H7v-2h10v2zM10.3,14L7,10.7l1.4,-1.4 1.9,1.9 5.3,-5.3L17,7.3 10.3,14z")
+    }
     /** Protection (the blocked-requests counter). */
     val Shield: ImageVector by lazy { icon("Shield", "M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5z") }
     val Folder: ImageVector by lazy { icon("Folder", "M2,4h8l2,2h10v14H2z") }
