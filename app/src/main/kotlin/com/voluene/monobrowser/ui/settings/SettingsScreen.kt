@@ -517,6 +517,7 @@ private fun sectionTitle(section: SettingsSection): Int = when (section) {
     SettingsSection.LINKS -> R.string.settings_section_links
     SettingsSection.VIDEO -> R.string.settings_section_video
     SettingsSection.SCRIPTS -> R.string.settings_section_scripts
+    SettingsSection.DATA_SAVING -> R.string.settings_section_data_saving
 }
 
 /**
@@ -640,6 +641,7 @@ private fun SettingsDialogs(env: SettingsEnv, dialog: String?, currentDialog: ()
         "toolbar" -> ChoiceDialog(stringResource(R.string.settings_toolbar), names.toolbar.toList(), settings.toolbarPosition, { c -> update { it.copy(toolbarPosition = c) } }, dismiss)
         "tabBar" -> ChoiceDialog(stringResource(R.string.settings_tabbar), names.tabBars.toList(), settings.tabBar, { c -> update { it.copy(tabBar = c) } }, dismiss)
         "tabSidebarStyle" -> ChoiceDialog(stringResource(R.string.settings_tabprev_style), names.tabSidebarStyles.toList(), settings.tabSidebarStyle, { c -> update { it.copy(tabSidebarStyle = c) } }, dismiss)
+        "dataSaver" -> ChoiceDialog(stringResource(R.string.datasaver_title), names.dataSaver.toList(), settings.dataSaver, { c -> update { it.copy(dataSaver = c) } }, dismiss)
         "linkLongPress" -> ChoiceDialog(stringResource(R.string.settings_link_longpress), names.links.toList(), settings.linkLongPress, { c -> update { it.copy(linkLongPress = c) } }, dismiss)
         "textSize" -> com.voluene.monobrowser.ui.browser.TextSizeDialog(
             zoom = settings.textZoom,

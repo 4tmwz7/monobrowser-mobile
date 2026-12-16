@@ -514,6 +514,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         ) fingerprint.reapplyAll()
         if (s.identityKeepDays != before.identityKeepDays || s.identityMaxProfiles != before.identityMaxProfiles) identity.prune()
         if (s.pageCostEnabled != before.pageCostEnabled) pageCost.onEnabledChanged()
+        if (s.dataSaver != before.dataSaver) dataSaver.refresh()
     }
 
     /** Media playing in pages, shared with WebMediaService (notification, Now Bar, lock screen, watch). */
@@ -549,6 +550,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // Reader view, read aloud, saving pages (see ReadingController). Declared before init: navigating calls it.
     private val reading = ReadingController(core, commands, monoApp, readingList, notes) { privateSession.locked.value }
+
+    /** No images and no self-starting video while saving data (see DataSaverController). Declared before init, like the pool. */
+    private val dataSaver = DataSaverController(core, commands)
+    val dataSaverActive: StateFlow<Boolean> get() = dataSaver.active
+    /** Tab id -> the site "Load images" was used on. */
+    val dataSaverAllowed: StateFlow<Map<Long, String>> get() = dataSaver.allowed
+    fun loadImages(tabId: Long) = dataSaver.loadImages(tabId)
 
     // --- WebViews (see WebViewPool; declared before init, which opens the first tab) ---
 
@@ -1140,6 +1148,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         identity.prepare(id, url) // a WebView made now is made on the profile of the page it will load
         val webView = pool.ensureLive(id, restore = false)
         appearance.applyPageTheme(id, url) // before the load: the new page must start with the right colour scheme
+        dataSaver.apply(id, url)
         markActivation(id, url) // typed by the user: a short link that redirects to an app may ask
         // Another identity: the tab gets a WebView on that profile, which loads the page.
         if (webView != null && identity.takeOver(id, webView, url)) return
@@ -1253,6 +1262,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** What a main-frame load of [url] needs first: the page theme of its site and its fingerprint script. */
     private fun prepareLoad(id: Long, url: String) {
         appearance.applyPageTheme(id, url)
+        dataSaver.apply(id, url)
         fingerprint.onNavigation(id, url)
     }
     fun stop(id: Long) { webViews[id]?.stopLoading() }
@@ -1430,6 +1440,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             userscriptControl.forgetWebView(webView)
             media.forgetWebView(webView)
             pageCost.forgetWebView(webView)
+            dataSaver.forgetWebView(webView)
         }
 
         override fun closeGlance() = this@TabManager.closeGlance()
@@ -1444,6 +1455,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.onUserTap = { markActivation(tab.id) }
         webView.keepPlayingInBackground = { media.keepsPlaying(tab.id) }
         webView.settings.textZoom = zoomControl.siteTextZoom(tab.isPrivate, tab.url)
+        dataSaver.apply(tab.id, webView, tab.url)
         webView.addJavascriptInterface(downloadControl.BlobBridge(tab.id), BlobDownload.BRIDGE)
         media.wire(tab.id, webView)
         pageCost.wire(tab.id, webView)
@@ -1555,6 +1567,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     override fun onCleared() {
         ai.shutdown()
         pageCost.close()
+        dataSaver.close()
         identity.close()
         backup.close()
         if (com.voluene.monobrowser.BuildConfig.DEBUG) android.util.Log.d("MonoExit", "TabManager.onCleared")
@@ -1754,6 +1767,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.onNavigationRequest(tabId, url)
         fingerprint.onNavigation(tabId, url) // before the page commits: its document-start script is the one for its site
         appearance.applyPageTheme(tabId, url)
+        dataSaver.apply(tabId, url)
         zoomControl.applyTextZoom(tabId, url)
     }
 
@@ -1762,6 +1776,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         pool.markStateDirty(tabId)
         elementPicker.onPageStarted(tabId) // a new document (also a reload of the same URL): what was picked is gone
         appearance.applyPageTheme(tabId, url)
+        dataSaver.apply(tabId, url)
         if (errorUrls[tabId] != url) errorUrls.remove(tabId)
         pendingBlocked[tabId]?.set(0) // counts of the previous page
         if (_blocked.value.containsKey(tabId)) _blocked.update { it - tabId }
@@ -1799,7 +1814,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         highlightControl.onPageFinished(tabId, url)
         elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
-        faviconFetcher.onPageFinished(tabId, url)
+        if (!dataSaver.active.value) faviconFetcher.onPageFinished(tabId, url) // the sharper icon is an extra download
         handoffControl.onPageFinished(tabId)
         releaseLocalDocument(tabId, url)
         schedulePersist()

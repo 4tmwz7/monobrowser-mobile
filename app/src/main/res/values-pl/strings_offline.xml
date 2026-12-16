@@ -12,4 +12,12 @@
     <string name="offline_copy_size">Zapisana kopia %1$s</string>
     <string name="offline_total_size">Zapisane kopie zajmują %1$s</string>
     <string name="offline_item_options">Opcje strony</string>
+    <string name="settings_section_data_saving">Dane</string>
+    <string name="datasaver_title">Oszczędzanie danych</string>
+    <string name="datasaver_value">%1$s · bez obrazów, wideo po dotknięciu</string>
+    <string name="datasaver_off">Wyłączone</string>
+    <string name="datasaver_mobile">Przy danych komórkowych</string>
+    <string name="datasaver_always">Zawsze</string>
+    <string name="datasaver_menu_info">Oszczędzanie danych: obrazy wstrzymane</string>
+    <string name="datasaver_load_images">Wczytaj obrazy</string>
 </resources>

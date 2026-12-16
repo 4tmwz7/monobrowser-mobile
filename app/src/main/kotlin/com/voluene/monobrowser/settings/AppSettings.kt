@@ -213,6 +213,8 @@ data class AppSettings(
     val fingerprintRandomization: Boolean? = null,
     /** Sites (site keys) the fingerprint randomization leaves alone. */
     val fingerprintExceptions: List<String> = emptyList(),
+    /** Data saver: pages without images, video only after a tap (see [DataSaver]). Older settings read as off. */
+    val dataSaver: DataSaverMode = DataSaverMode.OFF,
 ) {
     /** Template (`{query}`) used by the address bar for text that is not a URL. */
     val searchTemplate: String

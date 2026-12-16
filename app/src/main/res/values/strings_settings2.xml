@@ -111,6 +111,7 @@
     <string name="settings_kw_pip" translatable="false">pływające okno, floating window, picture in picture, pip, wideo, video, film, w tle, background</string>
     <string name="settings_kw_pip_page" translatable="false">pływające okno, floating window, picture in picture, pip, wideo, video, cała strona, whole page</string>
     <string name="settings_kw_hdr_video" translatable="false">hdr, wideo, video, jasność, brightness, ekran</string>
+    <string name="settings_kw_data_saver" translatable="false">oszczędzanie danych, data saver, transfer, pakiet, dane komórkowe, mobile data, obrazy, zdjęcia, images, autoplay, autoodtwarzanie, wideo, video, lite</string>
     <string name="settings_kw_userscripts" translatable="false">userscripty, userscripts, skrypty, scripts, tampermonkey, greasemonkey, rozszerzenia, extensions, javascript</string>
     <string name="settings_kw_page_cost" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, koszt stron, page cost, bateria, battery, dane, data usage, procesor, cpu, wydajność, performance</string>
     <string name="settings_kw_page_cost_measure" translatable="false">Tabs and gestures, tabs &amp; gestures, Karty i gesty, koszt stron, page cost, pomiar, measure, bateria, battery, cpu, wydajność, performance</string>

@@ -64,6 +64,7 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.PIP -> R.string.settings_kw_pip
     SettingsItem.PIP_PAGE -> R.string.settings_kw_pip_page
     SettingsItem.HDR_VIDEO -> R.string.settings_kw_hdr_video
+    SettingsItem.DATA_SAVER -> R.string.settings_kw_data_saver
     SettingsItem.USERSCRIPTS -> R.string.settings_kw_userscripts
     SettingsItem.PAGE_COST -> R.string.settings_kw_page_cost
     SettingsItem.PAGE_COST_MEASURE -> R.string.settings_kw_page_cost_measure

@@ -73,6 +73,7 @@ internal class SettingsNames(
     val modes: Map<ThemeMode, String>,
     val uiStyles: Map<UiStyle, String>,
     val barStyles: Map<com.voluene.monobrowser.settings.BarStyle, String>,
+    val dataSaver: Map<com.voluene.monobrowser.settings.DataSaverMode, String>,
 )
 
 @Composable
@@ -101,6 +102,11 @@ internal fun rememberSettingsNames(): SettingsNames {
                 com.voluene.monobrowser.settings.BarStyle.AUTO to text(R.string.bar_style_auto),
                 com.voluene.monobrowser.settings.BarStyle.FLOATING to text(R.string.bar_style_floating),
                 com.voluene.monobrowser.settings.BarStyle.DOCKED to text(R.string.bar_style_docked),
+            ),
+            dataSaver = mapOf(
+                com.voluene.monobrowser.settings.DataSaverMode.OFF to text(R.string.datasaver_off),
+                com.voluene.monobrowser.settings.DataSaverMode.MOBILE to text(R.string.datasaver_mobile),
+                com.voluene.monobrowser.settings.DataSaverMode.ALWAYS to text(R.string.datasaver_always),
             ),
         )
     }
@@ -467,6 +473,11 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             stringResource(R.string.adblock_custom),
             stringResource(R.string.adblock_custom_summary, settings.customFilterLists.size),
             onClick = { env.open(Page.FilterLists) },
+        )
+        SettingsItem.DATA_SAVER -> SettingRow(
+            stringResource(R.string.datasaver_title),
+            stringResource(R.string.datasaver_value, names.dataSaver.getValue(settings.dataSaver)),
+            onClick = { env.showDialog("dataSaver") },
         )
         SettingsItem.USERSCRIPTS -> {
             val scripts by manager.userscripts.scripts.collectAsState()

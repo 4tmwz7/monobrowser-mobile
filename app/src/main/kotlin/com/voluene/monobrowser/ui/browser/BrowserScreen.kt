@@ -92,6 +92,7 @@ import com.voluene.monobrowser.ui.palette.PaletteScreen
 import com.voluene.monobrowser.ui.palette.PaletteTab
 import com.voluene.monobrowser.ui.settings.SettingsScreen
 import com.voluene.monobrowser.settings.MenuId
+import com.voluene.monobrowser.settings.DataSaver
 import com.voluene.monobrowser.settings.MenuLayout
 import com.voluene.monobrowser.ui.tabs.TabSwitcher
 import com.voluene.monobrowser.ui.tabs.StripPlacement
@@ -647,12 +648,17 @@ fun BrowserScreen(manager: TabManager) {
             all[id]?.copy(id = id, size = MenuLayout.size(settings.menuTileSizes, id), hidden = id in hidden)
         }
     }
+    val dataSaverActive by manager.dataSaverActive.collectAsState()
+    val dataSaverAllowed by manager.dataSaverAllowed.collectAsState()
     val menuInfo: @Composable () -> List<MenuInfo> = { buildList {
         when {
             !isWeb -> Unit
             !settings.adblockEnabled -> add(MenuInfo(stringResource(R.string.menu_adblock_header_off)))
             siteExcepted -> add(MenuInfo(stringResource(R.string.menu_adblock_header_site_off), stringResource(R.string.menu_adblock_toggle_on)) { manager.toggleAdblockForSite(tab.id) })
             else -> add(MenuInfo(stringResource(R.string.menu_adblock_header, blockedCounts.value[tab.id] ?: 0), stringResource(R.string.menu_adblock_toggle_off)) { manager.toggleAdblockForSite(tab.id) })
+        }
+        if (isWeb && DataSaver.blocksImages(dataSaverActive, dataSaverAllowed[tab.id], DataSaver.site(siteHost))) {
+            add(MenuInfo(stringResource(R.string.datasaver_menu_info), stringResource(R.string.datasaver_load_images)) { manager.loadImages(tab.id) })
         }
     } }
 
