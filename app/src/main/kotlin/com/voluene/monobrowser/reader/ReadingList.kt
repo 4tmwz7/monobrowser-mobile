@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.reader
 
 import com.voluene.monobrowser.util.writeTextAtomically
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -13,6 +14,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A saved page in the list (without its text). [minutes] is 0 for an entry without reader text (a page saved for offline
@@ -83,15 +86,23 @@ class ReadingList(
     private val dir: File,
     private val scope: CoroutineScope,
     private val archiveDir: File = File(dir.parentFile, OfflineFiles.DIR),
+    /** Runs one file change at a time (tests replace it to hold them back). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val lane: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
 ) {
     private val _items = MutableStateFlow<List<SavedArticleInfo>>(emptyList())
     /** Newest first. */
     val items: StateFlow<List<SavedArticleInfo>> = _items.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val lane = Dispatchers.IO.limitedParallelism(1)
     /** Sync runs on a thread of its own: it and the lane share this. */
     private val lock = Any()
+
+    /** Names of the copies being written by this process: the start-up cleanup must not take them. */
+    private val savingParts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Counts entry removals; [removedAt] is when each entry was last removed (see [removalMark]). */
+    private val removals = AtomicLong()
+    private val removedAt = ConcurrentHashMap<String, Long>()
 
     init {
         scope.launch(lane) {
@@ -119,7 +130,7 @@ class ReadingList(
     private fun deleteOrphans(dropParts: Boolean) {
         val names = archiveDir.list()?.toList() ?: return
         val ids = entryFiles().mapTo(HashSet()) { it.name.removeSuffix(".json") }
-        OfflineFiles.orphans(names, ids, dropParts).forEach { File(archiveDir, it).delete() }
+        OfflineFiles.orphans(names, ids, dropParts).filter { it !in savingParts }.forEach { File(archiveDir, it).delete() }
     }
 
     fun isSaved(url: String): Boolean = _items.value.any { it.url == url }
@@ -141,11 +152,23 @@ class ReadingList(
     fun save(article: ReaderArticle) = mutate { write(article) }
 
     /** Removes the entry and its saved copy. */
-    fun remove(url: String) = mutate {
+    fun remove(url: String) {
         val id = ReadingListCodec.idFor(url)
-        file(id).delete()
-        archive(id)?.delete()
+        noteRemoved(id) // at once: a save that finishes before the files are gone must already know
+        mutate {
+            file(id).delete()
+            archive(id)?.delete()
+        }
     }
+
+    private fun noteRemoved(id: String) {
+        removedAt[id] = removals.incrementAndGet()
+    }
+
+    /** Taken when a save is asked for; [commitCopy] then does not bring back an entry removed since. */
+    fun removalMark(): Long = removals.get()
+
+    fun removedSince(url: String, mark: Long): Boolean = (removedAt[ReadingListCodec.idFor(url)] ?: 0) > mark
 
     /** Deletes the saved copy; the entry stays. */
     fun removeCopy(url: String) = mutate { archive(ReadingListCodec.idFor(url))?.delete() }
@@ -153,22 +176,26 @@ class ReadingList(
     /** Where a new copy of [url]'s page is to be written; hand it to [commitCopy] when complete. */
     fun newCopyFile(url: String): File? {
         val name = OfflineFiles.partName(ReadingListCodec.idFor(url), System.nanoTime()) ?: return null
-        return if (archiveDir.isDirectory || archiveDir.mkdirs()) File(archiveDir, name) else null
+        if (!archiveDir.isDirectory && !archiveDir.mkdirs()) return null
+        savingParts.add(name)
+        return File(archiveDir, name)
     }
 
     /**
      * Makes [part] the saved copy of [entry]'s page, adding the entry when it is missing (an existing one keeps its text
-     * and date). False, with [part] deleted, when the file is missing, empty or cannot be moved into place.
+     * and date). False, with [part] deleted, when the file is missing, empty or cannot be moved into place, or the entry
+     * was removed after [since] (a [removalMark]) and not saved again.
      */
-    suspend fun commitCopy(entry: ReaderArticle, part: File): Boolean = withContext(lane) {
+    suspend fun commitCopy(entry: ReaderArticle, part: File, since: Long = removalMark()): Boolean = withContext(lane) {
         synchronized(lock) {
             val id = ReadingListCodec.idFor(entry.url)
             val target = archive(id)
             val ok = target != null && part.length() > 0 && run {
-                if (!file(id).isFile) write(entry)
+                if (!file(id).isFile && !removedSince(entry.url, since)) write(entry)
                 file(id).isFile && part.renameTo(target)
             }
             if (!ok) part.delete()
+            savingParts.remove(part.name)
             reload()
             ok
         }
@@ -191,7 +218,11 @@ class ReadingList(
         articles.forEach { (url, text) ->
             if (current[url] != text && ReadingListCodec.decode(text) != null) runCatching { writeTextAtomically(file(ReadingListCodec.idFor(url)), text) }
         }
-        current.keys.filter { it !in articles }.forEach { file(ReadingListCodec.idFor(it)).delete() }
+        current.keys.filter { it !in articles }.forEach {
+            val id = ReadingListCodec.idFor(it)
+            noteRemoved(id)
+            file(id).delete()
+        }
         deleteOrphans(dropParts = false)
         reload()
     }

@@ -20,4 +20,5 @@
     <string name="datasaver_always">Always</string>
     <string name="datasaver_menu_info">Data saver: images not loaded</string>
     <string name="datasaver_load_images">Load images</string>
+    <string name="offline_copy_missing">The saved copy is no longer there</string>
 </resources>

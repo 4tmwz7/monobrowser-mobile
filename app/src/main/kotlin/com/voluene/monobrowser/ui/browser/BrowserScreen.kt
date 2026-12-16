@@ -2020,14 +2020,21 @@ fun BrowserScreen(manager: TabManager) {
                 ),
                 onClose = { overlay = Overlay.None },
             )
-            Overlay.SavedCopy -> savedCopy?.let { item ->
-                val file = remember(item.id) { manager.readingList.copyFile(item.id) }
-                if (file != null) {
+            Overlay.SavedCopy -> {
+                val item = savedCopy
+                val file = remember(item?.id) { item?.let { manager.readingList.copyFile(it.id) } }
+                if (item != null && file != null) {
                     com.voluene.monobrowser.ui.reader.SavedCopyScreen(
                         item = item, file = file, textZoom = settings.textZoom,
                         onOpenLive = ::openLive,
                         onClose = { overlay = Overlay.None },
                     )
+                } else {
+                    // The file is gone (deleted or cleaned up meanwhile): no invisible overlay.
+                    LaunchedEffect(Unit) {
+                        overlay = Overlay.None
+                        toast(R.string.offline_copy_missing)
+                    }
                 }
             }
             Overlay.Palette -> {

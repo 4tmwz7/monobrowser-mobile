@@ -24,6 +24,9 @@ interface TabUi {
     /** Main-frame load failure: the manager replaces the page with an error page. */
     fun onLoadError(tabId: Long, failedUrl: String, kind: ErrorKind)
 
+    /** The server answered the tab's main frame with an HTTP error status (the page it sent is shown). */
+    fun onHttpError(tabId: Long)
+
     /** The error page's retry button. */
     fun retryFailedLoad(tabId: Long)
 

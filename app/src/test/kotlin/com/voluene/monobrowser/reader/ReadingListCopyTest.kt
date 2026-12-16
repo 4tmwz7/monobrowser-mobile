@@ -1,5 +1,7 @@
 package com.voluene.monobrowser.reader
 
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,6 +63,58 @@ class ReadingListCopyTest {
         assertFalse(list.commitCopy(stub, list.part("")))
         assertTrue(list.items.value.isEmpty())
         assertEquals(emptyList<String>(), File(folder.root, "offline").list()!!.toList())
+    }
+
+    @Test fun anEntryRemovedWhileItsCopyIsSavedStaysRemoved() = runBlocking {
+        val list = list()
+        list.save(stub)
+        list.await { it.isNotEmpty() }
+        val since = list.removalMark()
+        val part = list.part()
+        list.remove(url)
+
+        assertTrue(list.removedSince(url, since))
+        assertFalse(list.commitCopy(stub, part, since))
+        assertTrue(list.items.value.isEmpty())
+        assertEquals(emptyList<String>(), File(folder.root, "offline").list()!!.toList())
+
+        // Asked for after the removal: saved as usual.
+        assertTrue(list.commitCopy(stub, list.part(), list.removalMark()))
+        assertEquals(1, list.items.value.size)
+    }
+
+    @Test fun aSaveStillAttachesToAnEntrySavedAgain() = runBlocking {
+        val list = list()
+        val since = list.removalMark()
+        list.remove(url)
+        list.save(stub)
+        assertTrue(list.commitCopy(stub, list.part(), since))
+        assertTrue(list.items.value.single().hasCopy)
+    }
+
+    @Test fun removalBySyncCountsToo() = runBlocking {
+        val list = list()
+        list.save(stub)
+        list.await { it.isNotEmpty() }
+        val since = list.removalMark()
+        list.applySynced(emptyMap())
+        assertFalse(list.commitCopy(stub, list.part(), since))
+        assertTrue(list.items.value.isEmpty())
+    }
+
+    @Test fun theStartUpCleanupLeavesACopyBeingWritten() = runBlocking {
+        // The list's start-up cleanup is held back until the part exists.
+        val queued = mutableListOf<Runnable>()
+        val held = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) { queued.add(block) }
+        }
+        val offline = File(folder.root, "offline").apply { mkdirs() }
+        val old = File(offline, "$id.1.part.mht").apply { writeText("half") }
+        val list = ReadingList(File(folder.root, "reading"), CoroutineScope(Dispatchers.Unconfined), offline, held)
+        val part = list.part()
+        queued.toList().forEach { it.run() }
+        assertFalse("the cleanup ran", old.exists())
+        assertTrue(part.exists())
     }
 
     @Test fun leftoversGoAtStartAndSyncRemovalDeletesTheCopy() = runBlocking {

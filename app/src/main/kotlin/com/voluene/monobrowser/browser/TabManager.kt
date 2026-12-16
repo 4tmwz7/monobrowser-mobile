@@ -1126,6 +1126,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Drops what a tab's page left behind (zoom tracking, warning pages, HTTPS-Only state). */
     private fun forgetPageState(id: Long) {
+        reading.cancelPendingCopy(id)
         highlightControl.forgetTab(id)
         elementPicker.forgetTab(id)
         zoomControl.forgetTab(id)
@@ -2694,6 +2695,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         reading.cancelPendingCopy(tabId)
         loadGuard.onLoadError(tabId, failedUrl, kind)
     }
+
+    override fun onHttpError(tabId: Long) = reading.onHttpError(tabId)
 
     override fun upgradeNavigation(tabId: Long, url: String, isRedirect: Boolean): Boolean =
         loadGuard.upgradeNavigation(tabId, url, isRedirect)
