@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,77 @@ data class WorkspaceUiState(
     val names: Map<String, String>,
     val counts: Map<String, Int>,
 )
+
+/** Which workspace dialog the tab switcher / the sidebar has open. */
+@Stable
+class WorkspaceDialogsState {
+    var options by mutableStateOf<String?>(null)
+    var editing by mutableStateOf<String?>(null)
+    var creating by mutableStateOf(false)
+    var deleting by mutableStateOf<String?>(null)
+}
+
+/** The workspace dialogs of [dialogs]: options, create, edit, delete. A dialog of a workspace that is gone closes. */
+@Composable
+fun WorkspaceDialogs(
+    dialogs: WorkspaceDialogsState,
+    state: WorkspaceUiState,
+    onCreate: (name: String, icon: String) -> Unit,
+    onEdit: (id: String, name: String, icon: String) -> Unit,
+    onMove: (id: String, delta: Int) -> Unit,
+    onDelete: (id: String, closeTabs: Boolean) -> Unit,
+) {
+    fun byId(id: String?) = state.workspaces.firstOrNull { it.id == id }
+    dialogs.options?.let { id ->
+        byId(id)?.let { workspace ->
+            val index = state.workspaces.indexOf(workspace)
+            WorkspaceOptionsDialog(
+                workspace = workspace,
+                name = state.names[id].orEmpty(),
+                canMoveLeft = index > 0,
+                canMoveRight = index < state.workspaces.lastIndex,
+                onEdit = { dialogs.editing = id },
+                onMove = { onMove(id, it) },
+                onDelete = { dialogs.deleting = id },
+                onDismiss = { dialogs.options = null },
+            )
+        }
+    }
+    dialogs.editing?.let { id ->
+        val workspace = byId(id)
+        if (workspace == null) LaunchedEffect(id) { dialogs.editing = null } else {
+            WorkspaceEditorDialog(
+                title = stringResource(R.string.workspace_edit),
+                initial = workspace,
+                initialName = workspace.name.ifBlank { if (workspace.id == WorkspaceOps.MAIN_ID) state.names[id].orEmpty() else "" },
+                confirmLabel = stringResource(R.string.workspace_save),
+                onConfirm = { name, icon -> onEdit(id, name, icon) },
+                onDismiss = { dialogs.editing = null },
+            )
+        }
+    }
+    if (dialogs.creating) {
+        WorkspaceEditorDialog(
+            title = stringResource(R.string.workspace_new),
+            initial = null,
+            initialName = "",
+            confirmLabel = stringResource(R.string.workspace_create),
+            onConfirm = onCreate,
+            onDismiss = { dialogs.creating = false },
+        )
+    }
+    dialogs.deleting?.let { id ->
+        if (byId(id) == null) LaunchedEffect(id) { dialogs.deleting = null } else {
+            WorkspaceDeleteDialog(
+                name = state.names[id].orEmpty(),
+                tabCount = state.counts[id] ?: 0,
+                mainName = state.names[WorkspaceOps.MAIN_ID].orEmpty(),
+                onDelete = { close -> onDelete(id, close) },
+                onDismiss = { dialogs.deleting = null },
+            )
+        }
+    }
+}
 
 /** Horizontal strip of workspace chips (current one inverted) plus a "+" chip. Long-press = options. */
 @OptIn(ExperimentalFoundationApi::class)

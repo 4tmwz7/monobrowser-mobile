@@ -17,42 +17,72 @@ import org.junit.Test
 class BarFitTest {
     private val pill = listOf(BACK, FORWARD, ADDRESS, RELOAD)
     private val docked = listOf(BACK, FORWARD, ADDRESS, RELOAD, MENU, TABS)
+    /** Docked, where the swipe replaced the tab counter. */
+    private val dockedSwipe = docked - TABS
 
-    /** The row inside the pill: screen - 2 x 12 lift - 2 x (48 button + 8 gap) - 2 x 4 padding. */
-    private fun pillRow(screen: Float) = screen - 24f - 112f - 8f
+    /** The pill's row: screen - 2 x 12 lift - (48 button + 8 gap) per round button beside it. */
+    private fun pillRow(screen: Float, buttons: Int = 2) = screen - 24f - 56f * buttons
 
-    private fun text(field: Float, extras: BarFit.Extras): Float =
-        field - 2 * BarFit.FIELD_PADDING_DP - BarFit.LOCK_DP - (if (extras.reader) BarFit.READER_DP else 0f)
+    /** Every row a phone can show: (row width, items, the row's side padding). */
+    private fun rows(screen: Float) = listOf(
+        Triple(pillRow(screen, 2), pill, 4f), Triple(pillRow(screen, 1), pill, 4f),
+        Triple(screen, docked, 0f), Triple(screen, dockedSwipe, 0f),
+    )
+
+    private fun text(fit: BarFit.Fit, extras: BarFit.Extras): Float =
+        fit.fieldDp - 2 * BarFit.fieldPaddingDp(fit.compact) - BarFit.LOCK_DP - (if (extras.reader) BarFit.READER_DP else 0f)
 
     @Test fun wideRowKeepsEverything() {
-        assertEquals(pill, BarFit.items(440f, pill))
-        assertEquals(docked, BarFit.items(411f, docked))
+        for ((width, items) in listOf(440f to pill, 411f to docked)) {
+            val fit = BarFit.fit(width, items)
+            assertEquals(items, fit.items)
+            assertFalse(fit.compact)
+        }
     }
 
-    @Test fun forwardGoesFirst() {
-        assertEquals(listOf(BACK, ADDRESS, RELOAD), BarFit.items(pillRow(411f), pill))
-        assertEquals(listOf(BACK, ADDRESS, RELOAD, MENU, TABS), BarFit.items(350f, docked))
+    @Test fun backAndForwardAreOnTheBarAtEveryPhoneWidth() {
+        for (screen in listOf(320f, 340f, 360f, 384f, 393f, 411f, 480f)) {
+            for ((width, items, side) in rows(screen)) {
+                val shown = BarFit.fit(width, items, side).items
+                assertTrue("$screen $shown", BACK in shown && FORWARD in shown)
+                assertEquals("$screen", MENU in items, MENU in shown)
+                assertEquals("$screen", TABS in items, TABS in shown)
+            }
+        }
     }
 
-    @Test fun backGoesAfterForward() {
-        assertEquals(listOf(ADDRESS, RELOAD), BarFit.items(pillRow(360f), pill))
+    @Test fun reloadGoesBeforeThePaddingsShrink() {
+        val fit = BarFit.fit(pillRow(360f, 1), pill, 4f)
+        assertEquals(pill, fit.items)
+        val narrower = BarFit.fit(pillRow(320f, 1), pill, 4f)
+        assertEquals(listOf(BACK, FORWARD, ADDRESS), narrower.items)
+        assertFalse(narrower.compact)
+        assertEquals(4f, narrower.sideDp, 0f)
     }
 
-    @Test fun addedButtonsGoAfterTheNavigation() {
+    @Test fun theNarrowestPillShrinksItsPaddings() {
+        val fit = BarFit.fit(pillRow(320f), pill, 4f)
+        assertEquals(listOf(BACK, FORWARD, ADDRESS), fit.items)
+        assertTrue(fit.compact)
+        assertTrue(fit.sideDp < 4f)
+    }
+
+    @Test fun addedButtonsGoInOrder() {
         val crowded = listOf(BACK, FORWARD, ADDRESS, SHARE, BOOKMARK, RELOAD, MENU, TABS)
-        assertEquals(listOf(ADDRESS, BOOKMARK, RELOAD, MENU, TABS), BarFit.items(300f, crowded))
-        assertEquals(listOf(ADDRESS, RELOAD, MENU, TABS), BarFit.items(280f, crowded))
-        // Menu and tab counter stay however narrow the row is.
-        assertEquals(listOf(ADDRESS, MENU, TABS), BarFit.items(150f, crowded))
+        assertEquals(listOf(BACK, FORWARD, ADDRESS, BOOKMARK, RELOAD, MENU, TABS), BarFit.fit(380f, crowded).items)
+        assertEquals(listOf(BACK, FORWARD, ADDRESS, RELOAD, MENU, TABS), BarFit.fit(340f, crowded).items)
+        // Back, forward, menu and the tab counter stay however narrow the row is.
+        assertEquals(listOf(BACK, FORWARD, ADDRESS, MENU, TABS), BarFit.fit(150f, crowded).items)
     }
 
     @Test fun addressKeepsItsMinimumWithEverythingOn() {
-        for (screen in listOf(360f, 384f, 393f, 411f, 480f)) {
-            for (row in listOf(pillRow(screen) to pill, screen to docked)) {
-                val field = BarFit.fieldDp(row.first, BarFit.items(row.first, row.second))
-                val extras = BarFit.extras(field, lock = true, warningDp = 0f, reader = true)
+        for (screen in listOf(320f, 340f, 360f, 384f, 393f, 411f, 480f)) {
+            val minimum = if (screen < 360f) BarFit.NARROW_ADDRESS_DP else BarFit.MIN_ADDRESS_DP
+            for ((width, items, side) in rows(screen)) {
+                val fit = BarFit.fit(width, items, side)
+                val extras = BarFit.extras(fit.fieldDp, lock = true, warningDp = 0f, reader = true, compact = fit.compact)
                 val badge = if (BarFit.badgeDp(99) <= extras.badgeRoomDp) BarFit.badgeDp(99) else 0f
-                assertTrue("$screen", text(field, extras) - badge >= BarFit.MIN_ADDRESS_DP)
+                assertTrue("$screen ${fit.items} ${text(fit, extras)}", text(fit, extras) - badge >= minimum)
             }
         }
     }

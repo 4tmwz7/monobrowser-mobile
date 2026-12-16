@@ -928,6 +928,7 @@ fun BrowserScreen(manager: TabManager) {
     val navigationMode = com.voluene.monobrowser.ui.common.rememberNavigationMode()
     val floatingBar = FloatingBar.isFloating(settings.barStyle, navigationMode)
     val bindings = remember(settings.gesturePreset, settings.gestureSwipeRight, settings.gestureSwipeLeft, settings.gestureSwipeUp) { GestureBindings.resolve(settings) }
+    val shownBarItems = remember(settings.barItems, settings.tabsButtonChosen, bindings) { settings.shownBarLayout }
     val usedOrder by manager.usedOrder.collectAsState()
     // A left swipe past the last tab opens a new one (only when it is the classic neighbour swipe).
     val newTabAtEnd = BarGestureLogic.newTabAtEnd(bindings)
@@ -1197,11 +1198,17 @@ fun BrowserScreen(manager: TabManager) {
     LaunchedEffect(drawerUndo) { if (drawerUndo != null) { kotlinx.coroutines.delay(DRAWER_UNDO_MS); drawerUndo = null } }
     val barChrome = remember { mutableStateOf<BarChrome?>(null) }
     // Kept between recompositions: the sidebar's rows are only redone when something in it changes.
-    val drawerModel = if (sidebar.visible) remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons) {
-        com.voluene.monobrowser.ui.tabs.DrawerModel(
-            tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
-            activeId = activeId, lockedIds = lockedPrivateIds, audible = audibleTabs, workspaces = workspaceState, icons = startIcons,
-        )
+    val drawerModel = if (sidebar.visible) {
+        val drawerSplit = splitPair?.takeIf { splitFits }
+        val canReopen = recentlyClosed.isNotEmpty()
+        remember(workspaceTabs, activeId, lockedPrivateIds, audibleTabs, workspaceState, startIcons, drawerSplit, canReopen) {
+            com.voluene.monobrowser.ui.tabs.DrawerModel(
+                // Locked private tabs show nothing of their page, like in the tab switcher.
+                tabs = workspaceTabs.map { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it },
+                activeId = activeId, lockedIds = lockedPrivateIds, audible = audibleTabs, workspaces = workspaceState, icons = startIcons,
+                canReopen = canReopen, split = drawerSplit,
+            )
+        }
     } else null
     // A tab closed from the sidebar: the undo strip is in the sidebar (the screen's message bar is behind it).
     fun closeFromDrawer(t: com.voluene.monobrowser.browser.Tab) {
@@ -1225,6 +1232,9 @@ fun BrowserScreen(manager: TabManager) {
             onEditWorkspace = { id, name, icon -> manager.updateWorkspace(id, name, icon) },
             onMoveWorkspace = manager::moveWorkspace,
             onDeleteWorkspace = manager::deleteWorkspace,
+            onReopen = { sidebar.close(); manager.reopenClosedTab() },
+            onCloseAll = { manager.closeAllTabs(); drawerUndo = null },
+            blockedCount = { t -> blockedCounts.value[t.id] ?: t.blockedCount },
         )
     }
     // A swipe whose action runs when the finger is lifted (and every swipe of a split view's shared bar).
@@ -1541,6 +1551,7 @@ fun BrowserScreen(manager: TabManager) {
                 // The page is slid away when the switch happens: the tab being left keeps the thumbnail taken
                 // when the swipe began (see onSwipeStart) instead of copying the neighbour from the screen.
                 onSwipeTab = swipeToTab,
+                onShowTabs = if (settings.swipeOpensTabs) ({ sidebar.openNow() }) else null,
                 onSwipeNewTab = { manager.withoutLeaveCapture { manager.openNewTab() } },
                 swipe = swipe,
                 // A finger on the bar may start a swipe: the page that will slide away is copied while it is in place.
@@ -1560,7 +1571,7 @@ fun BrowserScreen(manager: TabManager) {
                 chromeOut = barChrome,
                 previousTab = barNeighbours.first,
                 nextTab = barNeighbours.second,
-                items = remember(settings.barItems) { settings.barLayout },
+                items = shownBarItems,
                 bookmarked = bookmarked,
                 onBookmarks = { overlay = Overlay.Bookmarks },
                 onToggleBookmark = { manager.toggleBookmark(tab.id) },
@@ -1718,7 +1729,7 @@ fun BrowserScreen(manager: TabManager) {
             val blank = remember { com.voluene.monobrowser.browser.Tab(id = -1L) }
             val reusesBlank = com.voluene.monobrowser.browser.NewTabPolicy.findReusable(workspaceTabs, activeId, false, settings.newTabUrl) != null
             val picture: @Composable () -> Unit = {
-                BarPicture(blank, workspaceTabs.size + if (reusesBlank) 0 else 1, settings.barLayout, toolbarTop, floatingBar, settings.showFullAddress, barChrome.value)
+                BarPicture(blank, workspaceTabs.size + if (reusesBlank) 0 else 1, shownBarItems, toolbarTop, floatingBar, settings.showFullAddress, barChrome.value)
             }
             Box(Modifier.fillMaxSize().background(scheme.background)) {
                 Column(Modifier.fillMaxSize()) {
@@ -1743,7 +1754,11 @@ fun BrowserScreen(manager: TabManager) {
         // The tab sidebar: over the page and the tab bar, under the full-screen overlays (the page behind it is blurred in
         // MATERIAL). Gone in picture in picture.
         if (!pip) {
-            com.voluene.monobrowser.ui.tabs.SidebarLayer(sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title)
+            com.voluene.monobrowser.ui.tabs.SidebarLayer(
+                sidebar, sidebarWidthDp, drawerModel, drawerCalls, drawerUndo?.title,
+                // Refreshed every 2 s: read inside the sidebar, so that only the sidebar recomposes.
+                costs = { com.voluene.monobrowser.ui.cost.rememberCostSnapshot(manager, settings.pageCostEnabled) },
+            )
             com.voluene.monobrowser.ui.tabs.SidebarBlurEffect(sidebar) { shownIds.mapNotNull { manager.liveWebView(it) } }
         }
         // "Remove element" mode: above the page and the bar, below every screen, sheet and menu (any of them, the tab
@@ -2000,9 +2015,10 @@ fun BrowserScreen(manager: TabManager) {
         tabMenuFor?.let { (id, anchor) ->
             tabs.firstOrNull { it.id == id }?.let { t ->
                 val entries = com.voluene.monobrowser.ui.tabs.tabMenuEntries(
-                    t, activeId, audibleTabs, splitPair.takeIf { splitActive }, splitFits, workspaceState,
+                    // The sidebar is the tab list: like the switcher it offers the split's entries also when the split is not on screen.
+                    t, activeId, audibleTabs, splitPair.takeIf { if (sidebar.open) splitFits else splitActive }, splitFits, workspaceState,
                     com.voluene.monobrowser.ui.tabs.TabMenuCalls(
-                        onOpenSplit = { manager.openSplit(it) }, onCloseSplit = manager::closeSplit, onSetPinned = manager::setPinned,
+                        onOpenSplit = { sidebar.close(); manager.openSplit(it) }, onCloseSplit = manager::closeSplit, onSetPinned = manager::setPinned,
                         onSetMuted = manager::setMuted, onSetNeverSleep = manager::setNeverSleep,
                         onMoveToWorkspace = manager::moveTabToWorkspace, onClose = { if (sidebar.open) closeFromDrawer(it) else closeWithUndo(it) },
                         onDevice = { target, entry -> runDevices(entry, target.id) },

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Screen readers' action of the address field: opens the tab sidebar. -->
+    <string name="address_show_tabs">Show tabs</string>
+    <string name="settings_bar_layout_tabs_swipe">Swiping right on the address bar opens the tabs, so the tab button is left out. Turn it on to keep it anyway.</string>
+</resources>

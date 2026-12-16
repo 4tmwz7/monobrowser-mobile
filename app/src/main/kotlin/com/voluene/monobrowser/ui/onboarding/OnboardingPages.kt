@@ -98,7 +98,7 @@ internal fun LookPage(settings: AppSettings, onChange: Change) {
         for (style in listOf(UiStyle.MATERIAL, UiStyle.MONO)) {
             val material = style == UiStyle.MATERIAL
             SelectCard(settings.uiStyle == style, { onChange { OnboardingLogic.withLook(it, style, Build.VERSION.SDK_INT) } }, Modifier.weight(1f)) {
-                BrowserMiniature(MiniSpec(material, settings.roundedCorners && !material, atTop, floating, nav), Modifier.fillMaxWidth())
+                BrowserMiniature(MiniSpec(material, settings.roundedCorners && !material, atTop, floating, nav, !settings.swipeOpensTabs), Modifier.fillMaxWidth())
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioMark(settings.uiStyle == style)
                     Text(
@@ -211,7 +211,7 @@ internal fun BarPage(settings: AppSettings, onChange: Change) {
     Heading(R.string.onboarding_toolbar_heading)
     Body(R.string.ob_bar_text)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        BrowserMiniature(MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav), Modifier.height(250.dp))
+        BrowserMiniature(MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav, !settings.swipeOpensTabs), Modifier.height(250.dp))
     }
     SubHeading(R.string.ob_bar_position)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -257,7 +257,8 @@ internal fun GesturesPage(settings: AppSettings, onChange: Change) {
     val barY = MiniLayout.barCenterY(atTop, floating)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BrowserMiniature(
-            MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav), Modifier.height(280.dp),
+            MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav, preset == com.voluene.monobrowser.settings.GesturePreset.CLASSIC),
+            Modifier.height(280.dp),
             frame = { GestureDemoMath.frame(time, preset, atTop, barY) },
         )
     }

@@ -86,7 +86,9 @@ fun GestureTips(modifier: Modifier = Modifier, settings: AppSettings? = null, ba
             val dim = highlight != null && highlight != i
             TipRow(tip.direction.glyph, null, stringResource(directionTitle(tip.direction)), stringResource(actionText(tip.action)), Modifier.alpha(if (dim) 0.45f else 1f))
         }
-        if (general) GENERAL_TIPS.forEach { tip -> TipRow(tip.glyph, tip.icon, stringResource(tip.title), stringResource(tip.text)) }
+        // No tab counter to long-press where the swipe replaced it (the onboarding's case without settings: the NEW set).
+        val counter = settings?.let { com.voluene.monobrowser.settings.BarItem.TABS in it.shownBarLayout } ?: false
+        if (general) GENERAL_TIPS.filter { counter || it.title != R.string.tip_counter }.forEach { tip -> TipRow(tip.glyph, tip.icon, stringResource(tip.title), stringResource(tip.text)) }
     }
 }
 

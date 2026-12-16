@@ -13,6 +13,9 @@ import com.voluene.monobrowser.ui.common.ScreenAwareShape
 import com.voluene.monobrowser.ui.common.CornerInsets
 import com.voluene.monobrowser.ui.common.cornerInsetsPadding
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.unit.Dp
 import com.voluene.monobrowser.ui.common.cornerSafeHorizontalPadding
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
@@ -185,6 +188,8 @@ internal fun AddressBar(
     onTabs: () -> Unit,
     onNewTab: () -> Unit,
     onSwipeTab: (Int) -> Unit,
+    /** The tab sidebar, for screen readers (an action of the address field): the swipe to it has no button of its own. */
+    onShowTabs: (() -> Unit)? = null,
     /** Drives the sideways swipe; owned by the screen too, because the page slides with the bar (see [BarSwipeState]). */
     swipe: BarSwipeState = rememberBarSwipeState(tab.id),
     /**
@@ -285,7 +290,7 @@ internal fun AddressBar(
     if (chromeOut != null) androidx.compose.runtime.SideEffect { chromeOut.value = chrome }
     val calls = BarCalls(
         onOpenPalette, onAddressLongPress, onSiteInfo, onHistory, onBack, onForward, onReloadOrStop, onMenu, onTabs, onNewTab,
-        onBookmarks, onToggleBookmark, onShare, onReader, blockedCount,
+        onBookmarks, onToggleBookmark, onShare, onReader, blockedCount, onShowTabs,
     )
     val insets = barInsets(toolbarTop, floating)
     // The bar's touch area: the whole docked bar, only the pill (and its side buttons) of a floating one.
@@ -567,6 +572,8 @@ internal class BarCalls(
     val onShare: () -> Unit = {},
     val onReader: (() -> Unit)? = null,
     val blockedCount: (Tab) -> Int = { it.blockedCount },
+    /** Screen readers' "Show tabs" on the address field (null = no tab sidebar swipe). */
+    val onShowTabs: (() -> Unit)? = null,
 )
 
 /** Shapes and corner insets that depend on where the bar sits on the screen; measured by the real bar, shared with copies. */
@@ -627,22 +634,24 @@ private fun BarBody(
     val shownItems = remember(items, window.barMaxButtons) { BarLayout.limit(items, window.barMaxButtons) }
     // One element of the row; [first] / [last] are its place in the group it is drawn in (the address field pads its outer side).
     // [bare]: a round button beside the floating pill, which has its own outline.
-    // [fieldDp]: the width of the address field, which decides what is shown inside it (see [BarFit]).
-    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit = { item, first, last, bare, fieldDp ->
+    // [fit]: how the row fits: the field's width decides what is shown inside it, compact rows pad less (see [BarFit]).
+    val renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, BarFit.Fit) -> Unit = { item, first, last, bare, fit ->
+        val buttonWidth = BarFit.buttonDp(fit.compact).dp
+        val edge = BarFit.fieldEdgeDp(fit.compact).dp
         when (item) {
-            BarItem.BACK -> BarButton(Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, interactive, onLongClick = { calls.onHistory(false) }, onClick = calls.onBack)
-            BarItem.FORWARD -> BarButton(Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, interactive, onLongClick = { calls.onHistory(true) }, onClick = calls.onForward)
+            BarItem.BACK -> BarButton(Icons.AutoMirrored.Filled.ArrowBack, R.string.action_back, tab.canGoBack, fg, interactive, onLongClick = { calls.onHistory(false) }, width = buttonWidth, onClick = calls.onBack)
+            BarItem.FORWARD -> BarButton(Icons.AutoMirrored.Filled.ArrowForward, R.string.action_forward, tab.canGoForward, fg, interactive, onLongClick = { calls.onHistory(true) }, width = buttonWidth, onClick = calls.onForward)
             BarItem.ADDRESS -> AddressField(
-                tab, fg, fullAddress, interactive, chrome.field, newTabHint, calls, fieldDp,
-                Modifier.weight(1f).padding(start = if (first) BarFit.FIELD_EDGE_DP.dp else 0.dp, end = if (last) BarFit.FIELD_EDGE_DP.dp else 0.dp),
+                tab, fg, fullAddress, interactive, chrome.field, newTabHint, calls, fit,
+                Modifier.weight(1f).padding(start = if (first) edge else 0.dp, end = if (last) edge else 0.dp),
             )
             // A blank tab has nothing to reload: the button stays, greyed out like back / forward without history.
             BarItem.RELOAD -> BarButton(
                 if (tab.isLoading) Icons.Default.Close else Icons.Default.Refresh,
                 if (tab.isLoading) R.string.action_stop else R.string.action_reload,
-                !tab.showsStartPage(), fg, interactive, onClick = calls.onReloadOrStop,
+                !tab.showsStartPage(), fg, interactive, width = buttonWidth, onClick = calls.onReloadOrStop,
             )
-            BarItem.MENU -> BarButton(Icons.Default.MoreVert, R.string.action_menu, true, fg, interactive, onClick = calls.onMenu)
+            BarItem.MENU -> BarButton(Icons.Default.MoreVert, R.string.action_menu, true, fg, interactive, width = buttonWidth, onClick = calls.onMenu)
             BarItem.TABS -> {
                 val tabsLabel = stringResource(R.string.action_tabs, tabCount)
                 // Follows the curve of the screen when it sits right in a corner.
@@ -652,7 +661,7 @@ private fun BarBody(
                     Modifier
                         .then(
                             if (bare) Modifier.defaultMinSize(48.dp, 48.dp)
-                            else Modifier.padding(horizontal = 6.dp).defaultMinSize(32.dp, 32.dp)
+                            else Modifier.padding(horizontal = if (fit.compact) 3.dp else 6.dp).defaultMinSize(32.dp, 32.dp)
                                 .then(if (interactive) counterCorners.modifier else Modifier).clip(counterCorners.shape)
                                 .border(1.dp, fg, counterCorners.shape),
                         )
@@ -669,14 +678,14 @@ private fun BarBody(
                     Text(tabCount.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
                 }
             }
-            BarItem.NEW_TAB -> BarButton(Icons.Default.Add, R.string.tab_new, true, fg, interactive, onClick = calls.onNewTab)
-            BarItem.BOOKMARKS -> BarButton(MenuIcons.Bookmark, R.string.menu_bookmarks, true, fg, interactive, onClick = calls.onBookmarks)
+            BarItem.NEW_TAB -> BarButton(Icons.Default.Add, R.string.tab_new, true, fg, interactive, width = buttonWidth, onClick = calls.onNewTab)
+            BarItem.BOOKMARKS -> BarButton(MenuIcons.Bookmark, R.string.menu_bookmarks, true, fg, interactive, width = buttonWidth, onClick = calls.onBookmarks)
             BarItem.BOOKMARK -> BarButton(
                 if (bookmarked) Icons.Filled.Star else MenuIcons.StarOutline,
                 if (bookmarked) R.string.menu_bookmark_remove else R.string.menu_bookmark_add,
-                isWeb && !tab.isPrivate, fg, interactive, onClick = calls.onToggleBookmark,
+                isWeb && !tab.isPrivate, fg, interactive, width = buttonWidth, onClick = calls.onToggleBookmark,
             )
-            BarItem.SHARE -> BarButton(Icons.Default.Share, R.string.menu_share, isWeb, fg, interactive, onClick = calls.onShare)
+            BarItem.SHARE -> BarButton(Icons.Default.Share, R.string.menu_share, isWeb, fg, interactive, width = buttonWidth, onClick = calls.onShare)
         }
     }
     if (floating) {
@@ -709,14 +718,15 @@ private fun BarBody(
 private fun BarRow(
     items: List<BarItem>,
     modifier: Modifier,
-    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit,
+    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, BarFit.Fit) -> Unit,
+    /** The row's own padding at each side (shrunk with the others in a compact row). */
+    sidePadding: Dp = 0.dp,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         val width = maxWidth.value
-        val shown = remember(items, width) { BarFit.items(width, items) }
-        val fieldDp = BarFit.fieldDp(width, shown)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            shown.forEachIndexed { index, item -> renderItem(item, index == 0, index == shown.lastIndex, false, fieldDp) }
+        val fit = remember(items, width, sidePadding) { BarFit.fit(width, items, sidePadding.value) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = fit.sideDp.dp), verticalAlignment = Alignment.CenterVertically) {
+            fit.items.forEachIndexed { index, item -> renderItem(item, index == 0, index == fit.items.lastIndex, false, fit) }
         }
     }
 }
@@ -737,7 +747,7 @@ private fun FloatingBarBody(
     modifier: Modifier,
     motion: Modifier,
     touchArea: Modifier,
-    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, Float) -> Unit,
+    renderItem: @Composable androidx.compose.foundation.layout.RowScope.(BarItem, Boolean, Boolean, Boolean, BarFit.Fit) -> Unit,
 ) {
     val tokens = com.voluene.monobrowser.ui.theme.LocalUiTokens.current
     val material = tokens.isMaterial
@@ -771,12 +781,12 @@ private fun FloatingBarBody(
             ) {
                 Column(surface(Modifier.weight(1f), pillShape)) {
                     if (!toolbarTop) pillLine()
-                    BarRow(inside, Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), renderItem)
+                    BarRow(inside, Modifier.heightIn(min = 48.dp), renderItem, sidePadding = 4.dp)
                     if (toolbarTop) pillLine()
                 }
                 aside.forEach { item ->
                     Box(surface(Modifier.defaultMinSize(48.dp, 48.dp), roundShape), contentAlignment = Alignment.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true, true, 0f) }
+                        Row(verticalAlignment = Alignment.CenterVertically) { renderItem(item, true, true, true, BarFit.Fit(aside, false, 0f, 0f)) }
                     }
                 }
             }
@@ -798,7 +808,7 @@ private fun AddressField(
     fieldCorners: ScreenAwareShape,
     newTabHint: Boolean,
     calls: BarCalls,
-    fieldDp: Float,
+    fit: BarFit.Fit,
     modifier: Modifier,
 ) {
     val shown = when {
@@ -807,16 +817,20 @@ private fun AddressField(
         else -> UrlUtils.displayUrl(tab.url)
     }
     val searchLabel = stringResource(R.string.address_hint)
+    val showTabsLabel = stringResource(R.string.address_show_tabs)
+    val showTabs = calls.onShowTabs?.takeIf { interactive }
     Row(
         modifier.heightIn(min = 36.dp).then(if (interactive) fieldCorners.modifier else Modifier).clip(fieldCorners.shape).border(1.dp, fg, fieldCorners.shape)
             .then(
-                if (interactive) Modifier.mouseButtons(onSecondary = calls.onAddressLongPress).combinedClickable(
+                if (interactive) Modifier.semantics {
+                    if (showTabs != null) customActions = listOf(CustomAccessibilityAction(showTabsLabel) { showTabs(); true })
+                }.mouseButtons(onSecondary = calls.onAddressLongPress).combinedClickable(
                     onClickLabel = searchLabel,
                     onLongClickLabel = stringResource(R.string.address_copy),
                     onLongClick = calls.onAddressLongPress,
                     onClick = calls.onOpenPalette,
                 ).pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Text) else Modifier,
-            ).padding(horizontal = BarFit.FIELD_PADDING_DP.dp),
+            ).padding(horizontal = BarFit.fieldPaddingDp(fit.compact).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A page shown past a certificate warning is "Not secure" even over https.
@@ -831,7 +845,7 @@ private fun AddressField(
             with(LocalDensity.current) { words.size.width.toDp().value } + NOT_SECURE_GAP_DP
         } else 0f
         val onReader = calls.onReader?.takeIf { tab.readerAvailable && !tab.isLoading }
-        val extras = BarFit.extras(fieldDp, display.secure != null, warningDp, onReader != null)
+        val extras = BarFit.extras(fit.fieldDp, display.secure != null, warningDp, onReader != null, fit.compact)
         if (display.secure != null) {
             // Lock (https) or warning (http): opens the site information sheet.
             val siteLabel = stringResource(if (display.secure) R.string.site_secure else R.string.site_not_secure)
@@ -908,22 +922,32 @@ internal fun BlockedBadge(tab: Tab, fg: Color, count: (Tab) -> Int, roomDp: Floa
 }
 
 @Composable
-internal fun BarButton(icon: ImageVector, label: Int, enabled: Boolean, tint: Color, interactive: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun BarButton(
+    icon: ImageVector,
+    label: Int,
+    enabled: Boolean,
+    tint: Color,
+    interactive: Boolean,
+    onLongClick: (() -> Unit)? = null,
+    /** Narrower in a compact row (see [BarFit]). */
+    width: Dp = BarFit.BUTTON_DP.dp,
+    onClick: () -> Unit,
+) {
     val iconTint = tint.copy(alpha = if (enabled) 1f else 0.35f)
     if (!interactive) {
         // Same size and place as the real button, but only a picture.
-        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = iconTint) }
+        Box(Modifier.size(width, 38.dp), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = iconTint) }
         return
     }
     if (onLongClick == null) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(38.dp)) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(width, 38.dp)) {
             Icon(icon, contentDescription = stringResource(label), tint = iconTint)
         }
         return
     }
     // Back / forward: a long press lists the tab's history in that direction.
     Box(
-        Modifier.size(38.dp).mouseButtons(onSecondary = if (enabled) onLongClick else null).combinedClickable(
+        Modifier.size(width, 38.dp).mouseButtons(onSecondary = if (enabled) onLongClick else null).combinedClickable(
             enabled = enabled,
             role = androidx.compose.ui.semantics.Role.Button,
             onClickLabel = stringResource(label),
