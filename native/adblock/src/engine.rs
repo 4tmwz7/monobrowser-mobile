@@ -131,9 +131,26 @@ impl MonoEngine {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let data = fs::read(path).map_err(|e| e.to_string())?;
         let mut engine = Engine::default();
-        engine.deserialize(&data).map_err(|e| format!("{e:?}"))?;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            match ReadOnlyMap::open(path) {
+                Ok(Some(map)) => {
+                    engine.deserialize(map.as_slice()).map_err(|e| format!("{e:?}"))?;
+                    // `map` drops and unmaps immediately before bundled resources are attached.
+                }
+                Ok(None) => {
+                    let data = fs::read(path).map_err(|e| e.to_string())?;
+                    engine.deserialize(&data).map_err(|e| format!("{e:?}"))?;
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let data = fs::read(path).map_err(|e| e.to_string())?;
+            engine.deserialize(&data).map_err(|e| format!("{e:?}"))?;
+        }
         // Resources are not part of the serialized form.
         engine.use_resources(crate::resources::bundled());
         Ok(Self::wrap(engine))
@@ -314,6 +331,65 @@ fn important_declarations(style: &str) -> Option<String> {
         out.push(if has_important { format!("{name}:{value}") } else { format!("{name}:{value}!important") });
     }
     if out.is_empty() { None } else { Some(out.join(";")) }
+}
+
+/// Read-only private `mmap` guard so `MonoEngine::load` deserializes straight from page cache without
+/// allocating a multi-megabyte `Vec<u8>` copy on the native heap during app start.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+struct ReadOnlyMap {
+    ptr: *mut std::ffi::c_void,
+    len: usize,
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl ReadOnlyMap {
+    fn open(path: &Path) -> std::io::Result<Option<Self>> {
+        use std::ffi::{c_int, c_long, c_void};
+        use std::os::unix::io::AsRawFd;
+
+        const PROT_READ: c_int = 1;
+        const MAP_PRIVATE: c_int = 2;
+        const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+        unsafe extern "C" {
+            fn mmap(addr: *mut c_void, length: usize, prot: c_int, flags: c_int, fd: c_int, offset: c_long) -> *mut c_void;
+        }
+
+        let file = fs::File::open(path)?;
+        let len_u64 = file.metadata()?.len();
+        if len_u64 == 0 {
+            return Ok(None);
+        }
+        let Ok(len) = usize::try_from(len_u64) else {
+            return Ok(None);
+        };
+        // SAFETY: `file` is a valid open fd, `len > 0`, `offset == 0`, read-only private mapping.
+        // `MonoEngine::save` writes atomically via temp file + rename, never mutating the mapped inode.
+        let ptr = unsafe { mmap(std::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, file.as_raw_fd(), 0) };
+        if ptr == MAP_FAILED {
+            return Ok(None);
+        }
+        Ok(Some(Self { ptr, len }))
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: `ptr` is valid for `len` bytes until `Drop` unmaps it.
+        unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl Drop for ReadOnlyMap {
+    fn drop(&mut self) {
+        use std::ffi::{c_int, c_void};
+        unsafe extern "C" {
+            fn munmap(addr: *mut c_void, length: usize) -> c_int;
+        }
+        // SAFETY: `ptr` and `len` came from a successful `mmap` in `ReadOnlyMap::open`.
+        unsafe {
+            munmap(self.ptr, self.len);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -647,6 +723,9 @@ clean.example.com##.site-specific
         assert!(!loaded.check("https://ads.example.com/allowed.js", "https://page.org/", "script"));
         fs::write(&path, b"garbage").unwrap();
         assert!(MonoEngine::load(&path).is_err());
+        fs::write(&path, b"").unwrap();
+        assert!(MonoEngine::load(&path).is_err());
+        assert!(MonoEngine::load(&dir.join("missing.bin")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
