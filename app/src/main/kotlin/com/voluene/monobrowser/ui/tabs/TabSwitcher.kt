@@ -178,7 +178,7 @@ fun TabSwitcher(
     fun close(tab: Tab) {
         onClose(tab.id)
         // Only normal tabs with a page can come back (the same rule as "Reopen closed tab").
-        undoTitle = if (!tab.isPrivate && tab.url.isNotBlank() && !UrlUtils.isAboutBlankUrl(tab.url)) {
+        undoTitle = if (!tab.isPrivate && tab.pageUrl.isNotBlank() && !UrlUtils.isAboutBlankUrl(tab.url)) {
             tab.title.ifBlank { UrlUtils.shortUrlLabel(tab.url) }
         } else null
         undoKey++
@@ -440,7 +440,7 @@ private fun splitQueryWords(query: String): List<String> =
 
 private fun tabMatchesWords(tab: Tab, words: List<String>): Boolean {
     if (words.isEmpty()) return true
-    val haystack = PaletteEngine.fold("${tab.title} ${tab.url}")
+    val haystack = PaletteEngine.fold("${tab.title} ${tab.pageUrl}")
     return words.all { haystack.contains(it) }
 }
 
@@ -553,7 +553,7 @@ private fun TabCard(
     val bg = if (tab.isPrivate) scheme.onBackground else scheme.background
     val fg = if (tab.isPrivate) scheme.background else scheme.onBackground
     val key = TopSites.hostKey(tab.url)
-    val host = UrlUtils.shortUrlLabel(tab.url).substringBefore('/')
+    val host = tab.shortLabel.substringBefore('/')
     val cardShape = com.voluene.monobrowser.ui.theme.MonoShape.medium
     Column(
         Modifier.fillMaxWidth().aspectRatio(ratio).clip(cardShape).background(bg)
@@ -618,7 +618,7 @@ private fun TabCard(
                 )
             } else {
                 Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (key != null) monogram(TopSites.label(key)) else "+", color = fg.copy(alpha = 0.8f), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                    Text(if (key != null) monogram(TopSites.label(key)) else if (tab.showsLocalDocument) monogram(host) else "+", color = fg.copy(alpha = 0.8f), fontSize = 34.sp, fontWeight = FontWeight.Bold)
                     if (host.isNotBlank()) {
                         Text(host, color = fg.copy(alpha = 0.6f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     }

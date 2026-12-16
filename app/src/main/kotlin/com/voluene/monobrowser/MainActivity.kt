@@ -573,8 +573,12 @@ class MainActivity : ComponentActivity(), ActivityHost {
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(android.app.SearchManager.QUERY)
             else -> null
         }
-        when (val request = IncomingIntent.parse(intent.action, intent.dataString, text, intent.getStringExtra(IncomingIntent.EXTRA_ID))) {
+        when (val request = IncomingIntent.parse(intent.action, intent.dataString, text, intent.getStringExtra(IncomingIntent.EXTRA_ID), intent.type)) {
             is IncomingRequest.Open -> tabManager.openExternalInput(request.input)
+            // Reopened from Recents after the process ended: the read grant of the old intent is gone, nothing to show.
+            is IncomingRequest.OpenContent -> if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                intent.data?.let { tabManager.openLocalDocument(it, request.mimeType) }
+            }
             is IncomingRequest.NewTab ->
                 if (request.focusAddress) tabManager.openNewTab(request.isPrivate, focusAddress = true) else tabManager.openNewTab(request.isPrivate)
             IncomingRequest.ReopenClosed -> if (!tabManager.reopenClosedTab()) tabManager.openNewTab()

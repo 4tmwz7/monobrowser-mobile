@@ -84,6 +84,16 @@ internal class WebViewPool(
     /** URLs asked for before WebViews could be created; loaded when the tab's WebView is made. */
     val deferredLoads = HashMap<Long, String>()
 
+    /** Files shown by tabs ([Tab.localName]): the source a woken or rebuilt tab is drawn from again. */
+    val localDocuments = HashMap<Long, LocalDocument>()
+
+    fun showLocalDocument(id: Long, webView: WebView): Boolean {
+        val document = localDocuments[id] ?: return false
+        if (core.tab(id)?.showsLocalDocument != true) return false
+        webView.loadDataWithBaseURL(null, document.html, document.mimeType, "utf-8", null)
+        return true
+    }
+
     /**
      * Tab states captured and flattened on the main thread whose blob is still being written by [persist]; a tab woken
      * meanwhile restores from here instead of the (older or missing) file. Bytes, not the Bundle: a Bundle is not
@@ -138,8 +148,13 @@ internal class WebViewPool(
         core.webViews[id]?.let { return it }
         // Not before the first frame, not while the system WebView is broken, not for a page whose renderer died.
         if (!_webViewsReady.value || _webViewProblem.value != null) return null
-        val tab = core.tabs.value.firstOrNull { it.id == id } ?: return null
+        var tab = core.tabs.value.firstOrNull { it.id == id } ?: return null
         if (tab.pageGone != PageGone.NONE) return null
+        if (restore && tab.showsLocalDocument && id !in localDocuments) {
+            // Back on a file whose text was released, and the WebView that still had it is gone: an empty tab.
+            tab = tab.copy(localName = null, url = "", title = "")
+            core.update(id) { it.copy(localName = null, url = "", title = "") }
+        }
         val webView = createWebView(tab) ?: return null
         core.webViews[id] = webView
         core.update(id) { it.copy(sleeping = false) }
@@ -147,6 +162,8 @@ internal class WebViewPool(
         val stale = staleStates.remove(id)
         if (deferred != null) {
             commands.loadMain(id, webView, deferred)
+        } else if (restore && showLocalDocument(id, webView)) {
+            // A local file is drawn again from memory: it has no saved state and no address.
         } else if (restore && !tab.isPrivate) {
             val fresh = if (stale || restoreDisabled) null else pendingStates[id]
             when {
@@ -242,7 +259,9 @@ internal class WebViewPool(
     fun saveTabState(id: Long, webView: WebView) {
         if (restoring[id] === webView) return // its saved state has not even been applied yet: keep it
         dirtyStates.remove(id)
-        val bytes = WebViewState.capture(webView)
+        // A local file never goes to disk, also not as a back entry of the pages reached from it: such a tab keeps only
+        // its address (an older state of it goes too).
+        val bytes = if (core.tab(id)?.localName != null) null else WebViewState.capture(webView)
         staleStates.remove(id)
         if (bytes == null) {
             // Nothing could be saved: an older blob must not come back with an older page.
@@ -353,12 +372,20 @@ internal class WebViewPool(
         val tab = core.tab(id) ?: return
         val old = core.webViews[id] ?: return
         if (id !in hooks.visibleTabIds && !tab.isPrivate && id != hooks.floatingTabId) { sleep(id); return }
+        // (A released document is in the WebView state instead: the general path below restores it.)
+        if (tab.showsLocalDocument && id in localDocuments) {
+            core.webViews.remove(id)
+            hooks.releasing(id)
+            destroy(old, tab.isPrivate)
+            ensureLive(id)
+            return
+        }
         val bytes = WebViewState.capture(old)
         core.webViews.remove(id)
         hooks.releasing(id)
         restoring.remove(id)
         destroy(old, tab.isPrivate)
-        if (!tab.isPrivate) {
+        if (!tab.isPrivate && tab.localName == null) {
             // Normal tab: the same as a sleep and a wake (the state also goes to disk, like at any sleep).
             if (bytes != null) { pendingStates[id] = bytes; persist.launch { sessionStore.writeTabState(id, bytes); pendingStates.remove(id, bytes) } }
             else { pendingStates.remove(id); persist.launch { sessionStore.deleteTabState(id) } }
@@ -534,6 +561,7 @@ internal class WebViewPool(
     /** A closed tab's pending state goes (its blob is deleted by the caller). */
     fun forgetTab(id: Long) {
         pendingStates.remove(id)
+        localDocuments.remove(id)
         staleStates.remove(id)
         deferredLoads.remove(id)
         restoring.remove(id)

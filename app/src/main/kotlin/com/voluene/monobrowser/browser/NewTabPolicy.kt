@@ -12,7 +12,7 @@ object NewTabPolicy {
      * new tab opens with), no back history and not showing an error page.
      */
     fun isEmptyNewTab(tab: Tab, homepage: String?): Boolean {
-        return !tab.canGoBack && isBlankUrl(tab.url, homepage)
+        return !tab.canGoBack && !tab.showsLocalDocument && isBlankUrl(tab.url, homepage)
     }
 
     private fun isBlankUrl(url: String, homepage: String?): Boolean =

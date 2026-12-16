@@ -32,6 +32,7 @@ import com.voluene.monobrowser.settings.SiteTheme
 import com.voluene.monobrowser.settings.SiteThemes
 import com.voluene.monobrowser.settings.StartupMode
 import com.voluene.monobrowser.util.StateFile
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
@@ -764,6 +765,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         blank: Boolean = false,
         /** A window a page opened: (the opener's tab id, true for a plain link) - its WebView is made on the opener's profile. */
         profileFrom: Pair<Long, Boolean>? = null,
+        /** A file to show instead of a page (with [blank]; see [LocalDocument]). */
+        localDocument: LocalDocument? = null,
     ): Long {
         // First private tab of a private session on a WebView without profiles: say that data is shared.
         // Avoid calling WebViewFeature.isFeatureSupported before first frame (it loads Chromium synchronously).
@@ -782,7 +785,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             schedulePersist()
             return tab.id
         }
-        val tab = Tab(id = nextId++, isPrivate = isPrivate, workspaceId = workspace, openerId = openerId)
+        val tab = Tab(
+            id = nextId++, isPrivate = isPrivate, workspaceId = workspace, openerId = openerId,
+            title = localDocument?.name.orEmpty(), localName = localDocument?.name,
+        )
+        // Before activate: the WebView it makes draws the file.
+        localDocument?.let { pool.localDocuments[tab.id] = it }
         _tabs.update { it + tab }
         profileFrom?.let { (opener, link) -> identity.inheritProfile(tab.id, opener, link) }
         // Its WebView (made right away by activate) is made on the profile of the page it is about to load.
@@ -1134,6 +1142,22 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (UrlUtils.isHttpUrl(url)) newTab(url = url)
     }
 
+    private var localDocumentJob: Job? = null
+
+    /** A `content://` file from another app, in a new tab once it has been read (a newer request replaces this one). */
+    fun openLocalDocument(uri: Uri, mimeType: String?) {
+        localDocumentJob?.cancel()
+        localDocumentJob = core.scope.launch {
+            when (val result = LocalDocumentReader.read(core.app.contentResolver, uri, mimeType)) {
+                is LocalDocumentResult.Loaded -> newTab(blank = true, localDocument = result.document)
+                LocalDocumentResult.TooLarge -> toast(R.string.u3_file_too_large)
+                LocalDocumentResult.Denied -> toast(R.string.u3_file_denied)
+                LocalDocumentResult.Unsupported -> toast(R.string.u3_file_unsupported)
+                LocalDocumentResult.Failed -> toast(R.string.u3_file_failed)
+            }
+        }
+    }
+
     /** Text or a link dropped on the tab bar's empty part or its "+": opens in a new tab (text that is not an address is searched). */
     fun openDropped(input: String) {
         // Text that resolves to nothing (monobrowser://..., a scheme that is never loaded) opens no empty tab.
@@ -1230,6 +1254,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             return
         }
         val webView = webViews[id] ?: return
+        if (LocalDocumentContent.reloadsDocument(tab(id)?.showsLocalDocument == true, errorUrls[id], webView.url)) {
+            // Back on the file after a failed link: that error is not what is reloaded.
+            if (errorUrls.remove(id) != null) loadGuard.dropInterstitial(id)
+            // A released document (the tab had moved on) is still in the WebView's history.
+            if (!pool.showLocalDocument(id, webView)) webView.reload()
+            return
+        }
         // An error or warning page: its address again, through HTTPS-Only (a warning page names the http address).
         val failed = errorUrls.remove(id)
         if (failed != null) {
@@ -1657,7 +1688,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     // --- Persistence ---
 
     private fun snapshot(): SessionData {
-        val persisted = _tabs.value.filterNot { it.isPrivate }
+        val persisted = _tabs.value.filterNot { it.isPrivate || it.showsLocalDocument }
             .map {
                 PersistedTab(
                     it.id, errorUrls[it.id] ?: it.url, it.title, isPrivate = false, neverSleep = it.neverSleep,
@@ -1726,7 +1757,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val keepTitle = errorUrls[tabId] == url
         _loadProgress.update { it + (tabId to 0) }
         update(tabId) {
-            it.copy(url = url, title = if (keepTitle) it.title else "", blockedCount = 0, progress = 0, readerAvailable = false, certBypassed = bypassed)
+            val next = it.copy(url = url, title = if (keepTitle) it.title else "", blockedCount = 0, progress = 0, readerAvailable = false, certBypassed = bypassed)
+            // A file without a <title> keeps its name.
+            if (next.showsLocalDocument) next.copy(title = next.localName.orEmpty()) else next
         }
         if (tabId == _activeTabId.value) showBar()
     }
@@ -1752,7 +1785,20 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         elementPicker.onNavigated(tabId, url)
         historyRecorder.onPageFinished(tabId, url)
         handoffControl.onPageFinished(tabId)
+        releaseLocalDocument(tabId, url)
         schedulePersist()
+    }
+
+    /**
+     * The tab moved on from its file to a web page: the held text (up to 10 MB and more) goes. Back within the live
+     * WebView still shows the file from its own history.
+     */
+    private fun releaseLocalDocument(tabId: Long, url: String) {
+        if (!UrlUtils.isHttpUrl(url) || tabId !in pool.localDocuments) return
+        // Posted behind the error page of a failed load (also posted): a link that went nowhere keeps the file.
+        webViews[tabId]?.post {
+            if (tabId !in errorUrls && UrlUtils.isHttpUrl(tab(tabId)?.url.orEmpty())) pool.localDocuments.remove(tabId)
+        }
     }
 
     override fun onHistoryUpdated(tabId: Long, url: String) {
@@ -1781,6 +1827,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onTitle(tabId: Long, title: String) {
         if (tabId in errorUrls) return // keep the error page title
+        // Without a <title> the WebView reports the blank address as one: the file keeps its name.
+        if (tab(tabId)?.showsLocalDocument == true && (title.isBlank() || UrlUtils.isAboutBlankUrl(title) || title.startsWith("data:"))) return
         update(tabId) { it.copy(title = title) }
         historyRecorder.onTitle(tabId, title)
         schedulePersist()

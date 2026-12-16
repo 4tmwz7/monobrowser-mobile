@@ -150,5 +150,5 @@ object TabStripLogic {
     fun label(title: String, shortUrl: String, untitled: String): String = title.ifBlank { shortUrl.ifBlank { untitled } }
 
     /** The tab's full address for the tooltip (empty for a blank tab). */
-    fun tooltipUrl(tab: Tab): String = tab.url.takeIf { it.isNotBlank() && !com.voluene.monobrowser.util.UrlUtils.isAboutBlankUrl(it) }.orEmpty()
+    fun tooltipUrl(tab: Tab): String = tab.pageUrl.takeIf { it.isNotBlank() && !com.voluene.monobrowser.util.UrlUtils.isAboutBlankUrl(it) }.orEmpty()
 }

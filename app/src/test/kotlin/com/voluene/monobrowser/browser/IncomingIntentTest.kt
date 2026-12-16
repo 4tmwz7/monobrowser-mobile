@@ -10,6 +10,25 @@ class IncomingIntentTest {
         assertEquals(IncomingRequest.None, IncomingIntent.parse("android.intent.action.VIEW", null, null))
     }
 
+    @Test fun viewWithATypeOpensTheAddress() {
+        for (type in listOf("text/html", "text/plain", "application/xhtml+xml", "application/vnd.wap.xhtml+xml")) {
+            assertEquals(IncomingRequest.Open("https://a.com/x"), IncomingIntent.parse("android.intent.action.VIEW", "https://a.com/x", null, type = type))
+        }
+        assertEquals(IncomingRequest.None, IncomingIntent.parse("android.intent.action.VIEW", null, "https://a.com", type = "text/plain"))
+    }
+
+    @Test fun viewOfAContentFile() {
+        val uri = "content://com.example.files/doc/1"
+        assertEquals(IncomingRequest.OpenContent(uri, "text/html"), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = "text/html"))
+        assertEquals(IncomingRequest.OpenContent(uri, "text/plain; charset=utf-8"), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = "text/plain; charset=utf-8"))
+        assertEquals(IncomingRequest.OpenContent(uri, null), IncomingIntent.parse("android.intent.action.VIEW", uri, null))
+        // Wildcards match the manifest; an unsupported file is refused by the reader, with a message.
+        for (type in listOf("*/*", "text/*", "application/pdf")) {
+            assertEquals(IncomingRequest.OpenContent(uri, type), IncomingIntent.parse("android.intent.action.VIEW", uri, null, type = type))
+        }
+        assertEquals(IncomingRequest.None, IncomingIntent.parse("android.intent.action.VIEW", "file:///data/data/x/a.html", null, type = "text/html"))
+    }
+
     @Test fun sharedTextWithALinkOpensTheLink() {
         assertEquals(
             IncomingRequest.Open("https://example.com/article?id=1"),
