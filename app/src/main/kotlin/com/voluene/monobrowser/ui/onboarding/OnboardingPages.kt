@@ -127,7 +127,7 @@ internal fun ColorsPage(settings: AppSettings, onChange: Change) {
     Heading(R.string.ob_colors_heading)
     Body(R.string.ob_colors_text)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        BrowserMiniature(MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav), Modifier.height(220.dp))
+        BrowserMiniature(MiniSpec(tokens.isMaterial, tokens.rounded, atTop, floating, nav, !settings.swipeOpensTabs), Modifier.height(220.dp))
     }
     SubHeading(R.string.ob_colors_mode)
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
