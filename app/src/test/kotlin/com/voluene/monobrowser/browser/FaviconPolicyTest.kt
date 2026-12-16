@@ -42,4 +42,31 @@ class FaviconPolicyTest {
         assertFalse(FaviconPolicy.isFresh(now - FaviconPolicy.REFRESH_MS - 1, now))
         assertFalse(FaviconPolicy.isFresh(0, now))
     }
+
+    @Test fun replaceOnlyIfLarger() {
+        val now = 10L * FaviconPolicy.REFRESH_MS
+        val fresh = now - 1000
+        val stale = now - FaviconPolicy.REFRESH_MS - 1
+        assertTrue(FaviconPolicy.shouldReplace(16, storedSize = 0, storedModified = 0, now = now))
+        assertTrue(FaviconPolicy.shouldReplace(96, storedSize = 16, storedModified = fresh, now = now))
+        assertFalse(FaviconPolicy.shouldReplace(16, storedSize = 96, storedModified = fresh, now = now))
+        assertFalse(FaviconPolicy.shouldReplace(16, storedSize = 96, storedModified = stale, now = now))
+        assertFalse(FaviconPolicy.shouldReplace(32, storedSize = 32, storedModified = fresh, now = now))
+        assertTrue(FaviconPolicy.shouldReplace(32, storedSize = 32, storedModified = stale, now = now))
+        assertFalse(FaviconPolicy.shouldReplace(0, storedSize = 0, storedModified = 0, now = now))
+    }
+
+    @Test fun sampleSizeNeverGoesBelowTheStoredSize() {
+        assertEquals(1, FaviconPolicy.sampleSize(16))
+        assertEquals(1, FaviconPolicy.sampleSize(180))
+        assertEquals(2, FaviconPolicy.sampleSize(192))
+        assertEquals(4, FaviconPolicy.sampleSize(512))
+    }
+
+    @Test fun markerNamesAndSharpness() {
+        assertEquals("example.com.try", FaviconPolicy.markerName("example.com"))
+        assertNull(FaviconPolicy.markerName("a/b"))
+        assertFalse(FaviconPolicy.isSharpEnough(16, 16))
+        assertTrue(FaviconPolicy.isSharpEnough(32, 20))
+    }
 }

@@ -634,7 +634,9 @@ private fun TileGrid(tiles: List<StartTile>, columns: Int, fg: Color, bg: Color,
                             Modifier.fillMaxWidth().aspectRatio(1f).clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(if (filled) fg else bg).border(1.dp, fg, com.voluene.monobrowser.ui.theme.MonoShape.medium),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val icon = if (tile.host != null && icons.show) rememberFavicon(icons.store, tile.host) else null
+                            // A tiny icon blown up to this size is mush: the letter tile then.
+                            val icon = (if (tile.host != null && icons.show) rememberFavicon(icons.store, tile.host) else null)
+                                ?.takeIf { com.voluene.monobrowser.browser.FaviconPolicy.isSharpEnough(it.width, it.height) }
                             when {
                                 tile.kind == TileKind.FOLDER -> Icon(MenuIcons.Folder, contentDescription = null, tint = fg, modifier = Modifier.fillMaxWidth(0.5f).aspectRatio(1f))
                                 icon != null -> Box(

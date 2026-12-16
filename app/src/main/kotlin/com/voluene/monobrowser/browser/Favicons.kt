@@ -19,8 +19,10 @@ object FaviconPolicy {
     /** Longest side of a stored icon in px. */
     const val MAX_SIZE = 96
     const val MAX_FILES = 150
-    /** An icon saved less than this long ago is not rewritten (a page reports its icon on every load). */
+    /** An icon of the same size saved less than this long ago is not rewritten (a page reports its icon on every load). */
     const val REFRESH_MS = 24L * 60 * 60 * 1000
+    /** An icon smaller than this (px, longer side) is not blown up to a large size: a letter tile looks better. */
+    const val MIN_SHARP_SIZE = 32
 
     class Entry(val name: String, val lastModified: Long)
 
@@ -42,6 +44,29 @@ object FaviconPolicy {
         return maxOf(1, (width * factor).toInt()) to maxOf(1, (height * factor).toInt())
     }
 
+    /** The file noting when a sharper icon of a host was last looked for (see [FaviconStore.claimFetch]). */
+    fun markerName(host: String): String? = fileName(host)?.removeSuffix(".png")?.plus(".try")
+
+    /**
+     * Whether an icon whose longer side is [newSize] takes the place of the stored one ([storedSize] 0 = none): a bigger
+     * one always, a smaller one never, an equal one once the stored one is old (the site may have changed it).
+     */
+    fun shouldReplace(newSize: Int, storedSize: Int, storedModified: Long, now: Long): Boolean = when {
+        newSize <= 0 -> false
+        storedSize <= 0 || newSize > storedSize -> true
+        newSize < storedSize -> false
+        else -> !isFresh(storedModified, now)
+    }
+
+    /** `inSampleSize` for decoding an image whose longer side is [longest]: a power of two that stays at [MAX_SIZE] or above. */
+    fun sampleSize(longest: Int): Int {
+        var sample = 1
+        while (longest / (sample * 2) >= MAX_SIZE) sample *= 2
+        return sample
+    }
+
+    fun isSharpEnough(width: Int, height: Int): Boolean = maxOf(width, height) >= MIN_SHARP_SIZE
+
     /** Names to delete so that at most [maxFiles] remain; the oldest go first. */
     fun toPrune(entries: List<Entry>, maxFiles: Int = MAX_FILES): List<String> =
         if (entries.size <= maxFiles) emptyList() else entries.sortedBy { it.lastModified }.take(entries.size - maxFiles).map { it.name }
@@ -50,8 +75,8 @@ object FaviconPolicy {
 }
 
 /**
- * Favicons the WebView hands over anyway (no network request of our own), kept as small PNGs per host in
- * `files/favicons`. Writes are atomic and happen off the main thread; reads are cached in memory. Private tabs
+ * Favicons the WebView hands over and the sharper ones [FaviconFetcher] downloads, kept as small PNGs per host in
+ * `files/favicons`; the biggest one seen wins ([FaviconPolicy.shouldReplace]). Writes are atomic and happen off the main thread; reads are cached in memory. Private tabs
  * never reach [save] (the caller checks).
  */
 class FaviconStore(private val dir: File) {
@@ -74,23 +99,55 @@ class FaviconStore(private val dir: File) {
         return _saved.map { it[name] ?: 0 }.distinctUntilChanged()
     }
 
-    /** True when the icon of [host] was saved recently (or [host] cannot be stored): nothing to do. Cheap (one stat). */
-    fun isFresh(host: String): Boolean {
-        val name = FaviconPolicy.fileName(host) ?: return true
-        return FaviconPolicy.isFresh(File(dir, name).lastModified(), System.currentTimeMillis())
+    /** True when an icon of [width] x [height] would be stored for [host]. Blocking; call on a background dispatcher. */
+    fun wouldReplace(host: String, width: Int, height: Int): Boolean {
+        val name = FaviconPolicy.fileName(host) ?: return false
+        val (w, h) = FaviconPolicy.scaledSize(width, height)
+        return replaces(File(dir, name), maxOf(w, h))
+    }
+
+    private fun replaces(file: File, size: Int): Boolean {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (file.isFile) BitmapFactory.decodeFile(file.path, bounds)
+        return FaviconPolicy.shouldReplace(size, maxOf(bounds.outWidth, bounds.outHeight), file.lastModified(), System.currentTimeMillis())
+    }
+
+    /** True when no sharper icon of [host] was looked for in the last [FaviconPolicy.REFRESH_MS]. Cheap (one stat). */
+    fun fetchDue(host: String): Boolean {
+        val marker = FaviconPolicy.markerName(host) ?: return false
+        return !FaviconPolicy.isFresh(File(dir, marker).lastModified(), System.currentTimeMillis())
     }
 
     /**
-     * Blocking; call on a background dispatcher. Scales [icon] to the stored size and writes it; the caller keeps
-     * ownership of [icon] (the scaled temporary is recycled here).
+     * Notes that [host] is looked at now; false when that happened recently or the cache was cleared since [ifVersion].
+     * Blocking; call on a background dispatcher.
+     */
+    @Synchronized
+    fun claimFetch(host: String, ifVersion: Int): Boolean {
+        val marker = FaviconPolicy.markerName(host) ?: return false
+        if (ifVersion != _version.value || !fetchDue(host)) return false
+        val written = runCatching {
+            dir.mkdirs()
+            val file = File(dir, marker)
+            file.writeBytes(ByteArray(0))
+            file.setLastModified(System.currentTimeMillis())
+        }.isSuccess
+        pruneNowAndThen()
+        return written
+    }
+
+    /**
+     * Blocking; call on a background dispatcher. Scales [icon] to the stored size and writes it if it beats the stored one
+     * and the cache was not cleared since [ifVersion]; the caller keeps ownership of [icon] (the scaled temporary is
+     * recycled here).
      */
     @Synchronized // one writer: two tabs of the same site would otherwise share the temp file
-    fun save(host: String, icon: Bitmap) {
+    fun save(host: String, icon: Bitmap, ifVersion: Int = _version.value) {
         val name = FaviconPolicy.fileName(host) ?: return
+        if (ifVersion != _version.value) return
         val file = File(dir, name)
-        if (FaviconPolicy.isFresh(file.lastModified(), System.currentTimeMillis())) return
         val (w, h) = FaviconPolicy.scaledSize(icon.width, icon.height)
-        if (w <= 0 || h <= 0) return
+        if (w <= 0 || h <= 0 || !replaces(file, maxOf(w, h))) return
         val scaled = if (w == icon.width && h == icon.height) icon else Bitmap.createScaledBitmap(icon, w, h, true)
         try {
             val bytes = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
@@ -102,11 +159,15 @@ class FaviconStore(private val dir: File) {
             memory.remove(name)
             missing.remove(name)
         }
+        pruneNowAndThen()
+        _saved.update { it + (name to (it[name] ?: 0) + 1) }
+    }
+
+    private fun pruneNowAndThen() {
         if (++savesSincePrune >= PRUNE_EVERY) {
             savesSincePrune = 0
             prune()
         }
-        _saved.update { it + (name to (it[name] ?: 0) + 1) }
     }
 
     /** The icon if it is already in memory (no disk access, safe on the main thread). */
@@ -141,6 +202,7 @@ class FaviconStore(private val dir: File) {
         return bitmap
     }
 
+    @Synchronized
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
         synchronized(memory) {
@@ -153,6 +215,9 @@ class FaviconStore(private val dir: File) {
     }
 
     private fun prune() {
+        // Old "looked at" notes mean nothing any more.
+        val now = System.currentTimeMillis()
+        dir.listFiles { f -> f.name.endsWith(".try") && !FaviconPolicy.isFresh(f.lastModified(), now) }?.forEach { it.delete() }
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".png") } ?: return
         FaviconPolicy.toPrune(files.map { FaviconPolicy.Entry(it.name, it.lastModified()) }).forEach { name ->
             File(dir, name).delete()

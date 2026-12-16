@@ -340,7 +340,9 @@ private fun DrawerTabMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boole
 @Composable
 private fun DrawerSiteMark(tab: Tab, model: DrawerModel, fg: Color, locked: Boolean, size: Dp) {
     val host = TopSites.hostKey(tab.url)
-    val icon = if (!locked && !tab.isPrivate && host != null && model.icons.show) rememberFavicon(model.icons.store, host) else null
+    val stored = if (!locked && !tab.isPrivate && host != null && model.icons.show) rememberFavicon(model.icons.store, host) else null
+    // As a large placeholder a tiny icon would be mush (the letter instead); in a row it is small enough anyway.
+    val icon = stored?.takeIf { size < 32.dp || com.voluene.monobrowser.browser.FaviconPolicy.isSharpEnough(it.width, it.height) }
     if (icon != null) {
         Image(icon, null, contentScale = ContentScale.Fit, colorFilter = if (model.icons.grayscale) GreyScale else null, modifier = Modifier.size(size * 0.85f))
     } else {
