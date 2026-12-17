@@ -397,6 +397,11 @@ data class StartQuick(
     val httpsOnly: Boolean,
     val onHttpsOnly: (Boolean) -> Unit,
     val themeMode: ThemeMode,
+    /**
+     * False when the chosen colour theme is fixed (a preset or the custom theme: it has one look, whatever the mode is):
+     * the light / dark button would do nothing, so it is left out.
+     */
+    val themeModeApplies: Boolean = true,
     /** Next light/dark choice (system -> light -> dark). */
     val onTheme: () -> Unit,
     val onPrivateTab: () -> Unit,
@@ -449,22 +454,24 @@ private fun QuickSettings(q: StartQuick, fg: Color, bg: Color) {
         QuickSwitch(stringResource(R.string.settings_adblock), q.adblock, q.onAdblock, fg)
         Divider(fg)
         QuickSwitch(stringResource(R.string.settings_https_only), q.httpsOnly, q.onHttpsOnly, fg)
-        Divider(fg)
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = q.onTheme).padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.settings_mode), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
-            Text(
-                stringResource(
-                    when (q.themeMode) {
-                        ThemeMode.SYSTEM -> R.string.settings_mode_system
-                        ThemeMode.LIGHT -> R.string.settings_mode_light
-                        ThemeMode.DARK -> R.string.settings_mode_dark
-                    },
-                ).uppercase(),
-                color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, textAlign = TextAlign.End,
-            )
+        if (q.themeModeApplies) {
+            Divider(fg)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = q.onTheme).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.settings_mode), color = fg, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                Text(
+                    stringResource(
+                        when (q.themeMode) {
+                            ThemeMode.SYSTEM -> R.string.settings_mode_system
+                            ThemeMode.LIGHT -> R.string.settings_mode_light
+                            ThemeMode.DARK -> R.string.settings_mode_dark
+                        },
+                    ).uppercase(),
+                    color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, textAlign = TextAlign.End,
+                )
+            }
         }
         Divider(fg)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {

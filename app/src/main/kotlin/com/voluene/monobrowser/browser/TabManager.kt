@@ -663,7 +663,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         },
     )
 
-    private val fingerprint = FingerprintController(core, File(app.filesDir, "fingerprint.key")) { identity.resolver }
+    private val fingerprint = FingerprintController(core, File(app.filesDir, "fingerprint.key"), { identity.resolver }, adBlocker.privateOverrides)
 
     /** The quick link preview (see GlanceController). */
     private val glanceControl: GlanceController = GlanceController(
@@ -1120,6 +1120,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** The last private tab is gone: private state (site themes, zoom, highlights, the profile) goes with it. */
     private fun privateSessionEnded() {
+        adBlocker.privateOverrides.clear() // the "This site" switches of private tabs live in memory for the session only
         privacy.onPrivateSessionEnded()
         highlightControl.clearPrivate()
     }
@@ -2387,6 +2388,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val fingerprintActive: Boolean = false,
         /** The site is on the list the fingerprint noise leaves alone. */
         val fingerprintExcepted: Boolean = false,
+        /** A private tab: a session-only ad blocking or fingerprint switch is set for this site (cleared by "Reset all"). */
+        val privateSwitches: Boolean = false,
         /** The page theme chosen for this site; null = the global setting. */
         val pageTheme: SiteTheme? = null,
         /** The site opens as "desktop site" (never for a private tab's own choice). */
@@ -2415,8 +2418,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             certBypassed = tab.certBypassed,
             identity = identity.infoFor(tabId, url),
             fingerprintAvailable = fingerprint.enabled,
-            fingerprintActive = fingerprint.isActiveFor(url),
+            fingerprintActive = fingerprint.isActiveFor(url, tab.isPrivate),
             fingerprintExcepted = SiteKey.ofUrl(url)?.let { it in settingsFile.value.fingerprintExceptions } == true,
+            privateSwitches = tab.isPrivate && adBlocker.privateOverrides.hasAnyFor(url, SiteKey.ofUrl(url)),
             pageTheme = siteThemes.lookup(HostUtils.hostOfUrl(url), forPrivate = tab.isPrivate),
             desktopByDefault = SiteDesktop.key(url)?.let { it in settingsFile.value.desktopSites } == true,
             isPrivate = tab.isPrivate,
@@ -2437,8 +2441,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      * fingerprint protection as everywhere, and the [removed] elements back. Data the site stored and links between
      * sites' identities are not touched. The page reloads once, after the ad blocker has the restored elements.
      *
-     * A private tab resets only what the private session keeps itself (its permissions, zoom, page theme and the tab's
-     * desktop mode): ad blocking, fingerprint exceptions and removed elements are saved settings, which it leaves alone.
+     * A private tab resets only what the private session keeps itself (its permissions, zoom, page theme, the tab's
+     * desktop mode and the session-only ad blocking / fingerprint switches): saved exceptions and removed elements are
+     * saved settings, which it leaves alone.
      */
     fun resetSite(tabId: Long, removed: List<com.voluene.monobrowser.elementpicker.RemovedElement>) {
         val tab = tab(tabId) ?: return
@@ -2447,14 +2452,18 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val host = HostUtils.hostOfUrl(url) ?: return
         // An exception may come from a parent domain (and there may be one for the host as well).
         var tries = 0
-        while (!tab.isPrivate && adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
+        if (tab.isPrivate) adBlocker.privateOverrides.clearAdblock(host)
+        else while (adBlocker.exceptions.contains(host) && tries++ < 10) if (adBlocker.exceptions.toggleSite(host) != false) break
         val permissions = storeFor(tabId)
         permissions.decisionsFor(origin).forEach { permissions.forget(origin, it.permission) }
         zoomControl.resetSiteZoom(tabId)
         tries = 0
         while (siteThemes.lookup(host, forPrivate = tab.isPrivate) != null && tries++ < 10) siteThemes.set(host, null, forPrivate = tab.isPrivate)
         SiteKey.ofUrl(url)?.let { site ->
-            if (!tab.isPrivate && site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
+            if (tab.isPrivate) {
+                adBlocker.privateOverrides.clearFingerprint(site)
+                fingerprint.reapplyAll()
+            } else if (site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
         }
         SiteDesktop.key(url)?.let { site ->
             if (!tab.isPrivate && site in settingsFile.value.desktopSites) updateSettings { it.copy(desktopSites = it.desktopSites - site) }
@@ -2502,6 +2511,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun setFingerprintForSite(tabId: Long, active: Boolean) {
         val tab = tab(tabId) ?: return
         val site = SiteKey.ofUrl(errorUrls[tabId] ?: tab.url) ?: return
+        if (tab.isPrivate) {
+            // Session only: the saved exceptions stay as they are.
+            adBlocker.privateOverrides.setFingerprint(site, active)
+            fingerprint.reapplyAll()
+            reload(tabId)
+            return
+        }
         updateSettings { s ->
             s.copy(fingerprintExceptions = if (active) s.fingerprintExceptions - site else (s.fingerprintExceptions + site).distinct())
         }
@@ -2603,6 +2619,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     fun toggleAdblockForSite(tabId: Long): Boolean? {
         val tab = tab(tabId) ?: return null
         val host = HostUtils.hostOfUrl(errorUrls[tabId] ?: tab.url) ?: return null
+        if (tab.isPrivate) {
+            // Session only: the saved exception list is not touched; the override stays in memory until the last private tab closes.
+            val wasOn = adBlocker.isEnabledFor(host, true)
+            if (!adBlocker.privateOverrides.setAdblock(host, !wasOn)) return null
+            reload(tabId)
+            return wasOn
+        }
         val result = adBlocker.exceptions.toggleSite(host)
         if (result != null) reload(tabId)
         return result

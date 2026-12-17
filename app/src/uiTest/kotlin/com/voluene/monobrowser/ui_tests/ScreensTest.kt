@@ -146,6 +146,7 @@ class ScreensTest {
         )
         com.voluene.monobrowser.ui.tabs.TabSwitcher(
             list, 3, true, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> false }, { _, _ -> }, emptySet(), ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
+            onDismiss = {},
             thumbnails = mapOf(1L to fakePage(0xFF2DA44E.toInt()), 3L to fakePage(0xFF3366CC.toInt()), 6L to fakePage(0xFF7F52FF.toInt())),
         )
     }
@@ -216,7 +217,7 @@ class ScreensTest {
         )
         com.voluene.monobrowser.ui.tabs.TabSwitcher(
             listOf(Tab(1, "GitHub", "https://github.com/"), Tab(2, "YouTube", "https://www.youtube.com/")), 1, true,
-            {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> false }, { _, _ -> }, emptySet(), ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {},
+            {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> false }, { _, _ -> }, emptySet(), ws, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, { _, _ -> }, { _, _ -> }, {}, {}, {}, onDismiss = {},
         )
     }
 
@@ -229,7 +230,7 @@ class ScreensTest {
                     "https://github.com", "github.com", true, "Sectigo Limited", 1_800_000_000_000L,
                     listOf(com.voluene.monobrowser.browser.SitePermissionStore.Decision("https://github.com", com.voluene.monobrowser.browser.SitePermission.CAMERA, true)),
                 ),
-                7, true, true, false, {}, {}, {}, {}, {}, {},
+                7, true, true, false, com.voluene.monobrowser.ui.browser.SiteActions(), {}, {}, {},
             )
         }
     }

@@ -76,6 +76,7 @@ internal fun ThisSiteSection(
         enabled = adblockEnabled,
         onToggle = actions.onToggleAdblock,
     )
+    if (info.isPrivate) PrivateNote()
     actions.onAdblockSettings?.let { MonoButton(stringResource(R.string.settings2_adblock_link), it, Modifier.fillMaxWidth()) }
 
     // A private tab remembers nothing: its switch is the tab's own mode.
@@ -119,6 +120,7 @@ internal fun ThisSiteSection(
 
     if (info.fingerprintAvailable) {
         ToggleRow(stringResource(R.string.site_fingerprint), stringResource(R.string.site_fingerprint_hint), info.fingerprintActive, true, actions.onToggleFingerprint)
+        if (info.isPrivate) PrivateNote()
     }
 
     Text(stringResource(R.string.site_permissions), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -142,10 +144,16 @@ internal fun ThisSiteSection(
     }
 
     // Only what "Reset all" changes: a private tab leaves the saved settings alone (see TabManager.resetSite).
-    val changed = desktopMode || info.hasSiteZoom || info.pageTheme != null || info.permissions.isNotEmpty() ||
+    val changed = desktopMode || info.hasSiteZoom || info.pageTheme != null || info.permissions.isNotEmpty() || info.privateSwitches ||
         (!info.isPrivate && (!adblockOnForSite || info.desktopByDefault || info.fingerprintExcepted || removedElements.isNotEmpty()))
     MonoButton(stringResource(R.string.site_reset_all), actions.onResetAll, Modifier.fillMaxWidth(), enabled = changed)
     if (info.isPrivate) Text(stringResource(R.string.site_reset_private), color = fg.copy(alpha = 0.6f), fontSize = 13.sp)
+}
+
+/** Under a switch of a private tab: it is kept for this private session only (in memory, never saved). */
+@Composable
+private fun PrivateNote() {
+    Text(stringResource(R.string.site_private_session_only), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp)
 }
 
 @Composable

@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.adblock.HostUtils
+import com.voluene.monobrowser.adblock.PrivateSiteOverrides
 import com.voluene.monobrowser.browser.LinkActions
 import com.voluene.monobrowser.browser.LinkMenuAction
 import com.voluene.monobrowser.browser.SplitSide
@@ -437,8 +438,14 @@ fun BrowserScreen(manager: TabManager) {
     val isWeb = UrlUtils.isHttpUrl(tab.url)
     val siteHost = remember(tab.url) { HostUtils.hostOfUrl(tab.url) }
     val exceptionHostSet = remember { androidx.compose.runtime.derivedStateOf { exceptionHosts.value.toSet() } }
-    val siteExcepted by remember(siteHost) {
-        androidx.compose.runtime.derivedStateOf { siteHost != null && HostUtils.isHostExcepted(siteHost, exceptionHostSet.value) }
+    val privateAdblock by manager.adBlocker.privateOverrides.adblock.collectAsState()
+    val siteExcepted by remember(siteHost, tab.isPrivate) {
+        androidx.compose.runtime.derivedStateOf {
+            // A private tab's session-only switch wins over the saved exceptions.
+            val sessionOverride = if (tab.isPrivate) PrivateSiteOverrides.lookup(siteHost, privateAdblock) else null
+            if (sessionOverride != null) !sessionOverride
+            else siteHost != null && HostUtils.isHostExcepted(siteHost, exceptionHostSet.value)
+        }
     }
     val siteOverride by remember(siteHost, isWeb, tab.isPrivate) {
         androidx.compose.runtime.derivedStateOf {
@@ -1398,13 +1405,15 @@ fun BrowserScreen(manager: TabManager) {
             onMenu = { overlay = Overlay.Menu },
         ) else null
     }
-    val startQuick = remember(headerNeeded, settings.adblockEnabled, settings.httpsOnly, settings.themeMode, manager) {
+    val startQuick = remember(headerNeeded, settings.adblockEnabled, settings.httpsOnly, settings.themeMode, settings.themeId, settings.customTheme, manager) {
         if (headerNeeded) StartQuick(
             adblock = settings.adblockEnabled,
             onAdblock = { v -> manager.updateSettings { it.copy(adblockEnabled = v) } },
             httpsOnly = settings.httpsOnly,
             onHttpsOnly = { v -> manager.updateSettings { it.copy(httpsOnly = v) } },
             themeMode = settings.themeMode,
+            // A fixed colour theme (preset / custom) looks the same in every mode: the button would do nothing.
+            themeModeApplies = com.voluene.monobrowser.settings.Themes.usesPalette(settings.themeId, settings.customTheme),
             onTheme = {
                 manager.updateSettings {
                     it.copy(themeMode = when (it.themeMode) { ThemeMode.SYSTEM -> ThemeMode.LIGHT; ThemeMode.LIGHT -> ThemeMode.DARK; ThemeMode.DARK -> ThemeMode.SYSTEM })
@@ -2299,10 +2308,17 @@ fun BrowserScreen(manager: TabManager) {
                 info = info,
                 blockedCount = blockedCounts.value[tab.id] ?: 0,
                 adblockEnabled = settings.adblockEnabled,
-                adblockOnForSite = !(host != null && HostUtils.isHostExcepted(host, exceptionHostSet.value)),
+                adblockOnForSite = if (tab.isPrivate) {
+                    PrivateSiteOverrides.lookup(host, privateAdblock) ?: !(host != null && HostUtils.isHostExcepted(host, exceptionHostSet.value))
+                } else {
+                    !(host != null && HostUtils.isHostExcepted(host, exceptionHostSet.value))
+                },
                 desktopMode = tab.desktopMode,
                 actions = SiteActions(
-                    onToggleAdblock = { manager.toggleAdblockForSite(tab.id) },
+                    onToggleAdblock = {
+                        manager.toggleAdblockForSite(tab.id)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
                     onAdblockSettings = {
                         siteInfo = null
                         settingsTarget = SettingsTarget.AD_BLOCKING
