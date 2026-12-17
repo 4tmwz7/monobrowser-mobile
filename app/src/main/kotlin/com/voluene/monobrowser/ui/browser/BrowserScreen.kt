@@ -1405,13 +1405,15 @@ fun BrowserScreen(manager: TabManager) {
             onMenu = { overlay = Overlay.Menu },
         ) else null
     }
-    val startQuick = remember(headerNeeded, settings.adblockEnabled, settings.httpsOnly, settings.themeMode, manager) {
+    val startQuick = remember(headerNeeded, settings.adblockEnabled, settings.httpsOnly, settings.themeMode, settings.themeId, settings.customTheme, manager) {
         if (headerNeeded) StartQuick(
             adblock = settings.adblockEnabled,
             onAdblock = { v -> manager.updateSettings { it.copy(adblockEnabled = v) } },
             httpsOnly = settings.httpsOnly,
             onHttpsOnly = { v -> manager.updateSettings { it.copy(httpsOnly = v) } },
             themeMode = settings.themeMode,
+            // A fixed colour theme (preset / custom) looks the same in every mode: the button would do nothing.
+            themeModeApplies = com.voluene.monobrowser.settings.Themes.usesPalette(settings.themeId, settings.customTheme),
             onTheme = {
                 manager.updateSettings {
                     it.copy(themeMode = when (it.themeMode) { ThemeMode.SYSTEM -> ThemeMode.LIGHT; ThemeMode.LIGHT -> ThemeMode.DARK; ThemeMode.DARK -> ThemeMode.SYSTEM })
