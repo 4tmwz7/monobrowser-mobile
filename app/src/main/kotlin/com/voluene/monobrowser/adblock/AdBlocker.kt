@@ -32,8 +32,17 @@ interface AdBlocker {
     /** Fast check for `shouldInterceptRequest`: false when disabled, engine not loaded yet, or [sourceUrl] is excepted. */
     fun isActiveFor(sourceUrl: String?): Boolean = isEnabledFor(sourceUrl)
 
+    /** [isEnabledFor] for a page of a private (or normal) tab: a private tab has its own in-memory per-site switches. */
+    fun isEnabledFor(host: String?, isPrivate: Boolean): Boolean = isEnabledFor(host)
+
+    /** [isActiveFor] for a page of a private (or normal) tab. */
+    fun isActiveFor(sourceUrl: String?, isPrivate: Boolean): Boolean = isActiveFor(sourceUrl)
+
     /** Hostname-specific cosmetic CSS for [pageUrl], or null when there is none / blocking is off for it. */
     fun cosmeticCss(pageUrl: String): String? = null
+
+    /** [cosmeticCss] for a page of a private (or normal) tab. */
+    fun cosmeticCss(pageUrl: String, isPrivate: Boolean): String? = cosmeticCss(pageUrl)
 
     /**
      * Scriptlets (`##+js(...)`) for [pageUrl] as one JavaScript source (run it through [CosmeticScript.wrapScriptlets]),
@@ -41,11 +50,14 @@ interface AdBlocker {
      */
     fun injectedScript(pageUrl: String): String? = null
 
+    /** [injectedScript] for a page of a private (or normal) tab. */
+    fun injectedScript(pageUrl: String, isPrivate: Boolean): String? = injectedScript(pageUrl)
+
     /**
      * Called once for every new WebView: installs the cosmetic-filtering / scriptlet bridge and document-start script.
      * Implementations set [cosmeticAtDocumentStart] when the script is active.
      */
-    fun attach(webView: WebView) {}
+    fun attach(webView: WebView, isPrivate: Boolean = false) {}
 
     /** True when cosmetic filtering and scriptlets are injected at document start by [attach] (no per-navigation injection needed). */
     val cosmeticAtDocumentStart: Boolean get() = false

@@ -25,6 +25,8 @@ class RustAdBlocker internal constructor(
     customLists: List<String> = emptyList(),
     /** Per-site allowlist; toggle from UI via `exceptions.toggle(host)`. */
     val exceptions: AdblockExceptions = AdblockExceptions(File(dir, "exceptions.json")),
+    /** The "This site" switches of private tabs: in memory only, cleared when the private session ends. */
+    val privateOverrides: PrivateSiteOverrides = PrivateSiteOverrides(),
 ) : AdBlocker {
     @Volatile private var engine: NativeEngine? = null
 
@@ -130,8 +132,19 @@ class RustAdBlocker internal constructor(
 
     override fun isActiveFor(sourceUrl: String?): Boolean = enabled && engine != null && !exceptions.contains(sourceUrl)
 
-    internal fun cosmeticStart(pageUrl: String): String {
-        if (!isEnabledFor(pageUrl)) return ""
+    /** A private tab's switch for the site wins over the saved exceptions; without one it follows them. */
+    private fun excepted(host: String?, isPrivate: Boolean): Boolean {
+        if (isPrivate) privateOverrides.adblockFor(host)?.let { return !it }
+        return exceptions.contains(host)
+    }
+
+    override fun isEnabledFor(host: String?, isPrivate: Boolean): Boolean = enabled && !excepted(host, isPrivate)
+
+    override fun isActiveFor(sourceUrl: String?, isPrivate: Boolean): Boolean =
+        enabled && engine != null && !excepted(sourceUrl, isPrivate)
+
+    internal fun cosmeticStart(pageUrl: String, isPrivate: Boolean = false): String {
+        if (!isEnabledFor(pageUrl, isPrivate)) return ""
         val e = engine ?: return ""
         return try {
             e.cosmeticStart(pageUrl)
@@ -141,8 +154,10 @@ class RustAdBlocker internal constructor(
         }
     }
 
-    override fun cosmeticCss(pageUrl: String): String? {
-        if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl))) return null
+    override fun cosmeticCss(pageUrl: String): String? = cosmeticCss(pageUrl, false)
+
+    override fun cosmeticCss(pageUrl: String, isPrivate: Boolean): String? {
+        if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl), isPrivate)) return null
         val e = engine ?: return null
         return try {
             e.cosmeticCss(pageUrl).ifEmpty { null }
@@ -152,8 +167,10 @@ class RustAdBlocker internal constructor(
         }
     }
 
-    override fun injectedScript(pageUrl: String): String? {
-        if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl))) return null
+    override fun injectedScript(pageUrl: String): String? = injectedScript(pageUrl, false)
+
+    override fun injectedScript(pageUrl: String, isPrivate: Boolean): String? {
+        if (!isEnabledFor(HostUtils.hostOfUrl(pageUrl), isPrivate)) return null
         val e = engine ?: return null
         return try {
             e.injectedScript(pageUrl).ifEmpty { null }
@@ -170,10 +187,10 @@ class RustAdBlocker internal constructor(
      * the bridge simply answers "" and requests pass ("warming up" = allow-all, the same as before the lists are
      * ready), so nothing here can block or crash the first page. Only a library known to be missing skips it.
      */
-    override fun attach(webView: WebView) {
+    override fun attach(webView: WebView, isPrivate: Boolean) {
         if (NativeAdblock.failed) return
         val weak = java.lang.ref.WeakReference(webView)
-        webView.addJavascriptInterface(Bridge(weak), CosmeticScript.BRIDGE_NAME)
+        webView.addJavascriptInterface(Bridge(weak, isPrivate), CosmeticScript.BRIDGE_NAME)
         if (com.voluene.monobrowser.browser.WebViewSupport.has(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             runCatching {
                 WebViewCompat.addWebMessageListener(webView, CosmeticScript.GENERIC_BRIDGE, setOf("*")) { _, message, _, _, replyProxy ->
@@ -183,7 +200,7 @@ class RustAdBlocker internal constructor(
                     val s2 = data.indexOf('\u0000', s1 + 1)
                     if (s2 < 0) return@addWebMessageListener
                     val pageUrl = data.substring(0, s1)
-                    if (!isEnabledFor(pageUrl) || engine == null) return@addWebMessageListener
+                    if (!isEnabledFor(pageUrl, isPrivate) || engine == null) return@addWebMessageListener
                     val classes = data.substring(s1 + 1, s2).take(MAX_BRIDGE_ARG)
                     val ids = data.substring(s2 + 1).take(MAX_BRIDGE_ARG)
                     genericScope.launch {
@@ -208,11 +225,11 @@ class RustAdBlocker internal constructor(
     }
 
     /** Exposed to page JS as `window.MonoAdblock`; pure functions of the page URL, no side effects. */
-    private inner class Bridge(private val webView: java.lang.ref.WeakReference<WebView>) {
+    private inner class Bridge(private val webView: java.lang.ref.WeakReference<WebView>, private val isPrivate: Boolean) {
         /** Single-pass document-start payload (`""` when disabled/excepted/not ready). */
         @JavascriptInterface
         fun cosmeticStart(pageUrl: String?): String {
-            val pack = pageUrl?.let { this@RustAdBlocker.cosmeticStart(it) }.orEmpty()
+            val pack = pageUrl?.let { this@RustAdBlocker.cosmeticStart(it, isPrivate) }.orEmpty()
             if (pack.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) {
                 Log.d(NativeAdblock.TAG, "cosmeticStart ${pack.length} chars for $pageUrl")
             }
@@ -222,7 +239,7 @@ class RustAdBlocker internal constructor(
         /** Scriptlets for a page / frame URL; the document-start script runs them before any page script. */
         @JavascriptInterface
         fun injectedScript(pageUrl: String?): String {
-            val js = pageUrl?.let { this@RustAdBlocker.injectedScript(it) }.orEmpty()
+            val js = pageUrl?.let { this@RustAdBlocker.injectedScript(it, isPrivate) }.orEmpty()
             if (js.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "scriptlets ${js.length} chars for $pageUrl")
             return js
         }
@@ -238,7 +255,7 @@ class RustAdBlocker internal constructor(
             val url = pageUrl?.takeIf { it.isNotEmpty() }
             if (url != null) {
                 // Compute scriptlets on the JavaBridge background thread instead of blocking the main thread.
-                val js = this@RustAdBlocker.injectedScript(url) ?: return
+                val js = this@RustAdBlocker.injectedScript(url, isPrivate) ?: return
                 val wrapped = CosmeticScript.wrapScriptlets(js)
                 val expectedHost = HostUtils.hostOfUrl(url)
                 view.post {
@@ -252,7 +269,7 @@ class RustAdBlocker internal constructor(
             view.post {
                 val current = view.url ?: return@post
                 genericScope.launch {
-                    val js = this@RustAdBlocker.injectedScript(current) ?: return@launch
+                    val js = this@RustAdBlocker.injectedScript(current, isPrivate) ?: return@launch
                     val wrapped = CosmeticScript.wrapScriptlets(js)
                     view.post {
                         if (view.url == current) view.evaluateJavascript(wrapped, null)
@@ -263,14 +280,14 @@ class RustAdBlocker internal constructor(
 
         @JavascriptInterface
         fun cosmeticCss(pageUrl: String?): String {
-            val css = pageUrl?.let { this@RustAdBlocker.cosmeticCss(it) }.orEmpty()
+            val css = pageUrl?.let { this@RustAdBlocker.cosmeticCss(it, isPrivate) }.orEmpty()
             if (css.isNotEmpty() && com.voluene.monobrowser.BuildConfig.DEBUG) Log.d(NativeAdblock.TAG, "cosmetic css ${css.length} chars for $pageUrl")
             return css
         }
 
         @JavascriptInterface
         fun genericCss(pageUrl: String?, classes: String?, ids: String?): String {
-            if (pageUrl == null || !isEnabledFor(pageUrl)) return ""
+            if (pageUrl == null || !isEnabledFor(pageUrl, isPrivate)) return ""
             val e = engine ?: return ""
             return try {
                 e.genericCss(pageUrl, classes.orEmpty().take(MAX_BRIDGE_ARG), ids.orEmpty().take(MAX_BRIDGE_ARG)).also {

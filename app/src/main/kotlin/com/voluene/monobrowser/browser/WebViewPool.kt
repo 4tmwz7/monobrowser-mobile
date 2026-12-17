@@ -476,8 +476,8 @@ internal class WebViewPool(
         appearance.applyPageTheme(webView, pageContext, pageContext.dark, force = true)
         // Renderers of tabs that are not on screen get a lower priority (the system may reclaim them first).
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
-        webView.webViewClient = MonoWebViewClient(tab.id, adBlocker, events, ui, if (tab.isPrivate) null else monoApp.blockStats)
-        adBlocker.attach(webView) // adblock: cosmetic
+        webView.webViewClient = MonoWebViewClient(tab.id, adBlocker, events, ui, if (tab.isPrivate) null else monoApp.blockStats, tab.isPrivate)
+        adBlocker.attach(webView, tab.isPrivate) // adblock: cosmetic
         webView.webChromeClient = MonoWebChromeClient(tab.id, events, ui)
         hooks.wire(tab, webView, pageContext)
     }

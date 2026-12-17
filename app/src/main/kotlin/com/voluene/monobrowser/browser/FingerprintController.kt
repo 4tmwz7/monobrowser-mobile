@@ -19,6 +19,8 @@ internal class FingerprintController(
     private val core: TabCore,
     private val secretFile: File,
     private val identity: () -> IdentityResolver,
+    /** The per-site switches of private tabs (in memory only); they win over the saved exceptions there. */
+    private val privateOverrides: com.voluene.monobrowser.adblock.PrivateSiteOverrides,
 ) {
     private class Registration(val key: String, val handler: ScriptHandler)
 
@@ -44,9 +46,10 @@ internal class FingerprintController(
         }
 
     /** The page [url] gets noise: the feature is on, it is a web page and its site is not an exception. */
-    fun appliesTo(url: String?): Boolean {
+    fun appliesTo(url: String?, isPrivate: Boolean = false): Boolean {
         if (!enabled) return false
         val site = SiteKey.ofUrl(url) ?: return false
+        if (isPrivate) privateOverrides.fingerprintFor(site)?.let { return it }
         return site !in core.settings.fingerprintExceptions
     }
 
@@ -58,7 +61,7 @@ internal class FingerprintController(
 
     /** Brings [webView]'s script in line with the page it is about to load (or shows). */
     fun sync(webView: WebView, isPrivate: Boolean, url: String?) {
-        val want = if (appliesTo(url)) seedSite(url.orEmpty())?.let { (if (isPrivate) "p|" else "n|") + it } else null
+        val want = if (appliesTo(url, isPrivate)) seedSite(url.orEmpty())?.let { (if (isPrivate) "p|" else "n|") + it } else null
         val current = registrations[webView]
         if (current?.key == want) return
         current?.let { runCatching { it.handler.remove() } }
@@ -86,5 +89,5 @@ internal class FingerprintController(
     }
 
     /** Whether the page [url] currently has the noise on (for the site information sheet). */
-    fun isActiveFor(url: String?): Boolean = appliesTo(url)
+    fun isActiveFor(url: String?, isPrivate: Boolean = false): Boolean = appliesTo(url, isPrivate)
 }

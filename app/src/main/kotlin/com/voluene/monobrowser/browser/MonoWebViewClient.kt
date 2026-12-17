@@ -58,6 +58,8 @@ class MonoWebViewClient(
     private val ui: TabUi,
     /** Counts what the blocker stops; null for private tabs (nothing from them is persisted). */
     private val blockStats: com.voluene.monobrowser.adblock.BlockStats? = null,
+    /** A private tab has its own in-memory per-site ad blocking switches. */
+    private val isPrivate: Boolean = false,
 ) : WebViewClient() {
     /** shouldInterceptRequest runs off the main thread, where WebView.getUrl() must not be called. */
     @Volatile private var sourceUrl: String? = null
@@ -117,7 +119,7 @@ class MonoWebViewClient(
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val pageUrl = sourceUrl
-        if (request.isForMainFrame || !adBlocker.isActiveFor(pageUrl)) return null
+        if (request.isForMainFrame || !adBlocker.isActiveFor(pageUrl, isPrivate)) return null
         val url = request.url.toString()
         val type = ResourceTypes.guess(false, request.url.path, request.requestHeaders.orEmpty())
         // Already blocked/redirected in this load (a script retrying in a loop): answered again without the JNI call
@@ -159,8 +161,8 @@ class MonoWebViewClient(
     // adblock: cosmetic + scriptlets (scriptlets only once per page: at its start)
     private fun injectCosmetic(view: WebView, url: String, scriptlets: Boolean) {
         if (adBlocker.cosmeticAtDocumentStart) return
-        if (scriptlets) adBlocker.injectedScript(url)?.let { view.evaluateJavascript(CosmeticScript.wrapScriptlets(it), null) }
-        adBlocker.cosmeticCss(url)?.let { view.evaluateJavascript(CosmeticScript.inject(it), null) }
+        if (scriptlets) adBlocker.injectedScript(url, isPrivate)?.let { view.evaluateJavascript(CosmeticScript.wrapScriptlets(it), null) }
+        adBlocker.cosmeticCss(url, isPrivate)?.let { view.evaluateJavascript(CosmeticScript.inject(it), null) }
     }
 
     override fun onPageFinished(view: WebView, url: String) {
