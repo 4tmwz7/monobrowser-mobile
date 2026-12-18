@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import com.voluene.monobrowser.ui.common.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +86,13 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
         title = stringResource(R.string.history_title),
         onClose = onClose,
         actions = {
-            MonoButton(stringResource(R.string.history_clear_all), { confirmClear = true }, Modifier.padding(end = 8.dp), enabled = !entries.isNullOrEmpty())
+            val canClear = query.isNotEmpty() || !entries.isNullOrEmpty() // a search without hits still has a history
+            IconButton(onClick = { confirmClear = true }, enabled = canClear) {
+                Icon(
+                    Icons.Default.Delete, stringResource(R.string.history_clear_all),
+                    tint = scheme.onBackground.copy(alpha = if (canClear) 1f else 0.3f),
+                )
+            }
         },
     ) {
         Box(Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 40.dp).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
@@ -140,7 +147,7 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
 
 @Composable
 private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeFormatter) {
-    val scheme = MaterialTheme.colorScheme
+    val accent = com.voluene.monobrowser.ui.theme.accent
     val label = when (group.day) {
         today -> stringResource(R.string.history_today)
         today.minusDays(1) -> stringResource(R.string.history_yesterday)
@@ -148,8 +155,8 @@ private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeF
     }
     Text(
         label.uppercase(),
-        color = scheme.background, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.fillMaxWidth().background(scheme.onBackground).padding(horizontal = 16.dp, vertical = 6.dp),
+        color = accent.on, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.fillMaxWidth().background(accent.fill).padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 

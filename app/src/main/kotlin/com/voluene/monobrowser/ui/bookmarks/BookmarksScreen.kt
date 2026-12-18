@@ -49,6 +49,7 @@ import com.voluene.monobrowser.data.BookmarkData
 import com.voluene.monobrowser.data.BookmarkFolder
 import com.voluene.monobrowser.data.BookmarkOps
 import com.voluene.monobrowser.data.ImportResult
+import com.voluene.monobrowser.ui.common.AdaptiveButtonRow
 import com.voluene.monobrowser.ui.common.ConfirmDialog
 import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.MonoButton
@@ -111,8 +112,8 @@ fun BookmarksScreen(
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     ScreenScaffold(stringResource(R.string.bookmarks_title), onClose) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MonoButton(stringResource(R.string.bookmarks_new_folder), { dialog = Dialog.NewFolder }, Modifier.weight(1f))
+        AdaptiveButtonRow(Modifier.fillMaxWidth().padding(12.dp)) {
+            MonoButton(stringResource(R.string.bookmarks_new_folder), { dialog = Dialog.NewFolder })
             MonoButton(stringResource(R.string.bookmarks_import), {
                 val h = host()
                 if (h == null) return@MonoButton
@@ -126,8 +127,8 @@ fun BookmarksScreen(
                         }.onFailure { toast(context.getString(R.string.bookmarks_import_failed)) }
                     }
                 }
-            }, Modifier.weight(1f))
-            MonoButton(stringResource(R.string.bookmarks_export), { dialog = Dialog.Export }, Modifier.weight(1f), enabled = data.bookmarks.isNotEmpty())
+            })
+            MonoButton(stringResource(R.string.bookmarks_export), { dialog = Dialog.Export }, enabled = data.bookmarks.isNotEmpty())
         }
         if (effectiveFolder != null) {
             Row(

@@ -2418,6 +2418,19 @@ fun BrowserScreen(manager: TabManager) {
                 { manager.clearIdentityData(id) }, { clearIdentityTab = null },
             )
         }
+        val folderPick by manager.folderPick.collectAsState()
+        folderPick?.let { pickId ->
+            // The bookmark may have been deleted meanwhile: then there is nothing to file.
+            if (bookmarks.value.bookmarks.any { it.id == pickId }) {
+                com.voluene.monobrowser.ui.bookmarks.BookmarkFolderPickerDialog(
+                    data = bookmarks.value,
+                    lastFolder = manager.lastFolderChoice,
+                    onPick = manager::pickBookmarkFolder,
+                    onNewFolder = manager::pickNewBookmarkFolder,
+                    onDismiss = manager::closeFolderPick,
+                )
+            } else androidx.compose.runtime.SideEffect { manager.closeFolderPick() }
+        }
         Presence(aiSheet) { sheet ->
             com.voluene.monobrowser.ui.ai.AiSheetView(
                 sheet = sheet,

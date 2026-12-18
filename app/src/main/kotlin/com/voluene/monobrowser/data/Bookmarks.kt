@@ -181,6 +181,30 @@ object BookmarkOps {
     fun folderChoices(data: BookmarkData, exclude: Set<Long> = emptySet()): List<Pair<BookmarkFolder, String>> =
         data.folders.filter { it.id !in exclude }.map { it to path(data, it.id).joinToString(" / ") }.sortedBy { it.second.lowercase() }
 
+    /** [folderChoices] with [last] (the folder picked most recently, if it still exists) moved to the top. */
+    fun folderChoicesLastFirst(data: BookmarkData, last: Long?, exclude: Set<Long> = emptySet()): List<Pair<BookmarkFolder, String>> {
+        val choices = folderChoices(data, exclude)
+        val first = choices.firstOrNull { it.first.id == last } ?: return choices
+        return listOf(first) + choices.filter { it !== first }
+    }
+
+    /** Result of [addBookmarkWithId]: the new data and the id of the bookmark just added (null = nothing was added). */
+    data class Added(val data: BookmarkData, val id: Long?)
+
+    /** [addBookmark] that also says which bookmark it created, so it can be moved afterwards by id (not by URL). */
+    fun addBookmarkWithId(data: BookmarkData, url: String, title: String, folderId: Long? = null, now: Long = 0): Added {
+        val result = addBookmark(data, url, title, folderId, now)
+        return Added(result, if (result.nextId != data.nextId) data.nextId else null)
+    }
+
+    /** Creates a top-level folder [name] and moves bookmark [id] into it in one step; also returns the folder's id. */
+    fun moveToNewFolder(data: BookmarkData, id: Long, name: String): Pair<BookmarkData, Long?> {
+        // The bookmark went away meanwhile: no folder is made for nothing.
+        if (data.bookmarks.none { it.id == id }) return data to null
+        val (withFolder, folderId) = addFolder(data, name)
+        return moveBookmark(withFolder, id, folderId) to folderId
+    }
+
     /** Merges imported entries in O(N); entries with a non-http(s) URL or already present (same URL + folder) are skipped. */
     fun importInto(data: BookmarkData, entries: List<PortableBookmark>, now: Long = 0): ImportResult {
         val folders = ArrayList(data.folders)

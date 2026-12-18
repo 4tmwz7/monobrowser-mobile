@@ -2631,10 +2631,43 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val tab = tab(tabId) ?: return
         if (tab.isPrivate || !UrlUtils.isHttpUrl(tab.url)) return
         val url = errorUrls[tabId] ?: tab.url
+        var addedId: Long? = null
         bookmarkFile.update {
             if (BookmarkOps.findByUrl(it, url) != null) BookmarkOps.removeByUrl(it, url)
-            else BookmarkOps.addBookmark(it, url, tab.title, null, System.currentTimeMillis())
+            else BookmarkOps.addBookmarkWithId(it, url, tab.title, null, System.currentTimeMillis()).also { added -> addedId = added.id }.data
         }
+        // Only after adding (not removing): offer to file the new bookmark in a folder.
+        addedId?.let { id -> showMessage(str(R.string.bookmark_added), str(R.string.bookmark_choose_folder)) { _folderPick.value = id } }
+    }
+
+    private val _folderPick = MutableStateFlow<Long?>(null)
+
+    /** Id of the bookmark whose folder is being chosen (after "Added to bookmarks" -> "Folder"); null = no picker. */
+    val folderPick: StateFlow<Long?> = _folderPick.asStateFlow()
+
+    /** The folder picked last (process memory), listed first in the next picker; null = top level / none yet. */
+    private var lastBookmarkFolder: Long? = null
+
+    /** The folder to list first in the picker (see [BookmarkOps.folderChoicesLastFirst]). */
+    val lastFolderChoice: Long? get() = lastBookmarkFolder
+
+    fun closeFolderPick() { _folderPick.value = null }
+
+    /** Moves the bookmark being filed into [folderId] (null = top level) and remembers the choice. */
+    fun pickBookmarkFolder(folderId: Long?) {
+        val id = _folderPick.value ?: return
+        _folderPick.value = null
+        lastBookmarkFolder = folderId
+        bookmarkFile.update { BookmarkOps.moveBookmark(it, id, folderId) }
+    }
+
+    /** Creates a folder [name] and moves the bookmark being filed into it. */
+    fun pickNewBookmarkFolder(name: String) {
+        val id = _folderPick.value ?: return
+        _folderPick.value = null
+        var created: Long? = null
+        bookmarkFile.update { data -> BookmarkOps.moveToNewFolder(data, id, name).also { created = it.second }.first }
+        created?.let { lastBookmarkFolder = it }
     }
 
     fun editBookmarks(transform: (BookmarkData) -> BookmarkData) = bookmarkFile.update(transform)

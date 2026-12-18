@@ -156,6 +156,10 @@
     <string name="bookmarks_rename">Rename</string>
     <string name="bookmarks_move_to">Move to</string>
     <string name="bookmarks_top_level">Top level</string>
+    <string name="bookmark_added">Added to bookmarks</string>
+    <string name="bookmark_choose_folder">Folder</string>
+    <string name="bookmark_save_to_folder">Save to folder</string>
+    <string name="bookmark_new_folder_ellipsis">New folder…</string>
     <string name="bookmarks_delete_folder">Delete folder?</string>
     <string name="bookmarks_delete_folder_message">The folder \"%1$s\" and everything inside it will be deleted.</string>
     <string name="bookmarks_field_title">Title</string>
