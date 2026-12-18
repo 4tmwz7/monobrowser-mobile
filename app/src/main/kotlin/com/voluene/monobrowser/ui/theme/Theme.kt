@@ -61,16 +61,18 @@ private fun ResolvedTheme.toColorScheme() =
 
 /**
  * Applies the chosen colour theme live (see `Themes.resolve`); also tints the system bars and the window. [uiStyle]
- * picks the look of the components ([LocalUiTokens]): MATERIAL is always rounded, MONO only with [roundedCorners].
+ * picks the look of the components ([LocalUiTokens]): MATERIAL is always rounded (and blurs by [blurStrength]),
+ * MONO only with [cornerRounding] (0..100 %) above 0.
  */
 @Composable
 fun MonoTheme(
     themeId: String = Themes.DEFAULT_ID,
     mode: ThemeMode = ThemeMode.SYSTEM,
     custom: CustomTheme? = null,
-    roundedCorners: Boolean = false,
+    cornerRounding: Int = 0,
     uiStyle: UiStyle = UiStyle.MONO,
     palette: AppPalette = AppPalette.MONO,
+    blurStrength: Int = com.voluene.monobrowser.settings.AppSettings.DEFAULT_BLUR_STRENGTH,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -93,9 +95,9 @@ fun MonoTheme(
         }
     }
     val material = uiStyle == UiStyle.MATERIAL
-    val monoShapes = rememberMonoShapes(roundedCorners || material, material)
+    val monoShapes = rememberMonoShapes(cornerRounding > 0 || material, material, MonoShapes.scaleOf(cornerRounding))
     val shapes = remember(monoShapes) { materialShapes(monoShapes) }
-    val tokens = remember(uiStyle, roundedCorners) { UiTokens.create(uiStyle, roundedCorners, Build.VERSION.SDK_INT) }
+    val tokens = remember(uiStyle, cornerRounding, blurStrength) { UiTokens.create(uiStyle, cornerRounding, Build.VERSION.SDK_INT, blurStrength) }
     CompositionLocalProvider(LocalMonoShapes provides monoShapes, LocalUiTokens provides tokens, LocalAccent provides accent) {
         MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
     }

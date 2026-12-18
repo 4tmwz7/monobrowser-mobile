@@ -2,8 +2,12 @@
 <resources>
     <string name="settings_ui_style">Styl</string>
     <string name="ui_style_material">Material</string>
-    <string name="ui_style_mono">Mono</string>
+    <string name="ui_style_mono">Oryginalny</string>
     <string name="ui_style_material_hint">Zaokrąglony i miękki, ze sprężystymi animacjami, rozmyciem i cieniami.</string>
-    <string name="ui_style_mono_hint">Płaski i monochromatyczny, z ostrymi krawędziami i cienkimi liniami.</string>
+    <string name="ui_style_mono_hint">Płaski i monochromatyczny, z ostrymi krawędziami i cienkimi liniami; rogi można zaokrąglić.</string>
     <string name="menu_remove_element">Usuń element</string>
+    <string name="menu_hide_bar">Ukryj pasek</string>
+    <string name="bar_hidden_message">Pasek ukryty</string>
+    <string name="bar_show">Pokaż</string>
+    <string name="bar_show_handle">Pokaż pasek</string>
 </resources>

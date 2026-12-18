@@ -857,8 +857,12 @@
     <string name="page_menu_copied">Skopiowano</string>
     <string name="settings_theme_custom">Własny</string>
     <string name="settings_theme_custom_hint">Edytuj kolory</string>
-    <string name="settings_rounded">Zaokrąglone rogi</string>
-    <string name="settings_rounded_hint">Zaokrągla okna, panele, przyciski, pola i kafelki do rogów ekranu. Wyłączone zostawia ściśle prostokątny wygląd.</string>
+    <string name="settings_rounded">Zaokrąglenie rogów</string>
+    <string name="settings_rounded_hint">Jak bardzo zaokrąglone są okna, panele, przyciski, pola i kafelki (dopasowane do rogów ekranu). 0% zostawia ściśle prostokątny wygląd.</string>
+    <string name="settings_blur">Rozmycie</string>
+    <string name="settings_blur_hint">Jak mocno strona jest rozmyta pod bocznym paskiem kart. 0% tylko ją przyciemnia.</string>
+    <string name="settings_blur_unsupported">Rozmycie wymaga Androida 12 lub nowszego; tutaj strona jest tylko przyciemniana.</string>
+    <string name="settings_percent">%1$d%%</string>
     <string name="theme_editor_title">Motyw własny</string>
     <string name="theme_editor_hint">Pola są wypełnione kolorami wybranego motywu. Zmiana dowolnego koloru przełącza na motyw własny oparty na nim. Zmiany działają od razu. Wpisz #rrggbb albo przesuń suwaki.</string>
     <string name="theme_reset">Przywróć domyślny</string>

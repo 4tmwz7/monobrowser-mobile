@@ -89,6 +89,7 @@ internal fun menuItemLabel(id: MenuId): String = stringResource(
         MenuId.DEVICES -> R.string.menu_devices
         MenuId.EXIT -> R.string.menu_exit
         MenuId.REMOVE_ELEMENT -> R.string.menu_remove_element
+        MenuId.HIDE_BAR -> R.string.menu_hide_bar
         MenuId.SAVE_OFFLINE -> R.string.offline_save_short
     },
 )

@@ -851,8 +851,12 @@
     <string name="page_menu_copied">Copied</string>
     <string name="settings_theme_custom">Custom</string>
     <string name="settings_theme_custom_hint">Edit the colors</string>
-    <string name="settings_rounded">Rounded corners</string>
-    <string name="settings_rounded_hint">Rounds dialogs, sheets, buttons, fields and tiles to match your screen\'s corners. Off keeps the strictly rectangular look.</string>
+    <string name="settings_rounded">Corner rounding</string>
+    <string name="settings_rounded_hint">How round dialogs, sheets, buttons, fields and tiles are, following your screen\'s corners. 0% keeps the strictly rectangular look.</string>
+    <string name="settings_blur">Blur</string>
+    <string name="settings_blur_hint">How strongly the page is blurred behind the tab sidebar. 0% only dims it.</string>
+    <string name="settings_blur_unsupported">Blur needs Android 12 or newer; here the page is only dimmed.</string>
+    <string name="settings_percent">%1$d%%</string>
     <string name="theme_editor_title">Custom theme</string>
     <string name="theme_editor_hint">The fields start from the colors of the selected theme. Changing any color switches to a custom theme based on it. Changes apply immediately. Type #rrggbb or drag the sliders.</string>
     <string name="theme_reset">Reset to default</string>

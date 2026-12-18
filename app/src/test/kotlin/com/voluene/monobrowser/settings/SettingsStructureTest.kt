@@ -28,7 +28,7 @@ class SettingsStructureTest {
         fun check(category: SettingsCategory, vararg items: SettingsItem) =
             items.forEach { assertEquals(it.name, category, SettingsStructure.categoryOf(it)) }
         check(SettingsCategory.GENERAL, SettingsItem.SEARCH_ENGINE, SettingsItem.START_BACKGROUND, SettingsItem.NEWTAB_PAGE)
-        check(SettingsCategory.APPEARANCE, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.ROUNDED_CORNERS)
+        check(SettingsCategory.APPEARANCE, SettingsItem.UI_STYLE, SettingsItem.PALETTE, SettingsItem.ROUNDED_CORNERS, SettingsItem.BLUR)
         check(SettingsCategory.BAR_GESTURES, SettingsItem.BAR_LAYOUT, SettingsItem.MENU_LAYOUT, SettingsItem.GESTURES, SettingsItem.GESTURE_TIPS)
         check(SettingsCategory.ADBLOCK, SettingsItem.ADBLOCK, SettingsItem.ADBLOCK_CARD, SettingsItem.ADBLOCK_WIFI_ONLY, SettingsItem.RESET_STATS)
         check(SettingsCategory.PRIVACY, SettingsItem.PASSWORDS, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT, SettingsItem.PRIVATE_LOCK, SettingsItem.SITE_ISOLATION)

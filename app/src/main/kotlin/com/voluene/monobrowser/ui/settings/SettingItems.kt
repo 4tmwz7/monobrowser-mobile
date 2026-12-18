@@ -238,10 +238,20 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             names.uiStyles[settings.uiStyle],
             onClick = { env.showDialog("uiStyle") },
         )
-        // Rounded corners are an option of the MONO look; MATERIAL is always rounded.
-        SettingsItem.ROUNDED_CORNERS -> {
-            val mono = settings.uiStyle == UiStyle.MONO
-            SwitchRow(stringResource(R.string.settings_rounded), reasonUnless(mono, R.string.settings_needs_mono, R.string.settings_rounded_hint), settings.roundedCorners, mono) { v -> env.update { it.copy(roundedCorners = v) } }
+        // Corner rounding belongs to the ORIGINAL (MONO) look, the blur to MATERIAL: each is shown only with its style.
+        SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) {
+            PercentSliderRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.cornerRounding) { v ->
+                env.update { it.copy(cornerRounding = v) }
+            }
+        }
+        SettingsItem.BLUR -> if (settings.uiStyle == UiStyle.MATERIAL) {
+            val supported = android.os.Build.VERSION.SDK_INT >= com.voluene.monobrowser.ui.theme.UiTokens.BLUR_MIN_SDK
+            PercentSliderRow(
+                stringResource(R.string.settings_blur),
+                stringResource(if (supported) R.string.settings_blur_hint else R.string.settings_blur_unsupported),
+                settings.blurStrength,
+                enabled = supported,
+            ) { v -> env.update { it.copy(blurStrength = v) } }
         }
         SettingsItem.MODE -> {
             val colours = ColourChoice.of(settings, android.os.Build.VERSION.SDK_INT)

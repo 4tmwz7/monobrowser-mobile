@@ -141,17 +141,33 @@ class CustomThemeTest {
     }
 
     @Test fun customThemeAndRoundedCornersTravelInTheBackup() {
-        val s = AppSettings(themeId = "custom", customTheme = CustomTheme(bg = "#102030"), roundedCorners = true)
+        val s = AppSettings(themeId = "custom", customTheme = CustomTheme(bg = "#102030"), cornerRounding = 70, blurStrength = 20)
         val file = BackupFile(createdAt = 1, appVersion = "x", settings = BackupCodec.exportSettings(s))
         val read = BackupCodec.read(BackupCodec.encode(file)) as BackupRead.Ok
         assertEquals("custom", read.content.settings!!.themeId)
         assertEquals("#102030", read.content.settings!!.customTheme!!.bg)
-        assertTrue(read.content.settings!!.roundedCorners)
+        assertEquals(70, read.content.settings!!.cornerRounding)
+        assertEquals(20, read.content.settings!!.blurStrength)
     }
 
-    @Test fun roundedCornersDefaultsOffAndIsStored() {
-        assertFalse(AppSettings().roundedCorners)
-        assertFalse(SettingsCodec.decode("{}")!!.roundedCorners)
-        assertTrue(SettingsCodec.decode(SettingsCodec.encode(AppSettings(roundedCorners = true)))!!.roundedCorners)
+    @Test fun cornerRoundingDefaultsOffAndIsStored() {
+        assertEquals(0, AppSettings().cornerRounding)
+        assertEquals(0, SettingsCodec.decode("{}")!!.cornerRounding)
+        assertEquals(35, SettingsCodec.decode(SettingsCodec.encode(AppSettings(cornerRounding = 35)))!!.cornerRounding)
+        assertEquals(AppSettings.DEFAULT_BLUR_STRENGTH, SettingsCodec.decode("{}")!!.blurStrength)
+    }
+
+    @Test fun theOldRoundedCornersSwitchBecomesHalfRounding() {
+        val s = SettingsCodec.decode("""{"roundedCorners":true}""")!!
+        assertEquals(AppSettings.LEGACY_ROUNDED_CORNERS, s.cornerRounding)
+        assertFalse(s.roundedCorners)
+        // Stays put once migrated, also at 0 % chosen later.
+        assertEquals(0, SettingsCodec.decode(SettingsCodec.encode(s.copy(cornerRounding = 0)))!!.cornerRounding)
+    }
+
+    @Test fun amountsAreClamped() {
+        val s = SettingsCodec.decode("""{"cornerRounding":250,"blurStrength":-4}""")!!
+        assertEquals(100, s.cornerRounding)
+        assertEquals(0, s.blurStrength)
     }
 }

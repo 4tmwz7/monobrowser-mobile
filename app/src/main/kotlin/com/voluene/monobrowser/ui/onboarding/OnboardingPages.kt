@@ -98,7 +98,7 @@ internal fun LookPage(settings: AppSettings, onChange: Change) {
         for (style in listOf(UiStyle.MATERIAL, UiStyle.MONO)) {
             val material = style == UiStyle.MATERIAL
             SelectCard(settings.uiStyle == style, { onChange { OnboardingLogic.withLook(it, style, Build.VERSION.SDK_INT) } }, Modifier.weight(1f)) {
-                BrowserMiniature(MiniSpec(material, settings.roundedCorners && !material, atTop, floating, nav, !settings.swipeOpensTabs), Modifier.fillMaxWidth())
+                BrowserMiniature(MiniSpec(material, settings.cornerRounding > 0 && !material, atTop, floating, nav, !settings.swipeOpensTabs), Modifier.fillMaxWidth())
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioMark(settings.uiStyle == style)
                     Text(

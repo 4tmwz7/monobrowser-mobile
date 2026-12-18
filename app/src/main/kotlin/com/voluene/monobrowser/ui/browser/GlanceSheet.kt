@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.browser.Tab
+import com.voluene.monobrowser.ui.common.AdaptiveButtonRow
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.Scrim
 import com.voluene.monobrowser.util.UrlUtils
@@ -77,10 +77,11 @@ fun GlanceSheet(
                         color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MonoButton(stringResource(R.string.glance_open_tab), onOpenInTab, Modifier.weight(1.2f), inverted = true)
-                    MonoButton(stringResource(R.string.glance_open_background), onOpenInBackground, Modifier.weight(1f))
-                    MonoButton(stringResource(R.string.action_close), onClose, Modifier.weight(0.8f))
+                // One row while every label fits on one line; large fonts / display sizes stack them (never a word cut in two).
+                AdaptiveButtonRow(Modifier.fillMaxWidth()) {
+                    MonoButton(stringResource(R.string.glance_open_tab), onOpenInTab, inverted = true)
+                    MonoButton(stringResource(R.string.glance_open_background), onOpenInBackground)
+                    MonoButton(stringResource(R.string.action_close), onClose)
                 }
             }
             // Load progress: a hard-edged line instead of a spinner.

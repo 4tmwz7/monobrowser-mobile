@@ -43,7 +43,8 @@ private data class ThemeInput(
     val themeId: String,
     val themeMode: com.voluene.monobrowser.settings.ThemeMode,
     val customTheme: com.voluene.monobrowser.settings.CustomTheme?,
-    val roundedCorners: Boolean,
+    val cornerRounding: Int,
+    val blurStrength: Int,
     val uiStyle: com.voluene.monobrowser.settings.UiStyle,
     val appPalette: com.voluene.monobrowser.settings.AppPalette,
 )
@@ -282,16 +283,16 @@ class MainActivity : ComponentActivity(), ActivityHost {
         setContent {
             val themeFlow = remember(tabManager) {
                 tabManager.settings.map {
-                    ThemeInput(it.themeId, it.themeMode, it.customTheme, it.roundedCorners, it.uiStyle, it.appPalette)
+                    ThemeInput(it.themeId, it.themeMode, it.customTheme, it.cornerRounding, it.blurStrength, it.uiStyle, it.appPalette)
                 }.distinctUntilChanged()
             }
             val initialTheme = remember(tabManager) {
                 val s = tabManager.settings.value
-                ThemeInput(s.themeId, s.themeMode, s.customTheme, s.roundedCorners, s.uiStyle, s.appPalette)
+                ThemeInput(s.themeId, s.themeMode, s.customTheme, s.cornerRounding, s.blurStrength, s.uiStyle, s.appPalette)
             }
             val theme by themeFlow.collectAsState(initial = initialTheme)
             MonoTheme(
-                theme.themeId, theme.themeMode, theme.customTheme, theme.roundedCorners, theme.uiStyle, theme.appPalette,
+                theme.themeId, theme.themeMode, theme.customTheme, theme.cornerRounding, theme.uiStyle, theme.appPalette, theme.blurStrength,
             ) { BrowserScreen(tabManager) }
         }
         whenFirstFrameDrawn(::onFirstFrame)

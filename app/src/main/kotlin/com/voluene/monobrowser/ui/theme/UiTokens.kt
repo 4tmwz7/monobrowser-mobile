@@ -71,12 +71,12 @@ class UiMotion(
 
 /**
  * Everything a component needs to know to look like the chosen [UiStyle]. Provided by `MonoTheme` as [LocalUiTokens];
- * MONO is the original look (nothing rounded unless the "Rounded corners" option is on, no shadows, hairlines everywhere).
+ * MONO is the original look (nothing rounded unless "Corner rounding" is above 0, no shadows, hairlines everywhere).
  */
 @Immutable
 class UiTokens(
     val style: UiStyle,
-    /** Surfaces have rounded corners (MATERIAL always; MONO only with the "Rounded corners" option). */
+    /** Surfaces have rounded corners (MATERIAL always; MONO only with "Corner rounding" above 0). */
     val rounded: Boolean,
     /** The page behind a sidebar / menu / sheet is blurred (MATERIAL on Android 12+; elsewhere the scrim alone dims it). */
     val blur: Boolean,
@@ -107,18 +107,28 @@ class UiTokens(
         const val BLUR_MIN_SDK = Build.VERSION_CODES.S
 
         /** The original look, rectangular. */
-        val Mono = create(UiStyle.MONO, roundedCorners = false, sdkInt = 0)
+        val Mono = create(UiStyle.MONO, cornerRounding = 0, sdkInt = 0)
 
-        /** Pure: the tokens of [style]; [roundedCorners] is the MONO option, [sdkInt] decides about blur. */
-        fun create(style: UiStyle, roundedCorners: Boolean, sdkInt: Int): UiTokens = when (style) {
+        /** Blur radius at 100 % "Blur" (the default 50 % gives the 20 dp the style always had). */
+        val MAX_BLUR = 40.dp
+
+        /**
+         * Pure: the tokens of [style]; [cornerRounding] (0..100 %) is the MONO option, [blurStrength] (0..100 %) the
+         * MATERIAL one; [sdkInt] decides whether blur is possible at all.
+         */
+        fun create(
+            style: UiStyle, cornerRounding: Int, sdkInt: Int,
+            blurStrength: Int = com.voluene.monobrowser.settings.AppSettings.DEFAULT_BLUR_STRENGTH,
+        ): UiTokens = when (style) {
             UiStyle.MONO -> UiTokens(
-                style = style, rounded = roundedCorners, blur = false, blurRadius = 0.dp, scrimAlpha = 0.55f,
+                style = style, rounded = cornerRounding > 0, blur = false, blurRadius = 0.dp, scrimAlpha = 0.55f,
                 elevation = 0.dp, dividers = true, motion = UiMotion.Mono,
             )
             UiStyle.MATERIAL -> {
-                val blur = sdkInt >= BLUR_MIN_SDK
+                val strength = blurStrength.coerceIn(0, 100)
+                val blur = sdkInt >= BLUR_MIN_SDK && strength > 0
                 UiTokens(
-                    style = style, rounded = true, blur = blur, blurRadius = if (blur) 20.dp else 0.dp,
+                    style = style, rounded = true, blur = blur, blurRadius = if (blur) MAX_BLUR * (strength / 100f) else 0.dp,
                     // Without blur the veil alone has to separate the modal from the page.
                     scrimAlpha = if (blur) 0.32f else 0.5f,
                     elevation = 8.dp, dividers = false, motion = UiMotion.Material,

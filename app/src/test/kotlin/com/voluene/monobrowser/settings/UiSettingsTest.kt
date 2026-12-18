@@ -11,7 +11,7 @@ class UiSettingsTest {
         assertEquals(UiStyle.MONO, s.uiStyle)
         assertEquals(BarStyle.AUTO, s.barStyle)
         assertEquals(emptyMap<String, MenuTileSize>(), s.menuTileSizes)
-        assertTrue(s.roundedCorners)
+        assertEquals(AppSettings.LEGACY_ROUNDED_CORNERS, s.cornerRounding)
         assertEquals(UiStyle.MONO, AppSettings().uiStyle)
         assertEquals(BarStyle.AUTO, AppSettings().barStyle)
     }
@@ -58,7 +58,11 @@ class UiSettingsTest {
     }
 
     @Test fun removeElementIsLastAndAnOldStoredOrderAppendsIt() {
-        assertEquals(MenuId.SAVE_OFFLINE, MenuId.entries.last())
+        assertEquals(MenuId.HIDE_BAR, MenuId.entries.last())
+        // A stored order from before "Hide bar" gets it appended (folded behind "More"), nothing else moves.
+        val beforeHideBar = MenuId.entries.filter { it != MenuId.HIDE_BAR }.map { it.name }
+        assertEquals(MenuId.HIDE_BAR, MenuLayout.order(listOf(MenuId.SHARE.name) + beforeHideBar.filter { it != MenuId.SHARE.name }).last())
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(beforeHideBar))
         val old = MenuLayout.order(MenuId.entries.filter { it != MenuId.REMOVE_ELEMENT }.map { it.name })
         assertEquals(MenuId.REMOVE_ELEMENT, old.last())
         assertEquals(MenuId.entries.size, old.size)

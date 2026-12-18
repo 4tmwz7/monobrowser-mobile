@@ -404,7 +404,10 @@ internal fun ColoursRow(settings: AppSettings, onSelect: (AppPalette) -> Unit, o
 }
 
 @Composable
-internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+internal fun SettingRow(
+    title: String, subtitle: String? = null, enabled: Boolean = true, onClick: (() -> Unit)? = null,
+    below: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+) {
     val query = LocalSettingsQuery.current
     val words = LocalSettingsQueryWords.current
     val category = LocalSettingsCategoryLabel.current
@@ -435,12 +438,40 @@ internal fun SettingRow(title: String, subtitle: String? = null, enabled: Boolea
             trailing()
         }
     }
+    // A control under the row (a slider), above its hairline; not in search results, which only lead to the row.
+    if (below != null && openResult == null) below()
     HairLine()
 }
 
 @Composable
 internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
     SettingRow(title, subtitle, enabled, onClick = { onChange(!checked) }) { MonoSwitch(checked, onChange, enabled = enabled) }
+
+/**
+ * A row with a 0..100 % slider under it; the value is stored once the finger lets go ([onChange]). In search results
+ * only the row is listed (it leads to its page, where the slider is); [SettingRow] filters it like any row.
+ */
+@Composable
+internal fun PercentSliderRow(title: String, subtitle: String?, value: Int, enabled: Boolean = true, onChange: (Int) -> Unit) {
+    var live by remember(value) { mutableStateOf(value) }
+    val searching = LocalSettingsQuery.current.isNotBlank()
+    SettingRow(
+        title, subtitle,
+        below = if (searching) null else {
+            {
+                com.voluene.monobrowser.ui.common.MonoSlider(
+                    live, { live = it }, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp), enabled = enabled,
+                    onChangeFinished = { if (live != value) onChange(live) },
+                )
+            }
+        },
+    ) {
+        Text(
+            stringResource(R.string.settings_percent, live), color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 15.sp, fontWeight = FontWeight.Medium,
+        )
+    }
+}
 
 @Composable
 internal fun SubPage(title: String, onBack: () -> Unit, showClose: Boolean = true, scroll: ScrollState = rememberScrollState(), content: @Composable () -> Unit) {

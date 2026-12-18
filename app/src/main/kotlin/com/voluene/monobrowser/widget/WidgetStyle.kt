@@ -5,7 +5,7 @@ import com.voluene.monobrowser.settings.UiStyle
 
 /**
  * Looks of the widgets: MATERIAL (rounded, Material You colours on Android 12+) or MONO (square, black and white, thin
- * borders; rounded with `roundedCorners`) from `settings.uiStyle`. The style only picks the layout: all colours and
+ * borders; rounded with "Corner rounding" above 0) from `settings.uiStyle`. The style only picks the layout: all colours and
  * backgrounds are theme attributes in the XML (`values/widget_themes.xml`), which the launcher resolves itself, so
  * light / dark (and the wallpaper colours) follow the system without this app running. Code must not set colours.
  */

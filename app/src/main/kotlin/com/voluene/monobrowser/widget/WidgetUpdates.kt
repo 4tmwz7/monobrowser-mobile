@@ -80,7 +80,7 @@ object WidgetUpdates {
         synchronized(locks.getValue(kind)) {
             val manager = AppWidgetManager.getInstance(context)
             val settings = latestSettings ?: WidgetData.settings(context)
-            val style = WidgetStyle(settings.uiStyle, settings.roundedCorners)
+            val style = WidgetStyle(settings.uiStyle, settings.cornerRounding > 0)
             val views = WidgetRenderer.of(kind).prepare(context, style, settings)
             for (id in ids) {
                 runCatching { manager.updateAppWidget(id, sized(manager.getAppWidgetOptions(id), views)) }
@@ -133,7 +133,7 @@ object WidgetUpdates {
         // A note file is written about half a second after the last keystroke.
         appScope.launch { notes.drop(1).debounce(900).collect { refresh(app, WidgetKind.NOTE) } }
         appScope.launch {
-            settings.onEach { latestSettings = it }.map { it.uiStyle to it.roundedCorners }.distinctUntilChanged().drop(1)
+            settings.onEach { latestSettings = it }.map { it.uiStyle to (it.cornerRounding > 0) }.distinctUntilChanged().drop(1)
                 .collect { refresh(app) }
         }
         appScope.launch {

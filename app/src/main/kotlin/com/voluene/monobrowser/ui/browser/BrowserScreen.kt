@@ -214,6 +214,7 @@ fun BrowserScreen(manager: TabManager) {
     val dialogs = manager.dialogs.collectAsState()
     val find by manager.find.collectAsState()
     val barHidden by manager.barHidden.collectAsState()
+    val barHiddenByUser by manager.barHiddenByUser.collectAsState()
     val settings by manager.settings.collectAsState()
     val bookmarks = manager.bookmarks.collectAsState()
     val exceptionHosts = manager.adBlocker.exceptions.hostsFlow.collectAsState()
@@ -646,6 +647,8 @@ fun BrowserScreen(manager: TabManager) {
             ) { manager.toggleSplit() } else null,
             MenuId.SWAP_PANES to if (splitActive) MenuTile(R.string.split_swap, MenuIcons.Swap) { manager.swapSplit() } else null,
             MenuId.DEVICES to MenuTile(R.string.menu_devices, MenuIcons.Desktop) { devicesMenu = true },
+            // Not with a split's docked bars (one per pane, always shown); a start page always shows its bar.
+            MenuId.HIDE_BAR to if (!splitActive) MenuTile(R.string.menu_hide_bar, MenuIcons.HideBar, enabled = isWeb) { manager.hideBarTemporarily() } else null,
             MenuId.REMOVE_ELEMENT to MenuTile(R.string.menu_remove_element, MenuIcons.RemoveElement, enabled = isWeb && !tab.isPrivate && manager.elementPickerSupported) { manager.startElementPicker(tab.id) },
             MenuId.EXIT to MenuTile(R.string.menu_exit, MenuIcons.Exit) { manager.host?.exitApp() },
             // Print / PDF: "/drukuj" or "/print" in the address bar.
@@ -695,6 +698,11 @@ fun BrowserScreen(manager: TabManager) {
             add(PaletteAction(PaletteActionId.ADD_PAGE_TO_NOTE, stringResource(R.string.notes_add_page), "dodaj strone do notatki add page to note"))
         }
         if (isWeb) add(PaletteAction(PaletteActionId.FIND, stringResource(R.string.menu_find), "szukaj na stronie find search page ctrl f"))
+        if (isWeb && !splitActive) {
+            val keywords = "pasek adresu ukryj schowaj pokaz pelny ekran address bar toolbar hide show full screen"
+            if (barHiddenByUser) add(PaletteAction(PaletteActionId.SHOW_BAR, stringResource(R.string.bar_show_handle), keywords))
+            else add(PaletteAction(PaletteActionId.HIDE_BAR, stringResource(R.string.menu_hide_bar), keywords))
+        }
         if (isWeb) {
             add(PaletteAction(PaletteActionId.READER, stringResource(R.string.menu_reader), "czytnik tryb czytania reader view article artykul"))
             add(PaletteAction(
@@ -788,6 +796,8 @@ fun BrowserScreen(manager: TabManager) {
             PaletteActionId.FORWARD -> manager.goForward(tab.id)
             PaletteActionId.REOPEN_CLOSED -> manager.reopenClosedTab()
             PaletteActionId.FIND -> manager.openFind()
+            PaletteActionId.HIDE_BAR -> manager.hideBarTemporarily()
+            PaletteActionId.SHOW_BAR -> manager.showBar()
             PaletteActionId.BOOKMARK_PAGE -> manager.toggleBookmark(tab.id)
             PaletteActionId.SHARE -> shareLink()
             PaletteActionId.TOGGLE_ADBLOCK_SITE -> manager.toggleAdblockForSite(tab.id)
@@ -1356,7 +1366,8 @@ fun BrowserScreen(manager: TabManager) {
     // The page reaches under the status bar: with the bar at the bottom (picture) or when there is no bar at all.
     val pictureUnderStatusBar = showStart && !toolbarTop && !tab.isPrivate && startBackgroundImage != null && !pip && !splitActive
     val startUnderStatusBar = pictureUnderStatusBar || startOwnsBar
-    val barVisible = !barHidden || overlay != Overlay.None || showStart || settings.alwaysShowBar
+    // Hidden from the menu ("Hide bar"): "Always show the bar" gives way until the user brings it back.
+    val barVisible = !barHidden || overlay != Overlay.None || showStart || (settings.alwaysShowBar && !barHiddenByUser)
     // The same for the tab the "new tab" swipe is about to open (a blank, normal one): its sheet must look like it.
     val newStartOwnsBar = startFits && webViewProblem == null && !pip && !splitActive
     val newPictureUnderStatusBar = !toolbarTop && startBackgroundImage != null && !pip && !splitActive
@@ -1810,11 +1821,22 @@ fun BrowserScreen(manager: TabManager) {
                         message.takeIf { !pip }, onDismiss = manager::dismissMessage, fromTop = toolbarTop,
                         modifier = Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter)
                             .then(if (toolbarTop) Modifier else if (floatingBar) clearBottom else Modifier.imePadding())
+                            // A docked bottom bar slid away leaves the page down to the screen's edge: clear the navigation bar.
+                            .then(if (!toolbarTop && !floatingBar && !barVisible) Modifier.navigationBarsPadding() else Modifier)
                             .then(if (floatingBar) Modifier.edgeReserve(top = toolbarTop) { barReserve.value } else Modifier)
                             // Top-aligned message with the start page under the status bar (no bar's strip above it).
                             .then(if (toolbarTop && startOwnsBar) Modifier.statusBarsPadding() else Modifier).padding(8.dp).widthIn(max = 520.dp),
                     )
                 }
+                // The way back to a bar hidden from the menu, at the edge the bar lives on.
+                BarHandle(
+                    visible = barHiddenByUser && !barVisible && !pip && !showStart && message == null, // the message (with its Show) takes the edge
+                    fromTop = toolbarTop,
+                    onShow = manager::showBar,
+                    // With the bar gone the page reaches the screen's bottom edge: the handle stays above the navigation bar.
+                    modifier = Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter)
+                        .then(if (toolbarTop) Modifier else if (floatingBar) clearBottom else Modifier.navigationBarsPadding().imePadding()),
+                )
                 val findState = find
                 if (findState != null) {
                     FindBar(

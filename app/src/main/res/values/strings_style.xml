@@ -2,8 +2,12 @@
 <resources>
     <string name="settings_ui_style">Style</string>
     <string name="ui_style_material">Material</string>
-    <string name="ui_style_mono">Mono</string>
+    <string name="ui_style_mono">Original</string>
     <string name="ui_style_material_hint">Rounded and soft, with springy motion, blur and shadows.</string>
-    <string name="ui_style_mono_hint">Flat and monochrome, with hard edges and thin lines.</string>
+    <string name="ui_style_mono_hint">Flat and monochrome, with hard edges and thin lines; corners can be rounded.</string>
     <string name="menu_remove_element">Remove element</string>
+    <string name="menu_hide_bar">Hide bar</string>
+    <string name="bar_hidden_message">Bar hidden</string>
+    <string name="bar_show">Show</string>
+    <string name="bar_show_handle">Show the bar</string>
 </resources>

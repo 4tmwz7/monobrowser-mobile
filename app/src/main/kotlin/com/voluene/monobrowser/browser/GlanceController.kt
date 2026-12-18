@@ -21,9 +21,6 @@ internal interface GlanceHost {
 
     /** The Glance is closing (not promoted into a tab): stop any read-aloud tied to it. */
     fun onGlanceClosing(id: Long)
-
-    /** The Glance became a tab: it gets the page's right-click bridge like any tab. */
-    fun installMenuBridge(tabId: Long, webView: MonoWebView)
 }
 
 /**
@@ -97,9 +94,7 @@ internal class GlanceController(
         core.glance.value = null
         pool.lastUsed[glance.id] = SystemClock.elapsedRealtime()
         core.tabs.update { it + glance }
-        // The Glance's WebView had no right-click bridge (the preview keeps the native hit test); as a tab it gets one,
-        // which reaches the pages loaded from now on (a document already shown keeps the native fallback until then).
-        (core.webViews[glance.id] as? MonoWebView)?.let { host.installMenuBridge(glance.id, it) }
+        // The right-click bridge is already there (installed with the WebView, see TabManager.wireWebView).
         historyRecorder.onGlanceAdopted(glance)
         return glance
     }

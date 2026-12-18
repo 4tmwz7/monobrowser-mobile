@@ -22,6 +22,8 @@ enum class PaletteActionId {
     OPEN_COST,
     /** Devices (handoff, live sharing); [PaletteAction.arg] = device id where one is named (see handoff/HandoffCapture.kt). */
     DEVICES_SEND, DEVICES_CONTINUE, DEVICES_SHARE, DEVICES_PAIR, DEVICES_STOP, DEVICES_SETTINGS,
+    /** Hides the address bar for a while / brings it back. */
+    HIDE_BAR, SHOW_BAR,
 }
 
 /** A command; [keywords] are extra search words (both languages, no diacritics needed), never shown. */

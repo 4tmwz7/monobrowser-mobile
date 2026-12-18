@@ -67,10 +67,11 @@ object CornerMath {
 /**
  * The corner tokens in effect: use them instead of `RectangleShape` for surfaces the user may want rounded.
  * [material] (the MATERIAL style) = clearly rounded corners of fixed size ([MATERIAL_SMALL_DP] / [MATERIAL_MEDIUM_DP] /
- * [MATERIAL_CONTAINER_DP]), not derived from the screen's corners.
+ * [MATERIAL_CONTAINER_DP]), not derived from the screen's corners. Otherwise the radii follow the screen's corners
+ * ([CornerMath]) times [scale] (the "Corner rounding" amount: 1 = 50 %, 2 = 100 %).
  */
 @Immutable
-class MonoShapes(val rounded: Boolean, val screenRadiusDp: Float? = null, val material: Boolean = false) {
+class MonoShapes(val rounded: Boolean, val screenRadiusDp: Float? = null, val material: Boolean = false, val scale: Float = 1f) {
     fun radius(size: ShapeSize): Dp = when {
         !rounded -> 0.dp
         material -> when (size) {
@@ -78,7 +79,7 @@ class MonoShapes(val rounded: Boolean, val screenRadiusDp: Float? = null, val ma
             ShapeSize.Medium -> MATERIAL_MEDIUM_DP.dp
             ShapeSize.Container -> MATERIAL_CONTAINER_DP.dp
         }
-        else -> CornerMath.dp(size, screenRadiusDp).dp
+        else -> (CornerMath.dp(size, screenRadiusDp) * scale).dp
     }
 
     fun shape(size: ShapeSize): Shape = if (rounded) RoundedCornerShape(radius(size)) else RectangleShape
@@ -88,14 +89,18 @@ class MonoShapes(val rounded: Boolean, val screenRadiusDp: Float? = null, val ma
     val container: Shape get() = shape(ShapeSize.Container)
 
     override fun equals(other: Any?) =
-        other is MonoShapes && other.rounded == rounded && other.screenRadiusDp == screenRadiusDp && other.material == material
-    override fun hashCode() = 31 * (31 * rounded.hashCode() + (screenRadiusDp?.hashCode() ?: 0)) + material.hashCode()
+        other is MonoShapes && other.rounded == rounded && other.screenRadiusDp == screenRadiusDp && other.material == material &&
+            other.scale == scale
+    override fun hashCode() = 31 * (31 * (31 * rounded.hashCode() + (screenRadiusDp?.hashCode() ?: 0)) + material.hashCode()) + scale.hashCode()
 
     companion object {
         const val MATERIAL_SMALL_DP = 12f
         const val MATERIAL_MEDIUM_DP = 20f
         const val MATERIAL_CONTAINER_DP = 28f
         val Square = MonoShapes(rounded = false)
+
+        /** The radius scale of a "Corner rounding" amount (0..100 %): 50 % = the screen-matched radii, 100 % = twice those. */
+        fun scaleOf(cornerRounding: Int): Float = cornerRounding.coerceIn(0, 100) / 50f
     }
 }
 
@@ -112,7 +117,7 @@ object MonoShape {
 
 /** Provides [MonoShapes] for the setting; the screen corner radius is read from the window and follows it live. */
 @Composable
-internal fun rememberMonoShapes(rounded: Boolean, material: Boolean = false): MonoShapes {
+internal fun rememberMonoShapes(rounded: Boolean, material: Boolean = false, scale: Float = 1f): MonoShapes {
     val view = LocalView.current
     val density = LocalDensity.current.density
     var screenDp by remember { mutableStateOf<Float?>(null) }
@@ -128,5 +133,5 @@ internal fun rememberMonoShapes(rounded: Boolean, material: Boolean = false): Mo
             onDispose { view.removeOnLayoutChangeListener(listener) }
         }
     }
-    return remember(rounded, screenDp, material) { MonoShapes(rounded, if (rounded) screenDp else null, material) }
+    return remember(rounded, screenDp, material, scale) { MonoShapes(rounded, if (rounded) screenDp else null, material, scale) }
 }

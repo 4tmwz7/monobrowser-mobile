@@ -16,10 +16,10 @@ class MenuLayoutTest {
     @Test fun collapsedPartHoldsTheHubsAndTopPageActions() {
         val head = MenuLayout.DEFAULT_ORDER.filter { it != MenuId.PICTURE_IN_PICTURE }.take(7)
         assertEquals(
-            listOf(MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS, MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.SHARE),
+            listOf(MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS, MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.HIDE_BAR),
             head,
         )
-        // While a video plays, the video tile takes the 7th slot and Share folds behind "More".
+        // While a video plays, the video tile takes the 7th slot and "Hide bar" folds behind "More" (Share always does).
         assertEquals(MenuId.PICTURE_IN_PICTURE, MenuLayout.DEFAULT_ORDER[6])
     }
 
@@ -27,7 +27,7 @@ class MenuLayoutTest {
         val legacy = MenuId.entries.map { it.name }
         assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy))
         // An older version's stored default that lacks later entries is still "the default".
-        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy.filter { it != MenuId.SAVE_OFFLINE.name && it != MenuId.REMOVE_ELEMENT.name && it != MenuId.EXIT.name }))
+        assertEquals(emptyList<String>(), MenuLayout.sanitizeOrder(legacy.filter { it != MenuId.SAVE_OFFLINE.name && it != MenuId.REMOVE_ELEMENT.name && it != MenuId.EXIT.name && it != MenuId.HIDE_BAR.name }))
         // A real reordering is kept.
         val custom = listOf(MenuId.SHARE.name) + legacy.filter { it != MenuId.SHARE.name }
         assertEquals(custom, MenuLayout.sanitizeOrder(custom))

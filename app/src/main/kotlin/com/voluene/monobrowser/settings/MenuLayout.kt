@@ -48,7 +48,9 @@ enum class MenuId {
      */
     REMOVE_ELEMENT,
     /** Keeps the page for offline use: a web archive on its reading list entry. */
-    SAVE_OFFLINE;
+    SAVE_OFFLINE,
+    /** Hides the address bar for a while (it covers something on the page); a handle at the edge brings it back. */
+    HIDE_BAR;
 
     /** Settings cannot be hidden (it is the way back to this configuration). */
     val mandatory: Boolean get() = this == SETTINGS
@@ -63,11 +65,12 @@ object MenuLayout {
      * The default order (4 columns). The first seven visible tiles are shown before "More" (two rows):
      * row 1 the always-available hubs, row 2 the most used page actions. New tab / private tab are folded: the bar's
      * swipe-up and the tab sidebar already open them. Settings stays among the first seven (code pins it anyway);
-     * the video tile (PICTURE_IN_PICTURE, only while a video plays) takes Share's slot and Share folds behind "More".
+     * the 7th slot is "Hide bar" (a page's own bar or banner covering something is common enough to be one tap away), and
+     * while a video plays the video tile (PICTURE_IN_PICTURE) takes it. Share folds behind "More".
      */
     val DEFAULT_ORDER: List<MenuId> = listOf(
         MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS,
-        MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.PICTURE_IN_PICTURE, MenuId.SHARE,
+        MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.PICTURE_IN_PICTURE, MenuId.HIDE_BAR, MenuId.SHARE,
         MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER, MenuId.SAVE_OFFLINE,
         MenuId.READ_ALOUD, MenuId.AI_SUMMARIZE, MenuId.PAGE_THEME, MenuId.DESKTOP_SITE,
         MenuId.NOTES, MenuId.NOTE_ADD, MenuId.HIGHLIGHTS, MenuId.DEVICES,

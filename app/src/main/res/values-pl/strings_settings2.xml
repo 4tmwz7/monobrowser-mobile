@@ -25,7 +25,6 @@
     <string name="settings_needs_start_page">Dostępne, gdy nowa karta to strona startowa MonoBrowser</string>
     <string name="settings_needs_start_bookmarks">Najpierw włącz zakładki na stronie startowej</string>
     <string name="settings_needs_favicons">Najpierw włącz ikony witryn</string>
-    <string name="settings_needs_mono">Tylko w stylu Mono; Material jest zawsze zaokrąglony</string>
     <string name="settings_needs_measure">Najpierw włącz „Mierz koszt stron”</string>
     <string name="settings_needs_isolation">Najpierw włącz izolację witryn</string>
     <string name="settings_needs_fingerprint">Najpierw włącz losowanie odcisku przeglądarki</string>

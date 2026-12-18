@@ -245,7 +245,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val webView = webViews[tabId] ?: return
         val tab = tab(tabId) ?: return
         val dark = appearance.isPageDark(tab.isPrivate, errorUrls[tabId] ?: tab.url)
-        val darkening = dark && settingsFile.value.darkenPages && WebViewSupport.has(WebViewFeature.ALGORITHMIC_DARKENING)
+        val darkening = pageDarkened(tabId)
         val canvas = if (dark) PageAppearance.PAGE_BACKGROUND_DARK else PageAppearance.PAGE_BACKGROUND_LIGHT
         runCatching {
             webView.evaluateJavascript(PageColor.STRIP_SCRIPT) { raw ->
@@ -554,15 +554,36 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val _barHidden = MutableStateFlow(false)
     val barHidden: StateFlow<Boolean> = _barHidden.asStateFlow()
 
+    /**
+     * The user hid the bar from the menu ("Hide bar", when it covers something on the page): scrolling does not bring it
+     * back and "Always show the bar" gives way. It comes back with the handle at the screen's edge, the message's
+     * "Show", or by itself with the next page or another tab ([showBar]).
+     */
+    private val _barHiddenByUser = MutableStateFlow(false)
+    val barHiddenByUser: StateFlow<Boolean> = _barHiddenByUser.asStateFlow()
+
     private val _pageBackdrop = MutableStateFlow<Int?>(null)
     /** Background colour (ARGB) of the active page, read when the address bar hides; null = unknown (see [PageColor]). */
     val pageBackdrop: StateFlow<Int?> = _pageBackdrop.asStateFlow()
 
     private fun sampleBackdrop(tabId: Long) {
         val webView = webViews[tabId] ?: return
+        val darkening = pageDarkened(tabId)
         runCatching {
-            webView.evaluateJavascript(PageColor.SCRIPT) { raw -> if (_barHidden.value && tabId == _activeTabId.value) _pageBackdrop.value = PageColor.parse(raw) }
+            webView.evaluateJavascript(PageColor.SCRIPT) { raw ->
+                if (!_barHidden.value || tabId != _activeTabId.value) return@evaluateJavascript
+                // A darkened page reports its light CSS colour, but is drawn dark: the strip (and the status bar's icons
+                // over it) must follow what is on the screen, not the stylesheet.
+                _pageBackdrop.value = PageColor.parse(raw)?.let { if (darkening) PageColor.darkened(it) else it }
+            }
         }
+    }
+
+    /** The WebView redraws [tabId]'s page dark (algorithmic darkening), so the page's own CSS colours are not what shows. */
+    private fun pageDarkened(tabId: Long): Boolean {
+        val tab = tab(tabId) ?: return false
+        return appearance.isPageDark(tab.isPrivate, errorUrls[tabId] ?: tab.url) && settingsFile.value.darkenPages &&
+            WebViewSupport.has(WebViewFeature.ALGORITHMIC_DARKENING)
     }
 
     /** Asks the UI to open the command palette (a blank new tab was opened or reused). */
@@ -675,7 +696,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             override fun forgetBlocked(id: Long) { pendingBlocked.remove(id); _blocked.update { it - id }; identity.forgetTab(id) }
             override fun onPrivateSessionEnded() = privateSessionEnded()
             override fun onGlanceClosing(id: Long) = reading.onTabClosing(id)
-            override fun installMenuBridge(tabId: Long, webView: MonoWebView) = pageMenus.installBridge(tabId, webView)
         },
     )
 
@@ -1618,8 +1638,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.acceptsDrops = { privateSession.pageAcceptsDrop(tab.id) }
         // The picker's document-start script goes in before the page menu's: its listeners are the first on the page.
         elementPicker.wire(tab, webView)
-        // The page's real context menu (links, pictures, text, the page); the Glance preview keeps the native hit test.
-        if (_glance.value?.id != tab.id) pageMenus.installBridge(tab.id, webView)
+        // The page's real context menu (links, pictures, text, the page). The Glance gets it here too, before its first load:
+        // adding a message listener / document-start script to a WebView that already shows a page (as adopting the Glance
+        // into a tab used to) crashes the WebView natively on some devices (SIGSEGV in libwebviewchromium). While the Glance
+        // is a preview its reports are ignored (not a visible tab), so it behaves as before.
+        pageMenus.installBridge(tab.id, webView)
         webView.onMiddleClick = { if (!webView.pickerLocked) pageMenus.handleMouseLink(tab.id, webView, background = true) }
         // A touch or click in a pane of a split focuses it (the active tab is always the focused pane's).
         webView.onTouchDown = { if (tab.id != _activeTabId.value && tab.id in visibleTabIds) activate(tab.id) }
@@ -2093,7 +2116,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Looks at the active page again (it loaded, another tab came up): a page too short to scroll never reports a scroll. */
     fun refreshPageReserve() {
-        if (!floatingBar) return
+        if (!floatingBar || _barHiddenByUser.value) return
         val webView = webViews[_activeTabId.value] ?: return
         if (updatePageReserve(webView, pageDensity(webView))) {
             showBar()
@@ -2109,10 +2132,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (dy != 0) pool.markStateDirty(tabId)
         if (tabId != _activeTabId.value) return
         val floating = floatingBar
-        if (!floating && settingsFile.value.alwaysShowBar) return // always shown: no scroll work at all
+        if (!floating && settingsFile.value.alwaysShowBar && !_barHiddenByUser.value) return // always shown: no scroll work at all
         val webView = webViews[tabId]
         val density = pageDensity(webView)
+        // The reserve keeps following the page while the bar is hidden on purpose, so it is right when the bar comes back.
         val reserved = floating && updatePageReserve(webView, density)
+        if (_barHiddenByUser.value) return // hidden on purpose: scrolling does not bring it back
         if (settingsFile.value.alwaysShowBar) return
         // The docked panes' bars are always shown; the floating pill over both hides like over one page.
         if (!floating && split.value != null && splitAllowed.value) return
@@ -2130,10 +2155,26 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     // --- Bottom bar visibility ---
 
     fun showBar() {
+        barHiddenMessage?.let(::dismissMessage) // its "Show" has nothing left to do
+        barHiddenMessage = null
         barScroll.reset()
+        _barHiddenByUser.value = false
         _barHidden.value = false
         _pageBackdrop.value = null
     }
+
+    /** "Hide bar" (menu, palette): slides the bar away until [showBar] (see [barHiddenByUser]). */
+    fun hideBarTemporarily() {
+        if (_barHiddenByUser.value) return
+        _barHiddenByUser.value = true
+        _barHidden.value = true
+        sampleBackdrop(_activeTabId.value)
+        showMessage(str(R.string.bar_hidden_message), str(R.string.bar_show)) { showBar() }
+        barHiddenMessage = message.value?.id
+    }
+
+    /** The "Bar hidden" message, taken away when the bar comes back some other way. */
+    private var barHiddenMessage: Long? = null
 
     // --- Find in page ---
 

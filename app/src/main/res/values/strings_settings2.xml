@@ -25,7 +25,6 @@
     <string name="settings_needs_start_page">Available when new tab is the MonoBrowser start page</string>
     <string name="settings_needs_start_bookmarks">Turn on bookmarks on the start page first</string>
     <string name="settings_needs_favicons">Turn on site icons first</string>
-    <string name="settings_needs_mono">Only in the Mono style; Material is always rounded</string>
     <string name="settings_needs_measure">Turn on “Measure page cost” first</string>
     <string name="settings_needs_isolation">Turn on site isolation first</string>
     <string name="settings_needs_fingerprint">Turn on fingerprint randomization first</string>
@@ -65,10 +64,11 @@
     <string name="settings_kw_start_bookmarks" translatable="false">Start page, Strona startowa, zakładki, bookmarks, foldery, folders</string>
     <string name="settings_kw_favicons" translatable="false">Start page, Strona startowa, ikony witryn, site icons, favicon, grayscale, skala szarości</string>
     <string name="settings_kw_start_background" translatable="false">Start page, Strona startowa, tło, background, tapeta, wallpaper, obraz, picture, photo, zdjęcie</string>
-    <string name="settings_kw_ui_style" translatable="false">Appearance, Wygląd, styl, style, material, mono, design, interfejs</string>
+    <string name="settings_kw_ui_style" translatable="false">Appearance, Wygląd, styl, style, material, mono, original, oryginalny, design, interfejs</string>
     <string name="settings_kw_palette" translatable="false">Appearance, Wygląd, kolory, colours, paleta kolorów, color palette, motyw kolorystyczny, color theme, colour, accent, akcent, dynamic, motyw, theme, more themes, więcej motywów, ciemny, dark, jasny, light, custom, własny</string>
     <string name="settings_kw_mode" translatable="false">Appearance, Wygląd, tryb jasny, tryb ciemny, ciemny, dark mode, jasny, light, noc, night, motyw, theme</string>
-    <string name="settings_kw_rounded_corners" translatable="false">Appearance, Wygląd, zaokrąglone rogi, rounded corners, narożniki, kształt, shape</string>
+    <string name="settings_kw_rounded_corners" translatable="false">Appearance, Wygląd, zaokrąglone rogi, zaokrąglenie, rounded corners, corner rounding, radius, promień, narożniki, kształt, shape</string>
+    <string name="settings_kw_blur" translatable="false">Appearance, Wygląd, rozmycie, blur, przezroczystość, transparency, szkło, glass, Material</string>
     <string name="settings_kw_toolbar_position" translatable="false">Appearance, Wygląd, położenie paska, toolbar position, address bar, pasek adresu, góra, dół, top, bottom</string>
     <string name="settings_kw_bar_style" translatable="false">Appearance, Wygląd, styl paska, bar style, pływający, floating, przypięty, docked, pigułka</string>
     <string name="settings_kw_tab_bar" translatable="false">Appearance, Wygląd, pasek kart, tab bar, tabs, karty, strip, sidebar, boczny</string>

@@ -51,8 +51,8 @@ enum class TabSidebarStyle { GRID, LARGE, ROWS }
 
 /**
  * The look of the whole UI: MATERIAL = the familiar rounded Android look (soft shapes, springy motion, blur, shadows,
- * few dividers); MONO = the strictly monochrome, hard-edged look (its corners can still be rounded, see
- * [AppSettings.roundedCorners]).
+ * few dividers); MONO (shown as "Original") = the strictly monochrome, hard-edged look (its corners can still be
+ * rounded, see [AppSettings.cornerRounding]).
  */
 @Serializable
 enum class UiStyle { MATERIAL, MONO }
@@ -94,8 +94,12 @@ data class AppSettings(
     val themeId: String = Themes.DEFAULT_ID,
     /** The user's own theme colours (desktop format); kept when another theme is selected, so switching back loses nothing. */
     val customTheme: CustomTheme? = null,
-    /** Rounded corners on the UI surfaces, matched to the screen's corners (default: strictly rectangular; see `MonoShapes`). */
+    /** Legacy on/off "Rounded corners" (read from old settings only; [SettingsCodec.migrate] turns it into [cornerRounding]). */
     val roundedCorners: Boolean = false,
+    /** How round the UI surfaces are in the MONO style, 0..100 % (0 = strictly rectangular; 50 = the old "Rounded corners"; see `MonoShapes`). */
+    val cornerRounding: Int = 0,
+    /** How strongly the MATERIAL style blurs the page behind sheets and menus, 0..100 % (0 = no blur, the veil alone). */
+    val blurStrength: Int = DEFAULT_BLUR_STRENGTH,
     /** Look of the UI. Settings written before this existed read as MONO, so nobody's UI changes by an update. */
     val uiStyle: UiStyle = UiStyle.MONO,
     /** Floating pill or docked bar (AUTO follows the system navigation mode). */
@@ -247,6 +251,10 @@ data class AppSettings(
     companion object {
         const val DEFAULT_CUSTOM_SEARCH_URL = "https://example.com/search?q={query}"
         const val DEFAULT_READER_FONT_SIZE = 18
+        /** Blur of the MATERIAL style by default (50 % = 20 dp, the radius it always had). */
+        const val DEFAULT_BLUR_STRENGTH = 50
+        /** [cornerRounding] of a user who had the old "Rounded corners" switch on (the same radii as then). */
+        const val LEGACY_ROUNDED_CORNERS = 50
         val READER_FONT_RANGE = 14..30
         val TEXT_ZOOM_STEPS = listOf(50, 60, 67, 75, 85, 100, 115, 130, 150, 175, 200)
         const val MAX_HIDDEN_TOP_SITES = 200
@@ -293,7 +301,15 @@ object SettingsCodec {
         runCatching { sanitize(migrate(json.decodeFromString(AppSettings.serializer(), text))) }.getOrNull()
 
     /** 0.2.0 `webDarkMode` -> page theme settings, keeping what the user saw: AUTO/FORCE followed the app's mode. */
-    fun migrate(s: AppSettings): AppSettings = when (s.webDarkMode) {
+    fun migrate(settings: AppSettings): AppSettings {
+        // The old on/off "Rounded corners" became a 0..100 % amount: on = the same radii as before (50 %).
+        val s = if (settings.roundedCorners) {
+            settings.copy(roundedCorners = false, cornerRounding = settings.cornerRounding.takeIf { it > 0 } ?: AppSettings.LEGACY_ROUNDED_CORNERS)
+        } else settings
+        return migratePageTheme(s)
+    }
+
+    private fun migratePageTheme(s: AppSettings): AppSettings = when (s.webDarkMode) {
         null -> s
         "OFF" -> s.copy(pageThemeMode = ThemeMode.LIGHT, darkenPages = false, webDarkMode = null)
         "FORCE" -> s.copy(pageThemeMode = s.themeMode, darkenPages = true, webDarkMode = null)
@@ -318,6 +334,8 @@ object SettingsCodec {
             searchEngine = if (s.searchEngine == SearchEngine.CUSTOM && custom == AppSettings.DEFAULT_CUSTOM_SEARCH_URL) SearchEngine.GOOGLE else s.searchEngine,
             newTabPage = if (s.newTabPage == NewTabPage.HOMEPAGE && home.isEmpty()) NewTabPage.BLANK else s.newTabPage,
             textZoom = s.textZoom.coerceIn(50, 300),
+            cornerRounding = s.cornerRounding.coerceIn(0, 100),
+            blurStrength = s.blurStrength.coerceIn(0, 100),
             searchShortcuts = s.searchShortcuts?.let(SearchShortcuts::sanitize),
             readerFontSize = s.readerFontSize.coerceIn(AppSettings.READER_FONT_RANGE.first, AppSettings.READER_FONT_RANGE.last),
             pinnedSites = s.pinnedSites.filter { UrlUtils.isHttpUrl(it.url) && it.url.length <= 2048 }

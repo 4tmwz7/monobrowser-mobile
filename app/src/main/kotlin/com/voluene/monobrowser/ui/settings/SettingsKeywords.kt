@@ -22,6 +22,7 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.PALETTE -> R.string.settings_kw_palette
     SettingsItem.MODE -> R.string.settings_kw_mode
     SettingsItem.ROUNDED_CORNERS -> R.string.settings_kw_rounded_corners
+    SettingsItem.BLUR -> R.string.settings_kw_blur
     SettingsItem.TOOLBAR_POSITION -> R.string.settings_kw_toolbar_position
     SettingsItem.BAR_STYLE -> R.string.settings_kw_bar_style
     SettingsItem.TAB_BAR -> R.string.settings_kw_tab_bar
