@@ -59,6 +59,7 @@ import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.common.MonoTextField
 import com.voluene.monobrowser.ui.common.PushedPage
 import com.voluene.monobrowser.ui.common.ScreenScaffold
+import com.voluene.monobrowser.ui.common.motionItem
 import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.theme.MonoShape
 import kotlinx.coroutines.delay
@@ -141,6 +142,10 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
     if (tag != null && tags.none { it.first == tag }) tag = null
     val ordered = remember(all, prefs) { NoteOrder.sorted(all, prefs.sort, prefs.pinned) }
     val notes = remember(ordered, tag, query) { NoteText.filter(ordered, tag, query) }
+    // Rows glide when a note goes, comes back, is pinned or sorted; a search shows its hits at once.
+    val listed = remember { arrayOf(query) }
+    val glide = listed[0] == query
+    androidx.compose.runtime.SideEffect { listed[0] = query }
     LaunchedEffect(undo) {
         if (undo != null) {
             delay(5_000)
@@ -182,28 +187,30 @@ private fun NotesList(repository: NotesRepository, host: ActivityHost?, onOpen: 
             } else {
                 LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
                     items(notes, key = NoteMeta::id) { note ->
-                        NoteRow(
-                            note = note,
-                            pinned = prefs.isPinned(note.id),
-                            onOpen = { onOpen(note.id) },
-                            onTogglePin = { repository.setPinned(note.id, !prefs.isPinned(note.id)) },
-                            onDelete = {
-                                val noteId = note.id
-                                val modified = note.modified
-                                val wasPinned = prefs.isPinned(noteId)
-                                val cached = repository.readCached(noteId)
-                                if (cached != null) {
-                                    undo = DeletedNote(noteId, cached, modified, wasPinned)
-                                    repository.delete(noteId)
-                                } else {
-                                    val deletedText = repository.deleteForUndo(noteId)
-                                    scope.launch {
-                                        undo = DeletedNote(noteId, deletedText.await(), modified, wasPinned)
+                        Column(motionItem(glide)) {
+                            NoteRow(
+                                note = note,
+                                pinned = prefs.isPinned(note.id),
+                                onOpen = { onOpen(note.id) },
+                                onTogglePin = { repository.setPinned(note.id, !prefs.isPinned(note.id)) },
+                                onDelete = {
+                                    val noteId = note.id
+                                    val modified = note.modified
+                                    val wasPinned = prefs.isPinned(noteId)
+                                    val cached = repository.readCached(noteId)
+                                    if (cached != null) {
+                                        undo = DeletedNote(noteId, cached, modified, wasPinned)
+                                        repository.delete(noteId)
+                                    } else {
+                                        val deletedText = repository.deleteForUndo(noteId)
+                                        scope.launch {
+                                            undo = DeletedNote(noteId, deletedText.await(), modified, wasPinned)
+                                        }
                                     }
-                                }
-                            },
-                        )
-                        HairLine()
+                                },
+                            )
+                            HairLine()
+                        }
                     }
                 }
             }

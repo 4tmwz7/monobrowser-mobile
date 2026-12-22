@@ -597,7 +597,10 @@ internal data class BarCalls(
 
 /** Shapes and corner insets that depend on where the bar sits on the screen; measured by the real bar, shared with copies. */
 @androidx.compose.runtime.Stable
-internal class BarChrome(val field: ScreenAwareShape, val counter: ScreenAwareShape, val insets: CornerInsets, val frozen: () -> Boolean)
+internal class BarChrome(val field: ScreenAwareShape, val counter: ScreenAwareShape, val insets: CornerInsets, val frozen: () -> Boolean) {
+    /** The tab count a picture of the bar shows while it slides in. */
+    val pictured = com.voluene.monobrowser.ui.common.PicturedCount()
+}
 
 @Composable
 internal fun rememberBarChrome(frozen: () -> Boolean): BarChrome {
@@ -638,12 +641,7 @@ private fun BarBody(
     val isWeb = UrlUtils.isHttpUrl(tab.url)
     val line: @Composable () -> Unit = {
         // Thin loading progress bar, drawn in the draw phase: progress steps repaint this line only.
-        Box(
-            Modifier.fillMaxWidth().height(2.dp).drawBehind {
-                val p = progress()
-                if (tab.isLoading && p in 0..99) drawRect(fg, size = androidx.compose.ui.geometry.Size(size.width * p / 100f, size.height))
-            },
-        )
+        com.voluene.monobrowser.ui.common.LoadLine(tab.id, tab.isLoading, progress, fg)
     }
     // Wide windows (DeX, tablets, unfolded landscape): the row is a centred band of readable width, the bar's
     // background stays full width. The row keeps clear of a landscape display cutout.
@@ -694,7 +692,17 @@ private fun BarBody(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(tabCount.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
+                    val number: @Composable (Int) -> Unit = { n ->
+                        Text(n.toString(), color = fg, fontSize = com.voluene.monobrowser.ui.common.cappedSp(14f), lineHeight = com.voluene.monobrowser.ui.common.cappedLineHeight(14f), maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                    if (interactive) com.voluene.monobrowser.ui.common.RollingCount(tabCount, chrome.pictured, number)
+                    else {
+                        androidx.compose.runtime.DisposableEffect(tabCount) {
+                            chrome.pictured.show(tabCount)
+                            onDispose { chrome.pictured.gone() }
+                        }
+                        number(tabCount)
+                    }
                 }
             }
             BarItem.NEW_TAB -> BarButton(Icons.Default.Add, R.string.tab_new, true, fg, interactive, width = buttonWidth, onClick = calls.onNewTab)

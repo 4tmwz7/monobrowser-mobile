@@ -52,6 +52,7 @@ import com.voluene.monobrowser.data.groupHistoryByDay
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.common.ScreenScaffold
+import com.voluene.monobrowser.ui.common.motionItem
 import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -69,6 +70,9 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
     var query by remember { mutableStateOf("") }
     var version by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<HistoryEntry>?>(null) }
+    // Rows glide after a deletion only, not while the list loads or the search is typed.
+    var glide by remember { mutableStateOf(false) }
+    val listed = remember { arrayOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun change(block: () -> Unit) = scope.launch {
@@ -78,7 +82,10 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
 
     LaunchedEffect(query, version) {
         if (query.isNotEmpty()) delay(150) // debounce typing
-        entries = withContext(Dispatchers.IO) { runCatching { history.search(query) }.getOrDefault(emptyList()) }
+        val found = withContext(Dispatchers.IO) { runCatching { history.search(query) }.getOrDefault(emptyList()) }
+        glide = listed[0] == query
+        listed[0] = query
+        entries = found
     }
     val groups = remember(entries) { groupHistoryByDay(entries.orEmpty()) }
 
@@ -122,9 +129,9 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
         val zone = remember { ZoneId.systemDefault() }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             groups.forEach { group ->
-                item(key = "day-${group.day}", contentType = "header") { DayHeader(group, today, dateFormat) }
+                item(key = "day-${group.day}", contentType = "header") { DayHeader(group, today, dateFormat, motionItem(glide)) }
                 items(group.entries, key = { it.id }, contentType = { "entry" }) { entry ->
-                    HistoryRow(entry, timeFormat, zone, onClick = { onOpen(entry.url) }, onDelete = { change { history.delete(entry.id) } })
+                    HistoryRow(entry, timeFormat, zone, onClick = { onOpen(entry.url) }, onDelete = { change { history.delete(entry.id) } }, modifier = motionItem(glide))
                 }
             }
         }
@@ -146,7 +153,7 @@ fun HistoryScreen(history: HistoryDb, onOpen: (String) -> Unit, onClose: () -> U
 }
 
 @Composable
-private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeFormatter) {
+private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeFormatter, modifier: Modifier) {
     val accent = com.voluene.monobrowser.ui.theme.accent
     val label = when (group.day) {
         today -> stringResource(R.string.history_today)
@@ -156,34 +163,36 @@ private fun DayHeader(group: HistoryDay, today: LocalDate, dateFormat: DateTimeF
     Text(
         label.uppercase(),
         color = accent.on, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.fillMaxWidth().background(accent.fill).padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxWidth().background(accent.fill).padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 
 @Composable
-private fun HistoryRow(entry: HistoryEntry, timeFormat: DateTimeFormatter, zone: ZoneId, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(entry: HistoryEntry, timeFormat: DateTimeFormatter, zone: ZoneId, onClick: () -> Unit, onDelete: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val time = remember(entry.visitedAt, timeFormat, zone) {
         timeFormat.format(Instant.ofEpochMilli(entry.visitedAt).atZone(zone))
     }
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).handCursor().padding(start = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        com.voluene.monobrowser.ui.common.SiteMonogram(entry.url)
-        Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
-            Text(
-                entry.title.ifBlank { UrlUtils.shortUrlLabel(entry.url) },
-                color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "$time  \u00b7  ${UrlUtils.shortUrlLabel(entry.url)}", color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).handCursor().padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            com.voluene.monobrowser.ui.common.SiteMonogram(entry.url)
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
+                Text(
+                    entry.title.ifBlank { UrlUtils.shortUrlLabel(entry.url) },
+                    color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "$time  \u00b7  ${UrlUtils.shortUrlLabel(entry.url)}", color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Close, stringResource(R.string.history_delete), tint = scheme.onBackground)
+            }
         }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Close, stringResource(R.string.history_delete), tint = scheme.onBackground)
-        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
     }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
 }

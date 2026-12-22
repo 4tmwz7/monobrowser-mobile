@@ -1626,19 +1626,16 @@ fun BrowserScreen(manager: TabManager) {
                             .then(if (floatingBar) Modifier.edgeReserve(top = toolbarTop) { barReserve.value } else Modifier)
                             .padding(8.dp).widthIn(max = 520.dp),
                     )
-                    val findState = find
-                    if (findState != null) {
-                        FindBar(
-                            state = findState,
-                            onQuery = manager::findQuery,
-                            onNext = manager::findNext,
-                            onClose = manager::closeFind,
-                            modifier = Modifier.align(Alignment.BottomStart)
-                                .then(if (floatingBar) clearBottom else if (toolbarTop) Modifier.imePadding() else Modifier)
-                                .then(if (floatingBar && !toolbarTop) Modifier.edgeReserve(top = false) { barReserve.value } else Modifier)
-                                .padding(8.dp).widthIn(max = 360.dp),
-                        )
-                    }
+                    AnimatedFindBar(
+                        state = find,
+                        onQuery = manager::findQuery,
+                        onNext = manager::findNext,
+                        onClose = manager::closeFind,
+                        modifier = Modifier.align(Alignment.BottomStart)
+                            .then(if (floatingBar) clearBottom else if (toolbarTop) Modifier.imePadding() else Modifier)
+                            .then(if (floatingBar && !toolbarTop) Modifier.edgeReserve(top = false) { barReserve.value } else Modifier)
+                            .padding(8.dp).widthIn(max = 360.dp),
+                    )
                 }
             }
             if (!toolbarTop && !floatingBar) bar()
@@ -1848,19 +1845,16 @@ fun BrowserScreen(manager: TabManager) {
                     modifier = Modifier.align(if (toolbarTop) Alignment.TopCenter else Alignment.BottomCenter)
                         .then(if (toolbarTop) Modifier else if (floatingBar) clearBottom else Modifier.navigationBarsPadding().imePadding()),
                 )
-                val findState = find
-                if (findState != null) {
-                    FindBar(
-                        state = findState,
-                        onQuery = manager::findQuery,
-                        onNext = manager::findNext,
-                        onClose = manager::closeFind,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                            .then(if (floatingBar) clearBottom else if (toolbarTop || startOwnsBar) Modifier.imePadding() else Modifier)
-                            .then(if (floatingBar && !toolbarTop) Modifier.edgeReserve(top = false) { barReserve.value } else Modifier)
-                            .padding(8.dp).widthIn(max = 360.dp),
-                    )
-                }
+                AnimatedFindBar(
+                    state = find,
+                    onQuery = manager::findQuery,
+                    onNext = manager::findNext,
+                    onClose = manager::closeFind,
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .then(if (floatingBar) clearBottom else if (toolbarTop || startOwnsBar) Modifier.imePadding() else Modifier)
+                        .then(if (floatingBar && !toolbarTop) Modifier.edgeReserve(top = false) { barReserve.value } else Modifier)
+                        .padding(8.dp).widthIn(max = 360.dp),
+                )
             }
             if (!toolbarTop && !pip && !startOwnsBar) bar()
         } }

@@ -43,6 +43,9 @@ import com.voluene.monobrowser.data.WorkspaceOps
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.common.MonoTextField
+import com.voluene.monobrowser.ui.common.rememberSlidingSelection
+import com.voluene.monobrowser.ui.common.selectionChip
+import com.voluene.monobrowser.ui.common.slidingSelection
 import com.voluene.monobrowser.ui.theme.accent
 
 /** Forces the text (monochrome) presentation so symbols such as the heart never turn into colour emoji. */
@@ -138,33 +141,38 @@ fun WorkspaceBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val shape = com.voluene.monobrowser.ui.theme.MonoShape.medium
+    // The fill slides to the workspace switched to and turns the text it covers; the chips draw their content only.
+    val selection = rememberSlidingSelection(state.currentId)
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)
+            .slidingSelection(selection, shape, base = scheme.background, fill = accent.fill, onFill = accent.on, border = scheme.outline),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         state.workspaces.forEach { workspace ->
-            val selected = workspace.id == state.currentId
-            val bg = if (selected) accent.fill else scheme.background
-            val fg = if (selected) accent.on else scheme.onBackground
-            Row(
-                Modifier.clip(com.voluene.monobrowser.ui.theme.MonoShape.medium).background(bg).border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium)
-                    .mouseButtons(onSecondary = { onOptions(workspace.id) })
-                    .combinedClickable(onClick = { onSwitch(workspace.id) }, onLongClick = { onOptions(workspace.id) }).handCursor()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(monoGlyph(workspace.icon), color = fg, fontSize = 14.sp)
-                Text(
-                    state.names[workspace.id].orEmpty(), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 2.dp),
-                )
-                Text("${state.counts[workspace.id] ?: 0}", color = fg.copy(alpha = 0.7f), fontSize = 12.sp)
+            // Keyed: a moved or removed workspace keeps the others' colours and places.
+            androidx.compose.runtime.key(workspace.id) {
+                val fg = scheme.onBackground
+                Row(
+                    Modifier.selectionChip(selection, workspace.id).clip(shape)
+                        .mouseButtons(onSecondary = { onOptions(workspace.id) })
+                        .combinedClickable(onClick = { onSwitch(workspace.id) }, onLongClick = { onOptions(workspace.id) }).handCursor()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(monoGlyph(workspace.icon), color = fg, fontSize = 14.sp)
+                    Text(
+                        state.names[workspace.id].orEmpty(), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 2.dp),
+                    )
+                    Text("${state.counts[workspace.id] ?: 0}", color = fg.copy(alpha = 0.7f), fontSize = 12.sp)
+                }
             }
         }
         Box(
-            Modifier.border(1.dp, scheme.outline, com.voluene.monobrowser.ui.theme.MonoShape.medium).clickable(onClick = onCreate).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.border(1.dp, scheme.outline, shape).clickable(onClick = onCreate).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
         ) { Text("+", color = scheme.onBackground, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
     }
 }

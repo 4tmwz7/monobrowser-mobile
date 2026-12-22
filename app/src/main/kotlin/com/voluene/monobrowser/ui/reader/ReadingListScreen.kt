@@ -35,6 +35,7 @@ import com.voluene.monobrowser.ui.browser.BrowserMenu
 import com.voluene.monobrowser.ui.browser.MenuEntry
 import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.ScreenScaffold
+import com.voluene.monobrowser.ui.common.motionItem
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -71,22 +72,24 @@ fun ReadingListScreen(items: List<SavedArticleInfo>, actions: SavedPageActions, 
             val dates = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
             LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
                 items(items, key = { it.id }) { item ->
-                    Row(Modifier.fillMaxWidth().clickable { actions.open(item) }.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title.ifBlank { item.url }, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            val minutes = if (item.hasText) stringResource(R.string.reader_minutes, item.minutes) else ""
-                            Text(
-                                listOf(item.site, minutes, dates.format(Instant.ofEpochMilli(item.savedAt)))
-                                    .filter { it.isNotBlank() }.joinToString("  \u00b7  "),
-                                color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
-                            )
-                            if (item.hasCopy) {
-                                Text(stringResource(R.string.offline_copy_size, size(item.offlineBytes)), color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(motionItem()) {
+                        Row(Modifier.fillMaxWidth().clickable { actions.open(item) }.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title.ifBlank { item.url }, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val minutes = if (item.hasText) stringResource(R.string.reader_minutes, item.minutes) else ""
+                                Text(
+                                    listOf(item.site, minutes, dates.format(Instant.ofEpochMilli(item.savedAt)))
+                                        .filter { it.isNotBlank() }.joinToString("  \u00b7  "),
+                                    color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                                )
+                                if (item.hasCopy) {
+                                    Text(stringResource(R.string.offline_copy_size, size(item.offlineBytes)), color = fg.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
+                            IconButton(onClick = { menuFor = item.id }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.offline_item_options), tint = fg) }
                         }
-                        IconButton(onClick = { menuFor = item.id }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.offline_item_options), tint = fg) }
+                        HairLine()
                     }
-                    HairLine()
                 }
             }
         }

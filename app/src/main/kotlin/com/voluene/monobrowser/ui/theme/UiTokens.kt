@@ -3,6 +3,7 @@ package com.voluene.monobrowser.ui.theme
 import android.os.Build
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
@@ -12,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.Motion
@@ -30,6 +32,12 @@ class UiMotion(
     val settleSpring: FiniteAnimationSpec<Float>,
     /** Switch thumbs and other small toggles. */
     val toggleSpring: FiniteAnimationSpec<Float>,
+    /** Rows of a list closing a gap, a level of a hierarchy sliding in. */
+    val moveSpring: FiniteAnimationSpec<IntOffset>,
+    /** Dependent settings unfolding. */
+    val sizeSpring: FiniteAnimationSpec<IntSize>,
+    /** The fill that slides to the selected chip. */
+    val selectSpring: FiniteAnimationSpec<Float>,
     val enterMs: Int,
     val exitMs: Int,
     val fadeInMs: Int,
@@ -47,6 +55,9 @@ class UiMotion(
             scaleSpring = Motion.scaleSpring,
             settleSpring = Motion.settleSpring,
             toggleSpring = spring(dampingRatio = 0.7f, stiffness = 700f),
+            moveSpring = spring(dampingRatio = 1f, stiffness = 900f, visibilityThreshold = IntOffset.VisibilityThreshold),
+            sizeSpring = spring(dampingRatio = 1f, stiffness = 900f, visibilityThreshold = IntSize.VisibilityThreshold),
+            selectSpring = spring(dampingRatio = 1f, stiffness = 900f),
             enterMs = Motion.ENTER_MS,
             exitMs = Motion.EXIT_MS,
             fadeInMs = Motion.FADE_IN_MS,
@@ -60,6 +71,9 @@ class UiMotion(
             scaleSpring = spring(dampingRatio = 0.65f, stiffness = 380f),
             settleSpring = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow),
             toggleSpring = spring(dampingRatio = 0.6f, stiffness = 500f),
+            moveSpring = spring(dampingRatio = 0.85f, stiffness = 600f, visibilityThreshold = IntOffset.VisibilityThreshold),
+            sizeSpring = spring(dampingRatio = 1f, stiffness = 700f, visibilityThreshold = IntSize.VisibilityThreshold),
+            selectSpring = spring(dampingRatio = 0.8f, stiffness = 600f),
             enterMs = 420,
             exitMs = 260,
             fadeInMs = 240,

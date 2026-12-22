@@ -35,6 +35,15 @@ object Motion {
     const val EXIT_MS = 200
     const val FADE_IN_MS = 180
     const val FADE_OUT_MS = 140
+    /** The level that leaves a hierarchy is gone before the next one is fully there (see [levelTransition]). */
+    const val LEVEL_OUT_MS = 90
+    /** The tab counter rolling to its next number. */
+    const val COUNT_IN_MS = 180
+    const val COUNT_OUT_MS = 130
+    /** The load line: one step, the run to the end, the fade. */
+    const val LOAD_STEP_MS = 200
+    const val LOAD_END_MS = 120
+    const val LOAD_FADE_MS = 150
 
     /** Sheets and pages sliding in: no visible bounce, just a soft landing. */
     val slideSpring: FiniteAnimationSpec<IntOffset> = spring(dampingRatio = 0.9f, stiffness = 420f)

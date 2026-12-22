@@ -85,13 +85,7 @@ fun GlanceSheet(
                 }
             }
             // Load progress: a hard-edged line instead of a spinner.
-            val line = scheme.onBackground
-            Box(
-                Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant).drawBehind {
-                    val p = loadProgress()
-                    if (glance.isLoading && p in 0..99) drawRect(line, size = androidx.compose.ui.geometry.Size(size.width * p / 100f, size.height))
-                },
-            )
+            com.voluene.monobrowser.ui.common.LoadLine(glance.id, glance.isLoading, loadProgress, scheme.onBackground, Modifier.background(scheme.outlineVariant))
             AndroidView(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 factory = { FrameLayout(it) },

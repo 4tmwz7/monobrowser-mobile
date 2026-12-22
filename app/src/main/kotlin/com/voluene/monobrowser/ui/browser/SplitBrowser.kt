@@ -214,12 +214,7 @@ internal fun PaneBar(
     val bg = if (tab.isPrivate) scheme.onBackground else scheme.background
     val fg = if (tab.isPrivate) scheme.background else scheme.onBackground
     val loadLine: @Composable () -> Unit = {
-        Box(
-            Modifier.fillMaxWidth().height(2.dp).drawBehind {
-                val p = progress()
-                if (tab.isLoading && p in 0..99) drawRect(fg, size = androidx.compose.ui.geometry.Size(size.width * p / 100f, size.height))
-            },
-        )
+        com.voluene.monobrowser.ui.common.LoadLine(tab.id, tab.isLoading, progress, fg)
     }
     val accent: @Composable () -> Unit = {
         Box(Modifier.fillMaxWidth().height(2.dp).then(if (focused) Modifier.background(fg) else Modifier))

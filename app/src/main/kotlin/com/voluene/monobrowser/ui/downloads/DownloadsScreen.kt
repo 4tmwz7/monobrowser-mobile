@@ -39,6 +39,7 @@ import com.voluene.monobrowser.download.DownloadRepository
 import com.voluene.monobrowser.download.DownloadStatus
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.ScreenScaffold
+import com.voluene.monobrowser.ui.common.motionItem
 import com.voluene.monobrowser.ui.update.UpdateDownloadEntry
 import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.update.UpdatePhase
@@ -55,11 +56,13 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<DownloadItem>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    var glide by remember { mutableStateOf(false) } // not on the first load
 
     // The system DownloadManager has no change callback for progress; poll only while a download is active.
     LaunchedEffect(refresh) {
         while (true) {
             val list = withContext(Dispatchers.IO) { runCatching { downloads.items() }.getOrDefault(emptyList()) }
+            glide = items != null
             items = list
             if (list.none { it.isActive }) break
             delay(if (list.any { it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.PENDING }) 1_000L else 5_000L)
@@ -91,49 +94,51 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
         LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             item(key = "update") { UpdateDownloadEntry(updater, onOpenUrl) }
             items(items.orEmpty(), key = { it.id }) { item ->
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(item.title, color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(statusText(item), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp)
-                    if (item.isActive) {
-                        Box(Modifier.fillMaxWidth().height(4.dp).border(1.dp, scheme.outline, RectangleShape)) {
-                            val fraction = if (item.percent >= 0) item.percent / 100f else 0f
-                            Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent.fill))
+                Column(motionItem(glide)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(item.title, color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(statusText(item), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp)
+                        if (item.isActive) {
+                            Box(Modifier.fillMaxWidth().height(4.dp).border(1.dp, scheme.outline, RectangleShape)) {
+                                val fraction = if (item.percent >= 0) item.percent / 100f else 0f
+                                Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent.fill))
+                            }
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        when {
-                            item.isActive -> MonoButton(stringResource(R.string.download_cancel), { act { downloads.cancel(item.id) } })
-                            item.status == DownloadStatus.DONE -> {
-                                MonoButton(stringResource(R.string.download_open), {
-                                    val intent = downloads.openIntent(item.id)
-                                    try {
-                                        if (intent == null) throw ActivityNotFoundException()
-                                        context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
-                                        Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
-                                    }
-                                }, inverted = true)
-                                MonoButton(stringResource(R.string.download_share), {
-                                    scope.launch {
-                                        val title = context.getString(R.string.download_share)
-                                        val intent = withContext(Dispatchers.IO) { runCatching { downloads.shareIntent(item.id, title) }.getOrNull() }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when {
+                                item.isActive -> MonoButton(stringResource(R.string.download_cancel), { act { downloads.cancel(item.id) } })
+                                item.status == DownloadStatus.DONE -> {
+                                    MonoButton(stringResource(R.string.download_open), {
+                                        val intent = downloads.openIntent(item.id)
                                         try {
                                             if (intent == null) throw ActivityNotFoundException()
                                             context.startActivity(intent)
                                         } catch (_: ActivityNotFoundException) {
                                             Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
-                                        } catch (_: SecurityException) {
-                                            Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
                                         }
-                                    }
-                                })
-                                MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
+                                    }, inverted = true)
+                                    MonoButton(stringResource(R.string.download_share), {
+                                        scope.launch {
+                                            val title = context.getString(R.string.download_share)
+                                            val intent = withContext(Dispatchers.IO) { runCatching { downloads.shareIntent(item.id, title) }.getOrNull() }
+                                            try {
+                                                if (intent == null) throw ActivityNotFoundException()
+                                                context.startActivity(intent)
+                                            } catch (_: ActivityNotFoundException) {
+                                                Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
+                                            } catch (_: SecurityException) {
+                                                Toast.makeText(context, R.string.download_open_failed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    })
+                                    MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
+                                }
+                                else -> MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
                             }
-                            else -> MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
                         }
                     }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
             }
         }
     }

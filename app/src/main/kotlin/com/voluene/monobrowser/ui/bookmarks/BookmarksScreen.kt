@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +57,9 @@ import com.voluene.monobrowser.ui.common.HairLine
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.MonoDialog
 import com.voluene.monobrowser.ui.common.ScreenScaffold
+import com.voluene.monobrowser.ui.common.levelTransition
+import com.voluene.monobrowser.ui.common.motionItem
+import com.voluene.monobrowser.ui.theme.LocalUiTokens
 import com.voluene.monobrowser.ui.common.TextInputDialog
 import com.voluene.monobrowser.util.UrlUtils
 import kotlinx.coroutines.Dispatchers
@@ -99,9 +104,6 @@ fun BookmarksScreen(
     val effectiveFolder = current?.id
     BackHandler(enabled = effectiveFolder != null) { folderId = current?.parentId }
 
-    val folders = remember(data, effectiveFolder) { BookmarkOps.childFolders(data, effectiveFolder) }
-    val items = remember(data, effectiveFolder) { BookmarkOps.childBookmarks(data, effectiveFolder) }
-    val pathLabel = remember(data, effectiveFolder) { BookmarkOps.path(data, effectiveFolder).joinToString(" / ") }
     val childCounts = remember(data) {
         val counts = HashMap<Long, Int>(data.folders.size)
         for (b in data.bookmarks) b.folderId?.let { counts[it] = (counts[it] ?: 0) + 1 }
@@ -130,55 +132,80 @@ fun BookmarksScreen(
             })
             MonoButton(stringResource(R.string.bookmarks_export), { dialog = Dialog.Export }, enabled = data.bookmarks.isNotEmpty())
         }
-        if (effectiveFolder != null) {
-            Row(
-                Modifier.fillMaxWidth().clickable { folderId = current?.parentId }.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(R.string.bookmarks_up), color = scheme.onBackground, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(pathLabel, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
-            }
-            HairLine()
-        }
-        if (folders.isEmpty() && items.isEmpty()) {
-            Text(
-                stringResource(if (effectiveFolder == null) R.string.bookmarks_empty else R.string.bookmarks_folder_empty),
-                color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(16.dp),
-            )
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
-            items(folders, key = { "f${it.id}" }, contentType = { "folder" }) { f ->
-                val count = childCounts[f.id] ?: 0
-                Row(
-                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.FolderMenu(f) }).clickable { folderId = f.id }.handCursor().padding(start = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(14.dp, 10.dp).border(2.dp, scheme.onBackground, RectangleShape))
-                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
-                        Text(f.name, color = scheme.onBackground, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(androidx.compose.ui.res.pluralStringResource(R.plurals.bookmarks_folder_count, count, count), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp)
+        // One level at a time: a folder comes in from the side, its parent comes back from the other one, where it was scrolled to.
+        val levels = rememberSaveableStateHolder()
+        val motion = LocalUiTokens.current.motion
+        AnimatedContent(
+            targetState = effectiveFolder,
+            transitionSpec = { levelTransition(forward = BookmarkOps.path(data, targetState).size > BookmarkOps.path(data, initialState).size, motion) },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "folder",
+        ) { folder ->
+            // A folder deleted while it was open leaves with what it showed.
+            val held = remember { arrayOf(data) }
+            if (folder == null || BookmarkOps.folder(data, folder) != null) held[0] = data
+            val shown = held[0]
+            val folders = remember(shown, folder) { BookmarkOps.childFolders(shown, folder) }
+            val items = remember(shown, folder) { BookmarkOps.childBookmarks(shown, folder) }
+            val pathLabel = remember(shown, folder) { BookmarkOps.path(shown, folder).joinToString(" / ") }
+            levels.SaveableStateProvider(folder ?: "top") {
+                Column(Modifier.fillMaxSize()) {
+                    if (folder != null) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { folderId = BookmarkOps.folder(shown, folder)?.parentId }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(R.string.bookmarks_up), color = scheme.onBackground, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(pathLabel, color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+                        }
+                        HairLine()
                     }
-                    IconButton(onClick = { dialog = Dialog.FolderMenu(f) }) {
-                        Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground)
+                    if (folders.isEmpty() && items.isEmpty()) {
+                        Text(
+                            stringResource(if (folder == null) R.string.bookmarks_empty else R.string.bookmarks_folder_empty),
+                            color = scheme.onBackground.copy(alpha = 0.7f), modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
+                        items(folders, key = { "f${it.id}" }, contentType = { "folder" }) { f ->
+                            val count = childCounts[f.id] ?: 0
+                            Column(motionItem()) {
+                                Row(
+                                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.FolderMenu(f) }).clickable { folderId = f.id }.handCursor().padding(start = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(14.dp, 10.dp).border(2.dp, scheme.onBackground, RectangleShape))
+                                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
+                                        Text(f.name, color = scheme.onBackground, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(androidx.compose.ui.res.pluralStringResource(R.plurals.bookmarks_folder_count, count, count), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp)
+                                    }
+                                    IconButton(onClick = { dialog = Dialog.FolderMenu(f) }) {
+                                        Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground)
+                                    }
+                                }
+                                HairLine()
+                            }
+                        }
+                        items(items, key = { "b${it.id}" }, contentType = { "bookmark" }) { b ->
+                            Column(motionItem()) {
+                                Row(
+                                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.BookmarkMenu(b) }, onMiddle = { onOpen(b.url, true) }).clickable { onOpen(b.url, false) }.handCursor().padding(start = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    com.voluene.monobrowser.ui.common.SiteMonogram(b.url)
+                                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
+                                        Text(b.title.ifBlank { UrlUtils.shortUrlLabel(b.url) }, color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(UrlUtils.shortUrlLabel(b.url), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = { dialog = Dialog.BookmarkMenu(b) }) {
+                                        Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground)
+                                    }
+                                }
+                                HairLine()
+                            }
+                        }
                     }
                 }
-                HairLine()
-            }
-            items(items, key = { "b${it.id}" }, contentType = { "bookmark" }) { b ->
-                Row(
-                    Modifier.fillMaxWidth().mouseButtons(onSecondary = { dialog = Dialog.BookmarkMenu(b) }, onMiddle = { onOpen(b.url, true) }).clickable { onOpen(b.url, false) }.handCursor().padding(start = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    com.voluene.monobrowser.ui.common.SiteMonogram(b.url)
-                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
-                        Text(b.title.ifBlank { UrlUtils.shortUrlLabel(b.url) }, color = scheme.onBackground, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(UrlUtils.shortUrlLabel(b.url), color = scheme.onBackground.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { dialog = Dialog.BookmarkMenu(b) }) {
-                        Icon(Icons.Default.MoreVert, stringResource(R.string.action_menu), tint = scheme.onBackground)
-                    }
-                }
-                HairLine()
             }
         }
     }

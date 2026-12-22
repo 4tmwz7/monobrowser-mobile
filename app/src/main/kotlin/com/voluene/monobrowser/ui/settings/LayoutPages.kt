@@ -44,6 +44,7 @@ import com.voluene.monobrowser.settings.MenuLayout
 import com.voluene.monobrowser.ui.browser.MenuIcons
 import com.voluene.monobrowser.ui.common.EditorEntry
 import com.voluene.monobrowser.ui.common.OrderedListEditor
+import com.voluene.monobrowser.ui.common.Reveal
 import com.voluene.monobrowser.ui.common.ScreenScaffold
 
 @Composable
@@ -134,7 +135,7 @@ internal fun BarLayoutPage(manager: TabManager, onBack: () -> Unit) {
                         stringResource(R.string.settings_bar_layout_hint, BarLayout.MAX_BUTTONS), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
-                    if (settings.swipeOpensTabs) {
+                    Reveal(settings.swipeOpensTabs) {
                         Text(
                             stringResource(R.string.settings_bar_layout_tabs_swipe), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                             fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -257,7 +258,7 @@ internal fun StartBackgroundPage(manager: TabManager, onBack: () -> Unit) {
             }, Modifier.fillMaxWidth(), enabled = !busy)
             Box(Modifier.height(8.dp))
             com.voluene.monobrowser.ui.common.MonoButton(stringResource(R.string.bg_enter_url), { urlDialog = true }, Modifier.fillMaxWidth(), enabled = !busy)
-            if (settings.startBackground > 0) {
+            Reveal(settings.startBackground > 0) {
                 Box(Modifier.height(8.dp))
                 com.voluene.monobrowser.ui.common.MonoButton(stringResource(R.string.bg_remove), { manager.removeStartBackground() }, Modifier.fillMaxWidth(), enabled = !busy)
                 Text(stringResource(R.string.bg_dim), color = scheme.onBackground, fontSize = 16.sp, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))

@@ -4,6 +4,12 @@ import androidx.compose.foundation.layout.heightIn
 
 import com.voluene.monobrowser.ui.common.rememberScreenAwareShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -26,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,12 +50,39 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.browser.FindState
+import com.voluene.monobrowser.ui.common.Motion
+
+/**
+ * [FindBar] with motion: rises a little from the bottom edge, where it lives, and sinks back. While it leaves it shows
+ * its last state, gives the keyboard up at once and no longer reacts.
+ */
+@Composable
+fun AnimatedFindBar(state: FindState?, onQuery: (String) -> Unit, onNext: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val held = remember { arrayOfNulls<FindState>(1) }
+    val session = remember { intArrayOf(0) }
+    // Opened again while it still leaves: a fresh bar, not the old text.
+    val open = remember(state != null) { if (state != null) session[0]++; state != null }
+    if (state != null) held[0] = state
+    val focus = LocalFocusManager.current
+    AnimatedVisibility(
+        open, modifier,
+        enter = slideInVertically(Motion.enterTween(Motion.COUNT_IN_MS)) { it / 2 } + fadeIn(tween(Motion.FADE_OUT_MS, easing = Motion.Standard)),
+        exit = slideOutVertically(Motion.exitTween(Motion.FADE_OUT_MS)) { it / 2 } + fadeOut(tween(Motion.FADE_OUT_MS, easing = Motion.Standard)),
+    ) {
+        val shown = state ?: held[0] ?: return@AnimatedVisibility
+        LaunchedEffect(open) { if (!open) focus.clearFocus() }
+        key(session[0]) {
+            FindBar(shown, onQuery = { if (open) onQuery(it) }, onNext = { if (open) onNext(it) }, onClose = onClose)
+        }
+    }
+}
 
 /** Find-in-page bar. It is drawn over the page (bottom-left); it never shrinks the page. */
 @Composable

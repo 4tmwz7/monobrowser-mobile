@@ -35,6 +35,7 @@ import com.voluene.monobrowser.settings.ThemeMode
 import com.voluene.monobrowser.settings.ToolbarPosition
 import com.voluene.monobrowser.settings.UiStyle
 import com.voluene.monobrowser.ui.common.MonoButton
+import com.voluene.monobrowser.ui.common.Reveal
 import com.voluene.monobrowser.ui.update.updateStatusText
 import com.voluene.monobrowser.update.UpdatePhase
 import com.voluene.monobrowser.settings.Palettes
@@ -130,7 +131,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         // ---- General ----
         SettingsItem.SEARCH_ENGINE -> {
             SettingRow(stringResource(R.string.settings_search_engine), names.engines[settings.searchEngine], onClick = { env.showDialog("engine") })
-            if (settings.searchEngine == SearchEngine.CUSTOM) {
+            Reveal(settings.searchEngine == SearchEngine.CUSTOM) {
                 SettingRow(stringResource(R.string.settings_custom_url), settings.customSearchUrl, onClick = { env.showDialog("customUrl") })
             }
         }
@@ -179,14 +180,14 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         // ---- New tab (the start page rows only apply while a new tab shows the start page, not a home page) ----
         SettingsItem.NEWTAB_PAGE -> {
             SettingRow(stringResource(R.string.settings_newtab_page), names.newTab[settings.newTabPage], onClick = { env.showDialog("newtab") })
-            if (settings.newTabPage == NewTabPage.HOMEPAGE) {
+            Reveal(settings.newTabPage == NewTabPage.HOMEPAGE) {
                 SettingRow(stringResource(R.string.settings_homepage_url), settings.homepageUrl.ifEmpty { stringResource(R.string.settings_homepage_unset) }, onClick = { env.showDialog("homepage") })
             }
         }
         SettingsItem.TOP_SITES -> {
             val startPage = settings.newTabPage != NewTabPage.HOMEPAGE
             SwitchRow(stringResource(R.string.settings_top_sites), reasonUnless(startPage, R.string.settings_needs_start_page, R.string.settings_top_sites_hint), settings.showTopSites, startPage) { v -> env.update { it.copy(showTopSites = v) } }
-            if (startPage && settings.hiddenTopSites.isNotEmpty()) {
+            Reveal(startPage && settings.hiddenTopSites.isNotEmpty()) {
                 SettingRow(
                     stringResource(R.string.settings_restore_top_sites),
                     stringResource(R.string.settings_restore_top_sites_hint, settings.hiddenTopSites.size),
@@ -242,12 +243,12 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             onClick = { env.showDialog("uiStyle") },
         )
         // Corner rounding belongs to the ORIGINAL (MONO) look, the blur to MATERIAL: each is shown only with its style.
-        SettingsItem.ROUNDED_CORNERS -> if (settings.uiStyle == UiStyle.MONO) {
+        SettingsItem.ROUNDED_CORNERS -> Reveal(settings.uiStyle == UiStyle.MONO) {
             PercentSliderRow(stringResource(R.string.settings_rounded), stringResource(R.string.settings_rounded_hint), settings.cornerRounding) { v ->
                 env.update { it.copy(cornerRounding = v) }
             }
         }
-        SettingsItem.BLUR -> if (settings.uiStyle == UiStyle.MATERIAL) {
+        SettingsItem.BLUR -> Reveal(settings.uiStyle == UiStyle.MATERIAL) {
             val supported = android.os.Build.VERSION.SDK_INT >= com.voluene.monobrowser.ui.theme.UiTokens.BLUR_MIN_SDK
             PercentSliderRow(
                 stringResource(R.string.settings_blur),
