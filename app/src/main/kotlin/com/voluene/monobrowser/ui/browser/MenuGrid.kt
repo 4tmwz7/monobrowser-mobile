@@ -55,6 +55,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -498,8 +499,8 @@ private fun MenuEditor(
     // While a tile is dragged the scroll area and the grid keep the size they had when the drag started: a reorder that
     // changes the number of rows would otherwise resize the (content-sized) sheet and move the grid under a resting
     // finger, which flips the order back and forth (and could clamp the scroll position).
-    var viewportPx by remember { mutableStateOf(0) }
-    var gridPx by remember { mutableStateOf(0) }
+    var viewportPx by remember { mutableIntStateOf(0) }
+    var gridPx by remember { mutableIntStateOf(0) }
     var frozen by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     if (drag.id != null && frozen == null && viewportPx > 0) frozen = viewportPx to gridPx
     if (drag.id == null && frozen != null) frozen = null

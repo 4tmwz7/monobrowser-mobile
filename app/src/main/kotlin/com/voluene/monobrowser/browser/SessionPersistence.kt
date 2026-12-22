@@ -19,7 +19,7 @@ internal class SessionPersistence(
     private val snapshot: () -> SessionData,
 ) {
     private var pending: Job? = null
-    private var lastWritten: SessionData? = null
+    @Volatile private var lastWritten: SessionData? = null
 
     /** Saves the session [DELAY_MS] from now; a later call restarts the wait. */
     fun schedule() {
@@ -41,7 +41,10 @@ internal class SessionPersistence(
         if (data == lastWritten) return
         lastWritten = data
         monoApp.latestSession = data
-        monoApp.sessionScope.launch { sessionStore.save(data) }
+        monoApp.sessionScope.launch {
+            // Not on disk (full storage): the next save must not skip it as "unchanged".
+            if (!sessionStore.save(data) && lastWritten === data) lastWritten = null
+        }
     }
 
     private companion object {

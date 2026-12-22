@@ -85,6 +85,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val settingsFile = StateFile(
         File(app.filesDir, "settings.json"), AppSettings(), SettingsCodec::decode, SettingsCodec::encode, viewModelScope,
         preloaded = com.voluene.monobrowser.util.LocaleHelper.consumePreloadedSettings() ?: monoApp.consumePreloadedSettings(),
+        writeScope = monoApp.sessionScope,
     )
     val settings: StateFlow<AppSettings> = settingsFile.state
 
@@ -116,6 +117,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val bookmarkFile = StateFile(
         File(app.filesDir, "bookmarks.json"), BookmarkData(), BookmarkCodec::decode, BookmarkCodec::encode, viewModelScope,
         loadInBackground = true, // can be large after an import; the first frame does not need it
+        writeScope = monoApp.sessionScope,
     )
     val bookmarks: StateFlow<BookmarkData> = bookmarkFile.state
 
@@ -161,7 +163,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Site icons for the start page tiles (`files/favicons`; never filled from private tabs). */
     val favicons = com.voluene.monobrowser.browser.FaviconStore(File(app.filesDir, "favicons"))
     /** Browsing history and the start page's site icons (see [HistoryRecorder]). */
-    private val historyRecorder = HistoryRecorder(core, history, favicons)
+    private val historyRecorder = HistoryRecorder(core, history, favicons, monoApp.persistScope)
     /** Sharper site icons than the WebView reports (see [FaviconFetcher]). */
     private val faviconFetcher by lazy { FaviconFetcher(core, favicons, adBlocker) }
     val historyRevision: StateFlow<Int> get() = historyRecorder.revision
@@ -388,7 +390,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private val highlightFile = StateFile(
         File(app.filesDir, "highlights.json"), com.voluene.monobrowser.highlights.HighlightData(),
         com.voluene.monobrowser.highlights.HighlightCodec::decode, com.voluene.monobrowser.highlights.HighlightCodec::encode, viewModelScope,
-        loadInBackground = true,
+        loadInBackground = true, writeScope = monoApp.sessionScope,
     )
     private val highlightControl = HighlightController(core, highlightFile, notes, { privateSession.locked.value }, { visibleTabIds }, monoApp.persistScope)
     val highlightUi: StateFlow<HighlightUi?> = highlightControl.ui
@@ -661,7 +663,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     val dataSaverAllowed: StateFlow<Map<Long, String>> get() = dataSaver.allowed
     fun loadImages(tabId: Long) = dataSaver.loadImages(tabId)
 
-    // --- WebViews (see WebViewPool; declared before init, which opens the first tab) ---
+    // --- WebViews (see WebViewPool) ---
 
     private val pool = WebViewPool(core, commands, webViewHooks(), this, this, monoApp, sessionStore, appearance, adBlocker, maxLive)
 
@@ -670,7 +672,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     // --- Separate identity per site and fingerprint randomization (see IdentityController, FingerprintController) ---
 
     private val identity: IdentityController = IdentityController(
-        core, pool, commands, IdentityStore(File(app.filesDir, "identities.json"), viewModelScope),
+        core, pool, commands, IdentityStore(File(app.filesDir, "identities.json"), viewModelScope, monoApp.sessionScope),
         object : IdentityHost {
             override val visibleTabIds: Set<Long> get() = this@TabManager.visibleTabIds
             override fun prepareLoad(tabId: Long, url: String) {
@@ -745,100 +747,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /** Deferred until `onFirstFrame()` when a private tab opens before Chromium WebView provider is loaded. */
     private var pendingPrivateWarning = false
-
-    init {
-        webMedia.control = this
-        monoApp.exitCleaner = exitCleaner
-        handoff.host = handoffControl
-        // Page theme inputs changed (global mode, darken switch, per-site overrides): restyle every live page.
-        viewModelScope.launch {
-            kotlinx.coroutines.flow.combine(
-                settingsFile.state.map { it.pageThemeMode to it.darkenPages }.distinctUntilChanged(),
-                siteThemes.state,
-                siteThemes.privateState,
-            ) { _, _, _ -> }.drop(1).collect { appearance.reapplyAll() }
-        }
-        // Userscripts or their private-tab switch changed (also: loaded from disk): re-register on every live WebView.
-        viewModelScope.launch {
-            kotlinx.coroutines.flow.combine(monoApp.userscripts.scripts, settingsFile.state.map { it.userscriptsInPrivate }) { _, _ -> }
-                .drop(1).collect { userscriptControl.reapplyAll() }
-        }
-        // Reopened in the same process (Back closed the Activity): the newest session may still be on its way to disk.
-        val saved = monoApp.latestSession ?: monoApp.consumePreloadedSession { sessionStore.load() }
-        // The safe-start tab and message once per process, not again for every manager before the launch settles.
-        val announceSafeStart = pool.restoreDisabled && !monoApp.safeStartAnnounced
-        if (announceSafeStart) monoApp.safeStartAnnounced = true
-        if (saved != null) {
-            _workspaces.value = saved.workspaces
-            _currentWorkspaceId.value = saved.currentWorkspaceId
-        }
-        // Tabs not opened for too long go into the archive before they are listed at all (never the active one, nor the
-        // other pane of its split; private tabs are not in the file).
-        val now = System.currentTimeMillis()
-        val inactive: Set<Long> = if (saved == null) emptySet() else {
-            val shown = saved.splitByWorkspace[saved.currentWorkspaceId]?.takeIf { saved.activeTabId == it.leftTabId || saved.activeTabId == it.rightTabId }
-            val candidates = saved.tabs.map { TabArchive.Candidate(it.id, it.url, false, it.pinned || it.neverSleep, it.lastActiveAt) }
-            val visible = setOfNotNull(saved.activeTabId, shown?.leftTabId, shown?.rightTabId)
-            TabArchive.select(candidates, now, settingsFile.value.archiveTabsAfterDays, visible).toSet()
-        }
-        val kept = saved?.tabs.orEmpty().filter { it.id !in inactive }
-        kept.forEach { lastActiveAt[it.id] = it.lastActiveAt.takeIf { at -> at > 0 } ?: now }
-        _archivedTabs.value = TabArchive.add(
-            saved?.archived.orEmpty(),
-            saved?.tabs.orEmpty().filter { it.id in inactive }.sortedByDescending { it.lastActiveAt }.map { ArchivedTab(it.url, it.title, now) },
-        )
-        if (saved != null && saved.tabs.isNotEmpty() && settingsFile.value.startupMode == StartupMode.NEWTAB) {
-            // "On startup: new tab": the previous tabs stay reachable through "Reopen closed tab".
-            nextId = saved.nextTabId
-            val previous = kept.filter { it.url.isNotBlank() }.map { ClosedTab(it.url, it.title) }.reversed()
-            _recentlyClosed.value = (previous + saved.recentlyClosed).take(SessionCodec.MAX_RECENTLY_CLOSED)
-            persist.launch { sessionStore.pruneTabStates(emptySet()) }
-            newTab()
-        } else if (saved != null && saved.tabs.isNotEmpty()) {
-            nextId = saved.nextTabId
-            _tabs.value = kept.map {
-                Tab(
-                    id = it.id, title = it.title, url = it.url, neverSleep = it.neverSleep, sleeping = true,
-                    workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
-                )
-            }
-            _recentlyClosed.value = saved.recentlyClosed
-            _usedOrder.value = saved.usedOrder.filterNot { it in inactive }
-            activeByWorkspace.putAll(saved.activeTabIdByWorkspace.filterValues { it !in inactive })
-            // Splits come back only with the tabs they were made of (a safe start / an empty workspace opens a fresh tab instead).
-            if (!announceSafeStart && saved.activeTabId != 0L) {
-                splitControl.restore(
-                    SplitOps.sanitize(
-                        saved.splitByWorkspace.filterValues { it.leftTabId != it.rightTabId }
-                            .mapValues { (_, p) -> SplitPair(p.leftTabId, p.rightTabId, p.ratio) },
-                        _tabs.value.map { SplitTab(it.id, it.workspaceId, it.isPrivate) },
-                        saved.workspaces.map { it.id }.toSet(),
-                    ),
-                )
-            }
-            val keep = kept.map { it.id }.toSet()
-            persist.launch { sessionStore.pruneTabStates(keep) }
-            when {
-                // Safe start: the tabs stay in the list (asleep, they load their URL when tapped), a start page in front.
-                announceSafeStart -> newTab()
-                saved.activeTabId != 0L -> activate(saved.activeTabId)
-                else -> newTab() // the current workspace has no tab
-            }
-        } else {
-            newTab()
-        }
-        // Thumbnails of the restored tabs come back from disk; files of any other tab are dropped. Decided from the saved
-        // session, not the tab list: a new tab may reuse the id of one whose session write never happened.
-        val restored = kept.takeIf { settingsFile.value.startupMode != StartupMode.NEWTAB }.orEmpty()
-        previewCache.restore(restored.map { it.id }.toSet())
-        if (announceSafeStart) showMessage(str(R.string.safe_start_message))
-        // The last run ended with a crash: offer the report once (it stays in Settings -> About). Not while the safe
-        // start message is up: the report stays unseen and is offered at the next launch.
-        if (!announceSafeStart) viewModelScope.launch {
-            val unseen = withContext(Dispatchers.IO) { com.voluene.monobrowser.util.CrashRecorder.takeUnseen(app) }
-            if (unseen) showMessage(str(R.string.crash_last_message), str(R.string.crash_report_action)) { shareCrashReport() }
-        }
-    }
 
     /**
      * The first frame is on screen: from now on WebViews may be created. Called by the Activity once per process (a
@@ -942,8 +850,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /**
      * User-initiated "new tab" (menu, tab switcher, palette): switches to an existing empty new tab of the same
      * kind instead of creating another one ([NewTabPolicy]). Returns the tab that is now active.
+     * [focusAddress]: null = the setting (only for a blank new tab); true = always straight to typing (widget).
      */
-    /** [focusAddress]: null = the setting (only for a blank new tab); true = always straight to typing (widget). */
     fun openNewTab(isPrivate: Boolean = false, focusAddress: Boolean? = null): Long {
         // De-duplication is per workspace: an empty tab of another workspace is not reused.
         val reusable = NewTabPolicy.findReusable(
@@ -1008,6 +916,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         cancelDialogsOf(id)
         media.onTabClosing(id)
         reading.onTabClosing(id)
+        historyRecorder.onTabClosed(id)
         previewCache.remove(id)
         _loadProgress.update { it - id }
         pendingBlocked.remove(id)
@@ -1245,10 +1154,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // --- Navigation ---
 
-    /** Input from the address bar (URL or search query). */
     /** [url] without tracking parameters when the setting is on. */
     fun cleanUrl(url: String): String = if (settingsFile.value.stripTracking) TrackingParams.clean(url) else url
 
+    /** Input from the address bar (URL or search query). */
     fun navigate(id: Long, input: String) {
         when (val internal = InternalPages.parse(input)) {
             is InternalTarget.Page -> { _internalPageRequests.trySend(internal.page); return }
@@ -1837,10 +1746,6 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     // --- Memory pressure ---
 
-    /**
-     * The system is short of memory: drop the tab previews and put every tab that is not on screen to sleep (its
-     * state is saved and it wakes when shown). Tabs marked "never sleep", private tabs and tabs playing media stay.
-     */
     /** `onTrimMemory`: what to give back depends on how bad it is (see [MemoryBudget.trimAction]). */
     fun onTrimMemory(level: Int) {
         when (MemoryBudget.trimAction(level)) {
@@ -1854,6 +1759,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         }
     }
 
+    /**
+     * The system is short of memory: drop the tab previews and put every tab that is not on screen to sleep (its
+     * state is saved and it wakes when shown). Tabs marked "never sleep", private tabs and tabs playing media stay.
+     */
     fun onLowMemory() {
         previewCache.clear()
         com.voluene.monobrowser.media.Artwork.clearCache()
@@ -2017,6 +1926,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         loadGuard.onHistoryUpdated(tabId, url)
         highlightControl.onHistoryUpdated(tabId, url)
         elementPicker.onNavigated(tabId, url)
+        historyRecorder.onRouteChanged(tabId, url)
         // A single-page app swapped its view: once it has drawn, if the strip is on screen now.
         if (tabId == _activeTabId.value && _pageReserve.value) mainHandler.postDelayed({ samplePageStrip(tabId) }, STRIP_SPA_DELAY_MS)
     }
@@ -2914,11 +2824,115 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     private fun toast(@StringRes res: Int, vararg args: Any) = core.toast(res, *args)
 
+    /**
+     * Restores the session and opens the first tab. Has to stay below every property of this class: Kotlin runs initializers
+     * in the order they are written, so a property declared further down would still be null here (or reset afterwards).
+     */
+    init {
+        webMedia.control = this
+        monoApp.exitCleaner = exitCleaner
+        handoff.host = handoffControl
+        // Page theme inputs changed (global mode, darken switch, per-site overrides): restyle every live page.
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                settingsFile.state.map { it.pageThemeMode to it.darkenPages }.distinctUntilChanged(),
+                siteThemes.state,
+                siteThemes.privateState,
+            ) { _, _, _ -> }.drop(1).collect { appearance.reapplyAll() }
+        }
+        // Userscripts or their private-tab switch changed (also: loaded from disk): re-register on every live WebView.
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(monoApp.userscripts.scripts, settingsFile.state.map { it.userscriptsInPrivate }) { _, _ -> }
+                .drop(1).collect { userscriptControl.reapplyAll() }
+        }
+        // Reopened in the same process (Back closed the Activity): the newest session may still be on its way to disk.
+        val saved = monoApp.latestSession ?: monoApp.consumePreloadedSession { sessionStore.load() }
+        // The safe-start tab and message once per process, not again for every manager before the launch settles.
+        val announceSafeStart = pool.restoreDisabled && !monoApp.safeStartAnnounced
+        if (announceSafeStart) monoApp.safeStartAnnounced = true
+        if (saved != null) {
+            _workspaces.value = saved.workspaces
+            _currentWorkspaceId.value = saved.currentWorkspaceId
+        }
+        // Tabs not opened for too long go into the archive before they are listed at all (never the active one, nor the
+        // other pane of its split; private tabs are not in the file).
+        val now = System.currentTimeMillis()
+        val inactive: Set<Long> = if (saved == null) emptySet() else {
+            val shown = saved.splitByWorkspace[saved.currentWorkspaceId]?.takeIf { saved.activeTabId == it.leftTabId || saved.activeTabId == it.rightTabId }
+            val candidates = saved.tabs.map { TabArchive.Candidate(it.id, it.url, false, it.pinned || it.neverSleep, it.lastActiveAt) }
+            val visible = setOfNotNull(saved.activeTabId, shown?.leftTabId, shown?.rightTabId)
+            TabArchive.select(candidates, now, settingsFile.value.archiveTabsAfterDays, visible).toSet()
+        }
+        val kept = saved?.tabs.orEmpty().filter { it.id !in inactive }
+        kept.forEach { lastActiveAt[it.id] = it.lastActiveAt.takeIf { at -> at > 0 } ?: now }
+        _archivedTabs.value = TabArchive.add(
+            saved?.archived.orEmpty(),
+            saved?.tabs.orEmpty().filter { it.id in inactive }.sortedByDescending { it.lastActiveAt }.map { ArchivedTab(it.url, it.title, now) },
+        )
+        if (saved != null && saved.tabs.isNotEmpty() && settingsFile.value.startupMode == StartupMode.NEWTAB) {
+            // "On startup: new tab": the previous tabs stay reachable through "Reopen closed tab".
+            nextId = saved.nextTabId
+            val previous = kept.filter { it.url.isNotBlank() }.map { ClosedTab(it.url, it.title) }.reversed()
+            _recentlyClosed.value = (previous + saved.recentlyClosed).take(SessionCodec.MAX_RECENTLY_CLOSED)
+            persist.launch { sessionStore.pruneTabStates(emptySet()) }
+            newTab()
+        } else if (saved != null && saved.tabs.isNotEmpty()) {
+            nextId = saved.nextTabId
+            _tabs.value = kept.map {
+                Tab(
+                    id = it.id, title = it.title, url = it.url, neverSleep = it.neverSleep, sleeping = true,
+                    workspaceId = it.workspaceId, desktopMode = it.desktopMode, pinned = it.pinned,
+                )
+            }
+            _recentlyClosed.value = saved.recentlyClosed
+            _usedOrder.value = saved.usedOrder.filterNot { it in inactive }
+            activeByWorkspace.putAll(saved.activeTabIdByWorkspace.filterValues { it !in inactive })
+            // Splits come back only with the tabs they were made of (a safe start / an empty workspace opens a fresh tab instead).
+            if (!announceSafeStart && saved.activeTabId != 0L) {
+                splitControl.restore(
+                    SplitOps.sanitize(
+                        saved.splitByWorkspace.filterValues { it.leftTabId != it.rightTabId }
+                            .mapValues { (_, p) -> SplitPair(p.leftTabId, p.rightTabId, p.ratio) },
+                        _tabs.value.map { SplitTab(it.id, it.workspaceId, it.isPrivate) },
+                        saved.workspaces.map { it.id }.toSet(),
+                    ),
+                )
+            }
+            val keep = kept.map { it.id }.toSet()
+            persist.launch { sessionStore.pruneTabStates(keep) }
+            when {
+                // Safe start: the tabs stay in the list (asleep, they load their URL when tapped), a start page in front.
+                announceSafeStart -> newTab()
+                saved.activeTabId != 0L -> activate(saved.activeTabId)
+                else -> newTab() // the current workspace has no tab
+            }
+        } else {
+            newTab()
+        }
+        // Thumbnails of the restored tabs come back from disk; files of any other tab are dropped. Decided from the saved
+        // session, not the tab list: a new tab may reuse the id of one whose session write never happened.
+        val restored = kept.takeIf { settingsFile.value.startupMode != StartupMode.NEWTAB }.orEmpty()
+        previewCache.restore(restored.map { it.id }.toSet())
+        if (announceSafeStart) showMessage(str(R.string.safe_start_message))
+        // A data file that could not be read was replaced by an empty one (its content is kept aside, see StateFile).
+        viewModelScope.launch {
+            val damaged = withContext(Dispatchers.IO) {
+                listOf(settingsFile to R.string.damaged_settings, bookmarkFile to R.string.damaged_bookmarks, highlightFile to R.string.damaged_highlights)
+                    .filter { (file, _) -> file.damagedNow }.map { (_, name) -> name }
+            }
+            if (damaged.isNotEmpty()) showMessage(str(R.string.damaged_message, damaged.joinToString(", ") { str(it) }))
+        }
+        // The last run ended with a crash: offer the report once (it stays in Settings -> About). Not while the safe
+        // start message is up: the report stays unseen and is offered at the next launch.
+        if (!announceSafeStart) viewModelScope.launch {
+            val unseen = withContext(Dispatchers.IO) { com.voluene.monobrowser.util.CrashRecorder.takeUnseen(app) }
+            if (unseen) showMessage(str(R.string.crash_last_message), str(R.string.crash_report_action)) { shareCrashReport() }
+        }
+    }
+
     private companion object {
         const val TAG = BROWSER_LOG_TAG
         const val STRIP_SPA_DELAY_MS = 600L
-        const val PRIVATE_PROFILE = PRIVATE_PROFILE_NAME
-        const val TOP_SITES_WINDOW_MS = 90L * 24 * 60 * 60 * 1000
         const val BLOCKED_FLUSH_MS = 250L
     }
 }

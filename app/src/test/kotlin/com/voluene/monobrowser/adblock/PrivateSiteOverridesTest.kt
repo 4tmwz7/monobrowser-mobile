@@ -90,4 +90,17 @@ class PrivateSiteOverridesTest {
         assertNull(PrivateSiteOverrides.lookup("other.com", map))
         assertNull(PrivateSiteOverrides.lookup(null, map))
     }
+
+    @Test
+    fun `a repeated question sees a switch changed in between`() {
+        val overrides = PrivateSiteOverrides()
+        val page = "https://news.a.com/x"
+        overrides.setAdblock("a.com", false)
+        assertEquals(false, overrides.adblockFor(page))
+        assertEquals(false, overrides.adblockFor(page))
+        overrides.setAdblock("a.com", true)
+        assertEquals(true, overrides.adblockFor(page))
+        overrides.clear()
+        assertEquals(null, overrides.adblockFor(page))
+    }
 }

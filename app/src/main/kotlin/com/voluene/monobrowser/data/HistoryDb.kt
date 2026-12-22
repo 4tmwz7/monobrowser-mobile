@@ -21,7 +21,6 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             "CREATE TABLE history (_id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "title TEXT NOT NULL DEFAULT '', visited_at INTEGER NOT NULL)",
         )
-        db.execSQL("CREATE INDEX history_visited ON history (visited_at)")
         db.execSQL("CREATE INDEX history_url ON history (url)")
         db.execSQL("CREATE INDEX history_visited_url ON history (visited_at, url)")
         createUrlSummaryTable(db)
@@ -35,6 +34,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
             createUrlSummaryTable(db)
             rebuildUrlSummary(db)
         }
+        // Covered by history_visited_url; it only made every visit write one more index.
+        if (oldVersion < 4) db.execSQL("DROP INDEX IF EXISTS history_visited")
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -42,7 +43,6 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
         // compatible, otherwise drop and recreate instead of failing with SQLiteException.
         db.execSQL("DROP TABLE IF EXISTS history_urls")
         runCatching {
-            db.execSQL("CREATE INDEX IF NOT EXISTS history_visited ON history (visited_at)")
             db.execSQL("CREATE INDEX IF NOT EXISTS history_url ON history (url)")
             db.execSQL("CREATE INDEX IF NOT EXISTS history_visited_url ON history (visited_at, url)")
             createUrlSummaryTable(db)
@@ -311,7 +311,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context.applicationContext,
     private fun escapeLike(text: String) = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     private companion object {
-        const val DB_VERSION = 3
+        const val DB_VERSION = 4
         const val DEDUPE_MS = 5_000L
         const val MAX_ROWS = 10_000
         const val PRUNE_EVERY = 100L

@@ -12,12 +12,17 @@ class SessionStore(private val dir: File) {
     private val sessionFile = File(dir, "session.json")
     private val stateDir = File(dir, "tabstate")
 
-    fun load(): SessionData? =
-        runCatching { SessionCodec.decode(sessionFile.readText()) }.getOrNull()
-
-    fun save(data: SessionData) {
-        runCatching { writeTextAtomically(sessionFile, SessionCodec.encode(data)) }
+    /** The saved session; an unreadable file is moved aside (`session.json.damaged`), so the next save does not replace it. */
+    fun load(): SessionData? {
+        if (!sessionFile.isFile) return null
+        runCatching { SessionCodec.decode(sessionFile.readText()) }.getOrNull()?.let { return it }
+        val damaged = File(dir, sessionFile.name + ".damaged")
+        damaged.delete()
+        sessionFile.renameTo(damaged)
+        return null
     }
+
+    fun save(data: SessionData): Boolean = runCatching { writeTextAtomically(sessionFile, SessionCodec.encode(data)) }.isSuccess
 
     fun readTabState(id: Long): ByteArray? = runCatching { File(stateDir, "$id.bin").readBytes() }.getOrNull()
 

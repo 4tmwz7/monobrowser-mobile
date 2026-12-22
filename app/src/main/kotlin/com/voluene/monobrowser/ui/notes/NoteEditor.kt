@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +80,7 @@ import com.voluene.monobrowser.notes.LineKind
 import com.voluene.monobrowser.notes.MarkdownEditing
 import com.voluene.monobrowser.notes.MarkdownHighlight
 import com.voluene.monobrowser.notes.NoteFormat
+import com.voluene.monobrowser.notes.NoteText
 import com.voluene.monobrowser.notes.NotesRepository
 import com.voluene.monobrowser.notes.TextState
 import com.voluene.monobrowser.ui.common.ConfirmDialog
@@ -152,13 +154,28 @@ internal fun NoteEditor(
         }
         if (value.text.isBlank()) focus.requestFocus()
     }
+    // A sync replaced the text while the note is open: show it, or the next keystroke would write the old one back. Undo
+    // returns to what was here.
+    LaunchedEffect(id) {
+        repository.synced.collect { ids ->
+            if (!loaded || id !in ids) return@collect
+            val text = repository.readAsync(id)
+            if (text == value.text) return@collect
+            val caret = value.selection.end.coerceAtMost(text.length)
+            value = TextFieldValue(text, TextRange(caret))
+            initialText = text
+            history.record(TextState(text, caret), typing = false)
+            historyTick++
+        }
+    }
     var savedAt by remember(id) {
-        mutableStateOf(repository.notes.value.firstOrNull { it.id == id }?.modified ?: System.currentTimeMillis())
+        mutableLongStateOf(repository.notes.value.firstOrNull { it.id == id }?.modified ?: System.currentTimeMillis())
     }
     LaunchedEffect(value.text, loaded) {
         // After the debounced write (see NotesRepository.save); not for merely opening the note.
         if (loaded && value.text != initialText) {
             delay(700)
+            while (!repository.isSaved(id)) delay(500) // slow or full storage: do not claim it is saved
             savedAt = System.currentTimeMillis()
         }
     }
@@ -171,6 +188,10 @@ internal fun NoteEditor(
      */
     fun commit(next: TextState, typing: Boolean, field: TextFieldValue? = null) {
         if (!loaded) return
+        if (!NoteText.fits(value.text, next.text)) {
+            android.widget.Toast.makeText(context, context.getString(R.string.notes_full), android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         value = field ?: TextFieldValue(next.text, TextRange(next.start.coerceIn(0, next.text.length), next.end.coerceIn(0, next.text.length)))
         history.record(next, typing)
         historyTick++

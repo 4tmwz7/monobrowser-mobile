@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -87,8 +88,11 @@ class UpdateManager(context: Context) {
             while (isActive) {
                 if (settings.value.autoUpdateCheck &&
                     UpdateSchedule.isAutoCheckDue(_status.value.lastCheckMs, System.currentTimeMillis())
-                ) check(manual = false)
-                delay(UpdateSchedule.PERIOD_MS)
+                ) {
+                    check(manual = false)
+                    _status.first { it.phase != UpdatePhase.CHECKING }
+                }
+                delay(UpdateSchedule.nextDelayMs(_status.value.lastCheckFailed))
             }
         }
     }
@@ -148,7 +152,7 @@ class UpdateManager(context: Context) {
 
     // ---- download + install ----
 
-    fun canInstall(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+    fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
     /** System screen where the user allows this app to install packages. */
     fun installPermissionIntent(): Intent =

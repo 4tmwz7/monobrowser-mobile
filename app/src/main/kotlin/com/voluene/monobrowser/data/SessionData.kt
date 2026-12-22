@@ -64,7 +64,8 @@ data class SessionData(
 
 object SessionCodec {
     const val VERSION = 6
-    const val MAX_TABS = 200
+    /** Only a bound for a broken file: tabs past it would be lost at the next start, so nobody should ever get there. */
+    const val MAX_TABS = 5_000
     const val MAX_RECENTLY_CLOSED = 25
     const val MAX_ARCHIVED = 200
     private const val MAX_URL_LENGTH = 4096

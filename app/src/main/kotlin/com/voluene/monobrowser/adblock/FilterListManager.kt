@@ -368,7 +368,8 @@ internal class FilterListManager(
         // A custom list that fails is not retried with the backoff (a wrong URL would retry for ever).
         failedIds.forEach { id -> if (id.startsWith(FilterLists.CUSTOM_PREFIX)) customFailed.add(id) else pending.add(id) }
         val needRebuild = rebuildNext || changed > 0 || !hasEngine || !cacheFile.isFile
-        rebuildNext = false
+        // Until an engine is built from the new files: they come back as "not modified" in the next round.
+        rebuildNext = needRebuild
         val files = engineFiles()
         Log.i(NativeAdblock.TAG, "lists: ok $succeeded/${toFetch.size} (changed=$changed) in ${clock() - t0} ms, failed=$failedIds, on disk ${files.size}")
         if (succeeded == 0 && toFetch.isNotEmpty() && (hasEngine || files.isEmpty())) {
@@ -391,6 +392,7 @@ internal class FilterListManager(
             Log.i(NativeAdblock.TAG, "engine built from ${files.size} lists in ${clock() - b0} ms")
             // Publish first to release the previous native engine before allocating the serialization buffer.
             publish(engine)
+            rebuildNext = false
             if (pending.isEmpty() && builtInComplete()) {
                 if (!engine.save(cacheFile.absolutePath)) Log.w(NativeAdblock.TAG, "cache save failed")
             }

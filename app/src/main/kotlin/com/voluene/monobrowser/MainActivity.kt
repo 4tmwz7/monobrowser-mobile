@@ -347,7 +347,6 @@ class MainActivity : ComponentActivity(), ActivityHost {
     private var hdrWanted = false
 
     private fun setHdr(on: Boolean) {
-        if (Build.VERSION.SDK_INT < com.voluene.monobrowser.browser.HdrPolicy.MIN_SDK) return
         val mode = if (on) android.content.pm.ActivityInfo.COLOR_MODE_HDR else android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
         if (window.colorMode != mode) runCatching { window.colorMode = mode }
         tabManager.hdrWindow = on && window.colorMode == android.content.pm.ActivityInfo.COLOR_MODE_HDR
@@ -410,7 +409,6 @@ class MainActivity : ComponentActivity(), ActivityHost {
     // --- Picture in picture ---
 
     private fun pictureInPictureParams(): android.app.PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         // In the window a paused video stays (with a play button); entering needs one that plays.
         val video = tabManager.pictureInPictureVideo(requirePlaying = false)
         val canEnter = video?.playing == true
@@ -454,14 +452,12 @@ class MainActivity : ComponentActivity(), ActivityHost {
     /** The window's shape while it shows the whole page (measured before the window shrank). */
     private var pageRatio: Pair<Int, Int>? = null
 
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private fun playPauseAction(playing: Boolean): android.app.RemoteAction {
         val media = com.voluene.monobrowser.media.MediaPlaybackService
         return if (playing) pictureInPictureAction(media.ACTION_PAUSE, R.string.media_pause, android.R.drawable.ic_media_pause, 11)
         else pictureInPictureAction(media.ACTION_PLAY, R.string.media_play, android.R.drawable.ic_media_play, 12)
     }
 
-    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private fun pictureInPictureAction(action: String, label: Int, icon: Int, request: Int): android.app.RemoteAction {
         val intent = android.app.PendingIntent.getService(
             this, request, Intent(this, WebMediaService::class.java).setAction(action),
@@ -472,13 +468,11 @@ class MainActivity : ComponentActivity(), ActivityHost {
     }
 
     private fun updatePictureInPicture() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         pictureInPictureParams()?.let { runCatching { setPictureInPictureParams(it) } }
     }
 
     override fun enterPictureInPicture(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         if (tabManager.pictureInPictureVideo() == null) return false
         val params = pictureInPictureParams() ?: return false
@@ -588,6 +582,9 @@ class MainActivity : ComponentActivity(), ActivityHost {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        // Reopened from Recents after the process ended: the system hands over the intent the task was started with, which
+        // was dealt with back then (a link would open once more; a file's read grant is gone).
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val text = when (intent.action) {
             Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
@@ -596,10 +593,7 @@ class MainActivity : ComponentActivity(), ActivityHost {
         }
         when (val request = IncomingIntent.parse(intent.action, intent.dataString, text, intent.getStringExtra(IncomingIntent.EXTRA_ID), intent.type)) {
             is IncomingRequest.Open -> tabManager.openExternalInput(request.input)
-            // Reopened from Recents after the process ended: the read grant of the old intent is gone, nothing to show.
-            is IncomingRequest.OpenContent -> if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-                intent.data?.let { tabManager.openLocalDocument(it, request.mimeType) }
-            }
+            is IncomingRequest.OpenContent -> intent.data?.let { tabManager.openLocalDocument(it, request.mimeType) }
             is IncomingRequest.NewTab ->
                 if (request.focusAddress) tabManager.openNewTab(request.isPrivate, focusAddress = true) else tabManager.openNewTab(request.isPrivate)
             IncomingRequest.ReopenClosed -> if (!tabManager.reopenClosedTab()) tabManager.openNewTab()

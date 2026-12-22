@@ -259,13 +259,7 @@
     <string name="onboarding_language_hint">Zmiana działa od razu.</string>
     <string name="onboarding_search_heading">Wyszukiwarka</string>
     <string name="onboarding_search_text">Używana przez pasek adresu dla wszystkiego, co nie jest adresem strony.</string>
-    <string name="onboarding_google_hint">Szybkie wyniki wyszukiwania Google.</string>
-    <string name="onboarding_ddg_hint">Wyszukiwanie z naciskiem na prywatność.</string>
-    <string name="onboarding_search_more">Własny adres wyszukiwarki ustawisz w Ustawieniach.</string>
     <string name="onboarding_toolbar_heading">Pasek</string>
-    <string name="onboarding_toolbar_text">Gdzie ma być pasek adresu?</string>
-    <string name="onboarding_toolbar_bottom_hint">W zasięgu kciuka (zalecane)</string>
-    <string name="onboarding_toolbar_top_hint">Klasyczne miejsce, u góry ekranu</string>
     <string name="onboarding_default_heading">Przeglądarka domyślna</string>
     <string name="onboarding_default_text">Otwieraj linki z innych aplikacji w MonoBrowser.</string>
     <string name="onboarding_default_button">Ustaw jako domyślną przeglądarkę</string>
@@ -362,7 +356,6 @@
     <string name="update_notice_channel">Aktualizacje</string>
     <string name="update_notice_title">MonoBrowser zaktualizowany do %1$s</string>
     <string name="update_notice_text">Dotknij, aby otworzyć</string>
-    <string name="update_section">Aktualizacje</string>
     <string name="update_auto">Sprawdzaj aktualizacje automatycznie</string>
     <string name="update_auto_hint">Przy starcie i co 6 godzin. Nic nie jest pobierane bez Twojej zgody.</string>
     <string name="update_current">Obecna wersja</string>
@@ -457,15 +450,10 @@
     <string name="reader_pause">Wstrzymaj czytanie</string>
     <string name="reader_text_options">Opcje tekstu</string>
     <string name="reader_speed">Prędkość czytania</string>
-    <string name="menu_translate">Przetłumacz stronę</string>
     <string name="translate_page">Przetłumacz stronę</string>
     <string name="settings_search">Szukaj w ustawieniach</string>
     <string name="tips_title">Gesty i skróty</string>
     <string name="tips_hint">Przesunięcia i przytrzymania, które oszczędzają czas</string>
-    <string name="tip_swipe_bar">Przesuń pasek adresu w bok</string>
-    <string name="tip_swipe_bar_text">Przejdź do następnej lub poprzedniej karty.</string>
-    <string name="tip_swipe_up">Przesuń pasek adresu w górę</string>
-    <string name="tip_swipe_up_text">Otwórz wszystkie karty (w dół, gdy pasek jest u góry).</string>
     <string name="tip_counter">Przytrzymaj licznik kart</string>
     <string name="tip_counter_text">Otwórz nową kartę.</string>
     <string name="tip_back_hold">Przytrzymaj wstecz lub dalej</string>
@@ -496,7 +484,6 @@
     <string name="downloads_count">Pobierane pliki: %1$d</string>
     <string name="downloads_progress">%1$s z %2$s</string>
     <string name="downloads_cancel">Anuluj</string>
-    <string name="sync_section">Synchronizacja</string>
     <string name="sync_setup">Skonfiguruj synchronizację</string>
     <string name="sync_setup_hint">Zakładki, przypięte strony, lista do przeczytania i notatki w pliku na Dysku Google lub w innej chmurze</string>
     <string name="sync_setup_text">MonoBrowser trzyma plik synchronizacji w miejscu, które wybierzesz: na Dysku Google, w OneDrive, Dropbox, Nextcloud albo na tym urządzeniu. Na pierwszym urządzeniu utwórz nowy plik, na kolejnych wybierz ten sam plik.</string>
@@ -518,8 +505,12 @@
     <string name="sync_error_access">Brak dostępu do pliku synchronizacji. Zatrzymaj synchronizację i wybierz plik ponownie.</string>
     <string name="sync_error_format">To nie jest plik synchronizacji MonoBrowser.</string>
     <string name="sync_error_io">Nie udało się odczytać ani zapisać pliku (brak sieci?). Spróbuję ponownie.</string>
+    <string name="sync_deletions_hint">Czeka na decyzję: na tym urządzeniu brakuje zsynchronizowanych pozycji (%1$d). Dotknij, aby wybrać.</string>
+    <string name="sync_deletions_title">Usunąć z pliku synchronizacji?</string>
+    <string name="sync_deletions_message">Pozycje, których brakuje na tym urządzeniu: %1$d. Jeśli usunięcie było celowe, usuń je też na innych urządzeniach. Jeśli nie, przywróć je z pliku synchronizacji.</string>
+    <string name="sync_deletions_restore">Przywróć</string>
+    <string name="sync_deletions_delete">Usuń wszędzie</string>
     <string name="menu_pip">Okienko wideo</string>
-    <string name="pip_unavailable">Pływające okienka wideo nie są dostępne na tym urządzeniu</string>
     <string name="settings_pip">Wideo w pływającym okienku</string>
     <string name="settings_pip_hint">Wyjście z aplikacji podczas odtwarzania wideo w bieżącej karcie przenosi je do małego okienka. Wideo gra też w tle przy wyłączonym ekranie.</string>
     <string name="menu_more">Więcej</string>
@@ -596,6 +587,11 @@
     <!-- Stabilność (0.3, etap 1) -->
     <string name="safe_start_message">Karty nie zostały otwarte: MonoBrowser zamykał się przy starcie. Są na liście kart.</string>
     <string name="crash_last_message">MonoBrowser ostatnio nieoczekiwanie się zamknął.</string>
+    <string name="damaged_message">Nie udało się odczytać uszkodzonych danych, zaczynają od nowa: %1$s. Uszkodzony plik został zachowany.</string>
+    <string name="damaged_settings">ustawienia</string>
+    <string name="damaged_bookmarks">zakładki</string>
+    <string name="damaged_highlights">zakreślenia</string>
+    <string name="notes_full">Ta notatka osiągnęła maksymalną długość</string>
     <string name="crash_report_action">Udostępnij raport</string>
     <string name="crash_report_subject">Raport błędu MonoBrowser</string>
     <string name="crash_report_title">Ostatni raport błędu</string>
@@ -845,7 +841,6 @@
     <string name="settings_tabbar_top">Góra</string>
     <string name="settings_tabbar_side">Bok</string>
     <string name="settings_tabbar_off">Wyłączony</string>
-    <string name="tabstrip_label">Karty</string>
     <string name="tabstrip_workspace">Przestrzeń: %1$s</string>
     <string name="tabstrip_all_tabs">Wszystkie karty</string>
     <string name="tabstrip_collapse">Zwiń listę kart</string>
@@ -995,7 +990,6 @@
     <string name="site_identity_link">Połącz z inną witryną…</string>
     <string name="site_identity_link_title">Połącz %1$s z witryną</string>
     <string name="site_identity_link_hint">example.com</string>
-    <string name="site_identity_link_note">Obie witryny będą od teraz miały jedną tożsamość; możesz zostać wylogowany z jednej z nich.</string>
     <string name="site_identity_clear">Wyczyść dane tej witryny</string>
     <string name="site_identity_clear_title">Wyczyścić dane witryny %1$s?</string>
     <string name="site_identity_clear_text">Usuwa ciasteczka, dane i pamięć podręczną tej tożsamości. Karty z nią wczytają się wylogowane.</string>

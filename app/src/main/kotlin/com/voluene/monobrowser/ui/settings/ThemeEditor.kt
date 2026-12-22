@@ -27,8 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,29 +161,43 @@ private fun HexField(value: String, onValid: (String) -> Unit) {
     )
 }
 
+/** Shortest time between two theme updates while a colour slider is dragged. */
+private const val DRAG_UPDATE_MS = 200L
+
 /** Hue / saturation / brightness sliders for one colour (flat gradient tracks, a square thumb). */
 @Composable
 private fun HsvPicker(hex: String, onChange: (String) -> Unit) {
     var hsv by remember { mutableStateOf(CustomThemes.hexToHsv(hex)) }
     // A change from outside (the hex field) replaces the sliders; the hue survives the grey/black colours that lose it.
-    LaunchedEffect(hex) { if (CustomThemes.hsvToHex(hsv) != hex) hsv = CustomThemes.hexToHsv(hex) }
-    fun set(next: Hsv) { hsv = next; onChange(CustomThemes.hsvToHex(next)) }
+    // While a finger is down the sliders lead: the theme follows a little behind.
+    var dragging by remember { mutableStateOf(false) }
+    var sentAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(hex) { if (!dragging && CustomThemes.hsvToHex(hsv) != hex) hsv = CustomThemes.hexToHsv(hex) }
+    val change by rememberUpdatedState(onChange)
+    // Every change recolours the app and is stored: a few times a second is enough while dragging, the last one always counts.
+    fun set(next: Hsv) {
+        hsv = next
+        dragging = true
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - sentAt >= DRAG_UPDATE_MS) { sentAt = now; change(CustomThemes.hsvToHex(next)) }
+    }
+    fun done() { dragging = false; change(CustomThemes.hsvToHex(hsv)) }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val hues = (0..6).map { hexColor(CustomThemes.hsvToHex(Hsv(it * 60f, 1f, 1f))) }
-        PickerSlider(R.string.theme_slider_hue, hsv.h / 360f, Brush.horizontalGradient(hues)) { set(hsv.copy(h = it * 359.99f)) }
+        PickerSlider(R.string.theme_slider_hue, hsv.h / 360f, Brush.horizontalGradient(hues), ::done) { set(hsv.copy(h = it * 359.99f)) }
         PickerSlider(
             R.string.theme_slider_saturation, hsv.s,
-            Brush.horizontalGradient(listOf(hexColor(CustomThemes.hsvToHex(hsv.copy(s = 0f))), hexColor(CustomThemes.hsvToHex(hsv.copy(s = 1f))))),
+            Brush.horizontalGradient(listOf(hexColor(CustomThemes.hsvToHex(hsv.copy(s = 0f))), hexColor(CustomThemes.hsvToHex(hsv.copy(s = 1f))))), ::done,
         ) { set(hsv.copy(s = it)) }
         PickerSlider(
             R.string.theme_slider_value, hsv.v,
-            Brush.horizontalGradient(listOf(Color.Black, hexColor(CustomThemes.hsvToHex(hsv.copy(v = 1f))))),
+            Brush.horizontalGradient(listOf(Color.Black, hexColor(CustomThemes.hsvToHex(hsv.copy(v = 1f))))), ::done,
         ) { set(hsv.copy(v = it)) }
     }
 }
 
 @Composable
-private fun PickerSlider(label: Int, fraction: Float, brush: Brush, onChange: (Float) -> Unit) {
+private fun PickerSlider(label: Int, fraction: Float, brush: Brush, onDone: () -> Unit, onChange: (Float) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Text(stringResource(label), color = scheme.onBackground.copy(alpha = 0.7f), fontSize = 12.sp)
     Box(
@@ -195,6 +211,7 @@ private fun PickerSlider(label: Int, fraction: Float, brush: Brush, onChange: (F
                         change.consume()
                         onChange((change.position.x / size.width).coerceIn(0f, 1f))
                     }
+                    onDone()
                 }
             },
     ) {

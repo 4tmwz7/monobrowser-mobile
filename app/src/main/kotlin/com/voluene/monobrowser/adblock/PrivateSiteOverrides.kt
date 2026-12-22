@@ -20,7 +20,17 @@ class PrivateSiteOverrides {
     val fingerprint: StateFlow<Map<String, Boolean>> = _fingerprint
 
     /** The override for [hostOrUrl]: its own entry, else the one of the nearest parent domain; null when there is none. */
-    fun adblockFor(hostOrUrl: String?): Boolean? = lookup(hostOrUrl, _adblock.value)
+    fun adblockFor(hostOrUrl: String?): Boolean? {
+        val overrides = _adblock.value
+        if (overrides.isEmpty() || hostOrUrl == null) return null
+        // Asked for every request of a page, always with the page's address: parsed once, not every time.
+        lastLookup?.let { if (it.overrides === overrides && it.input == hostOrUrl) return it.result }
+        return lookup(hostOrUrl, overrides).also { lastLookup = Lookup(hostOrUrl, overrides, it) }
+    }
+
+    private class Lookup(val input: String, val overrides: Map<String, Boolean>, val result: Boolean?)
+
+    @Volatile private var lastLookup: Lookup? = null
 
     /** Ad blocking on / off for [hostOrUrl] (and its subdomains) in private tabs. False when it is not a valid host. */
     fun setAdblock(hostOrUrl: String?, enabled: Boolean): Boolean {
@@ -58,6 +68,7 @@ class PrivateSiteOverrides {
     /** The private session ended: nothing is kept. */
     fun clear() {
         _adblock.value = emptyMap()
+        lastLookup = null
         _fingerprint.value = emptyMap()
     }
 

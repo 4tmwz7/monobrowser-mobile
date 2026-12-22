@@ -37,4 +37,9 @@ class UpdateScheduleTest {
         assertEquals(40 * 60_000L, UpdateSchedule.initialDelayMs(now - 20 * 60_000L, now))
         assertEquals(UpdateSchedule.STARTUP_DELAY_MS, UpdateSchedule.initialDelayMs(now - hour + 1_000, now))
     }
+
+    @Test fun aFailedCheckIsRetriedSooner() {
+        assertEquals(UpdateSchedule.PERIOD_MS, UpdateSchedule.nextDelayMs(lastCheckFailed = false))
+        assertEquals(UpdateSchedule.RETRY_MS, UpdateSchedule.nextDelayMs(lastCheckFailed = true))
+    }
 }

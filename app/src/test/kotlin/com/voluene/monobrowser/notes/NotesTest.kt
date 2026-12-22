@@ -40,8 +40,18 @@ class NoteTextTest {
         assertEquals("- [a (b) c](https://e/)\n", NoteText.appendPage("", "a [b]\nc", "https://e/"))
     }
 
-    @Test fun clampLimitsSize() {
-        assertEquals(NoteText.MAX_CHARS, NoteText.clamp("x".repeat(NoteText.MAX_CHARS + 5)).length)
+    @Test fun aNoteStopsGrowingAtTheLimitButCanAlwaysBeShortened() {
+        val full = "x".repeat(NoteText.MAX_CHARS)
+        assertTrue(NoteText.fits("", full))
+        assertFalse(NoteText.fits(full, full + "y"))
+        assertTrue(NoteText.fits(full + "yy", full + "y"))
+    }
+
+    @Test fun conflictIdIsAValidNoteIdAndDependsOnlyOnTheText() {
+        val id = NoteText.conflictId("text")
+        assertTrue(NotesStore(File("unused")).isValidId(id))
+        assertEquals(id, NoteText.conflictId("text"))
+        assertFalse(id == NoteText.conflictId("other"))
     }
 }
 
@@ -262,6 +272,45 @@ class NotesRepositoryTest {
         val snap = repository.snapshot()
         assertEquals(mapOf(a to "# A updated"), snap)
         assertFalse(blank in snap)
+    }
+
+    @Test fun syncAppliesOnlyWhatChangedAndKeepsNewerEdits() = runTest {
+        val repository = repo(this)
+        val a = repository.create("a")
+        val b = repository.create("b")
+        val c = repository.create("c")
+        runCurrent()
+        val seen = repository.snapshot()
+        repository.save(a, "a edited here") // while the sync is talking to the cloud
+        val fresh = repository.create("made meanwhile")
+        val skipped = repository.applySynced(seen, mapOf(a to "a from pc", b to "b from pc", "n-pc" to "new"))
+        assertEquals(setOf(a), skipped)
+        assertEquals("a edited here", repository.read(a))
+        assertEquals("b from pc", repository.read(b))
+        assertEquals("", repository.read(c))
+        assertEquals(setOf(a, b, "n-pc", fresh), repository.notes.value.map { it.id }.toSet())
+        runCurrent()
+        assertEquals(mapOf(a to "a edited here", b to "b from pc", "n-pc" to "new", fresh to "made meanwhile"), repository.snapshot())
+    }
+
+    @Test fun aSyncedNoteDeletedMeanwhileStaysDeleted() = runTest {
+        val repository = repo(this)
+        val a = repository.create("a")
+        runCurrent()
+        val seen = repository.snapshot()
+        repository.delete(a)
+        assertEquals(setOf(a), repository.applySynced(seen, mapOf(a to "a from pc")))
+        runCurrent()
+        assertEquals(emptyMap<String, String>(), repository.snapshot())
+    }
+
+    @Test fun aLongNoteIsNeverCut() = runTest {
+        val repository = repo(this)
+        val long = "x".repeat(NoteText.MAX_CHARS + 10)
+        repository.applySynced(emptyMap(), mapOf("n-long" to long))
+        assertEquals(long, repository.snapshot()["n-long"])
+        repository.save("n-long", long.dropLast(1))
+        assertEquals(long.length - 1, repository.snapshot().getValue("n-long").length)
     }
 
     @Test fun createWritesAsynchronouslyWithoutBlockingCaller() = runTest {

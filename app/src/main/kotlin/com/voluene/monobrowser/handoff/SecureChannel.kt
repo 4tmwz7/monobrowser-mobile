@@ -63,7 +63,7 @@ class SecureChannel private constructor(
         this.onClose = onClose
         socket.soTimeout = 0
         lastReceived = System.currentTimeMillis()
-        keepalive = scheduler.scheduleAtFixedRate({ keepaliveTick() }, KEEPALIVE_MS, KEEPALIVE_MS, TimeUnit.MILLISECONDS)
+        keepalive = scheduler.scheduleWithFixedDelay({ keepaliveTick() }, KEEPALIVE_MS, KEEPALIVE_MS, TimeUnit.MILLISECONDS)
         Thread({ readLoop(onMessage) }, "handoff-read").apply { isDaemon = true }.start()
     }
 

@@ -71,14 +71,18 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             }
             url.startsWith("blob:", ignoreCase = true) -> startBlobDownload(tabId, url, contentDisposition)
             UrlUtils.isHttpUrl(url) -> withStoragePermission { withNotificationPermission {
+                // The WebView is asked here, the rest (the system's download provider, our list of ids) is disk work.
                 val referer = core.webViews[tabId]?.url
-                runCatching {
-                    downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookiesFor(tabId, url), referer, private)
-                }.onSuccess { (_, name) ->
-                    core.toast(R.string.download_started, name)
-                    com.voluene.monobrowser.download.DownloadProgressService.start(core.app)
+                val cookies = cookiesFor(tabId, url)
+                core.scope.launch {
+                    val started = withContext(Dispatchers.IO) {
+                        runCatching { downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private) }
+                    }
+                    started.onSuccess { (_, name) ->
+                        core.toast(R.string.download_started, name)
+                        com.voluene.monobrowser.download.DownloadProgressService.start(core.app)
+                    }.onFailure { core.toast(R.string.download_failed) }
                 }
-                    .onFailure { core.toast(R.string.download_failed) }
             } }
             else -> core.toast(R.string.download_failed)
         }
@@ -127,8 +131,10 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
         core.toast(if (reason == "size") R.string.download_too_large else R.string.download_failed)
     }
 
-    /** The `window` object the page hands blob contents to (see [BlobDownload.script]); one per WebView. */
-    /** JavaScript side of `blob:` downloads; calls arrive on a WebView thread and are handed to the main thread. */
+    /**
+     * The `window` object a page hands the contents of `blob:` downloads to (see [BlobDownload.script]); one per WebView.
+     * Calls arrive on a WebView thread and are handed to the main thread.
+     */
     inner class BlobBridge(private val tabId: Long) {
         private val main = Handler(Looper.getMainLooper())
 

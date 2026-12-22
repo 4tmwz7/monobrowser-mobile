@@ -52,7 +52,6 @@ import com.voluene.monobrowser.ui.theme.MonoShape
 @Composable
 fun HighlightsLayer(
     manager: TabManager,
-    tabs: List<Tab>,
     privateLocked: Boolean,
     shareText: (String) -> Unit,
     openNote: (String) -> Unit,
@@ -61,6 +60,7 @@ fun HighlightsLayer(
     val saved by manager.highlights.collectAsState()
     val inMemory by manager.privateHighlights.collectAsState()
     val state = ui ?: return
+    val tabs by manager.tabs.collectAsState()
     val tab = tabs.firstOrNull { it.id == state.tabId }
     val page = tab?.let { t -> HighlightUrl.key(t.url)?.let { HighlightOps.page(if (t.isPrivate) inMemory else saved, it) } }
     val highlightId = highlightIdOf(state)

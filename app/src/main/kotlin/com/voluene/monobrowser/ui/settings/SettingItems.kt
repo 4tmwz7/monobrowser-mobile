@@ -3,6 +3,7 @@ package com.voluene.monobrowser.ui.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +52,8 @@ internal class SettingsEnv(
     val showClearOnExit: () -> Unit,
     val showSyncSetup: () -> Unit,
     val showSyncStop: () -> Unit,
+    /** A sync waits for a decision about many deletions (see SyncError.MASS_DELETION). */
+    val showSyncDeletions: () -> Unit,
     val showUpdateNotes: () -> Unit,
     /** Asks before showing the welcome screens again. */
     val showOnboardingAgain: () -> Unit,
@@ -149,7 +152,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
             val context = LocalContext.current
             val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
             // The role / PackageManager query is a binder call: made off the main thread, not during composition.
-            var resumes by remember { mutableStateOf(0) }
+            var resumes by remember { mutableIntStateOf(0) }
             androidx.compose.runtime.DisposableEffect(lifecycle) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                     if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumes++
@@ -549,11 +552,14 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
                 status.error == com.voluene.monobrowser.sync.SyncError.NO_ACCESS -> stringResource(R.string.sync_error_access)
                 status.error == com.voluene.monobrowser.sync.SyncError.NOT_A_SYNC_FILE -> stringResource(R.string.sync_error_format)
                 status.error == com.voluene.monobrowser.sync.SyncError.IO -> stringResource(R.string.sync_error_io)
+                status.error == com.voluene.monobrowser.sync.SyncError.MASS_DELETION -> stringResource(R.string.sync_deletions_hint, status.heldDeletions)
                 status.lastSyncAt > 0 -> stringResource(R.string.sync_last, formatTime(status.lastSyncAt)) +
                     (status.lastWriter.takeIf { it.isNotBlank() }?.let { "  ·  " + stringResource(R.string.sync_written_by, it) } ?: "")
                 else -> stringResource(R.string.sync_never)
             }
-            SettingRow(stringResource(R.string.sync_now), statusText, enabled = !status.running, onClick = { manager.sync.sync(force = true) })
+            SettingRow(stringResource(R.string.sync_now), statusText, enabled = !status.running, onClick = {
+                if (status.error == com.voluene.monobrowser.sync.SyncError.MASS_DELETION) env.showSyncDeletions() else manager.sync.sync(force = true)
+            })
         }
         SettingsItem.SYNC_WHAT -> if (settings.syncUri.isNotBlank()) {
             SettingRow(stringResource(R.string.sync_what), stringResource(R.string.sync_what_hint))

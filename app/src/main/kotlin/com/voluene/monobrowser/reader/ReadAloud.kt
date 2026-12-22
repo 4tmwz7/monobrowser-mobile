@@ -1,11 +1,21 @@
 package com.voluene.monobrowser.reader
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 
 /** Where read-aloud is: [block] is the article block being spoken (-1 = none). */
@@ -50,30 +60,96 @@ class ReadAloud(context: Context) {
 
     private var ready = false
     private var pendingStart: (() -> Unit)? = null
-    private var chunks: List<Pair<Int, String>> = emptyList()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Counts every start and stop: an engine callback of an earlier reading, still on its way, changes nothing. */
+    private var session = 0
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         ready = status == TextToSpeech.SUCCESS
-        if (!ready) _state.value = _state.value.copy(available = false, speaking = false)
+        if (!ready) _state.update { it.copy(available = false, speaking = false) }
         pendingStart?.takeIf { ready }?.invoke()
         pendingStart = null
     }
 
     init {
+        // Speech gives way to calls and other players; it is paused rather than turned down (nobody follows whispered text).
+        tts.setAudioAttributes(SPEECH_AUDIO)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String) {
-                val block = utteranceId.substringBefore(':').toIntOrNull() ?: return
-                _state.value = _state.value.copy(speaking = true, block = block)
+            // Called on the engine's threads: everything here changes on the main thread only.
+            private fun onMain(utteranceId: String, change: (SpeechUtterance) -> Unit) {
+                val utterance = SpeechUtterance.parse(utteranceId) ?: return
+                main.post { if (utterance.session == session) change(utterance) }
             }
 
-            override fun onDone(utteranceId: String) {
-                if (utteranceId.endsWith(LAST)) _state.value = _state.value.copy(speaking = false, block = -1, finished = true)
+            override fun onStart(utteranceId: String) = onMain(utteranceId) { u ->
+                _state.update { it.copy(speaking = true, block = u.block) }
+            }
+
+            override fun onDone(utteranceId: String) = onMain(utteranceId) { u ->
+                if (u.last) {
+                    releaseAudio()
+                    _state.update { it.copy(speaking = false, block = -1, finished = true) }
+                }
             }
 
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String) {
-                _state.value = _state.value.copy(speaking = false)
+            override fun onError(utteranceId: String) = onMain(utteranceId) {
+                releaseAudio()
+                _state.update { it.copy(speaking = false) }
             }
         })
+    }
+
+    // --- Sharing the speaker with calls and other players ---
+
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private var focused = false
+    /** Paused by a call or a short sound of another app: goes on when that is over. */
+    private var resumeOnFocus = false
+
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(SPEECH_AUDIO)
+        .setWillPauseWhenDucked(true)
+        .setOnAudioFocusChangeListener({ change ->
+            when (change) {
+                AudioManager.AUDIOFOCUS_GAIN -> if (resumeOnFocus) resume()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value.speaking) {
+                    silence()
+                    resumeOnFocus = true
+                }
+                AudioManager.AUDIOFOCUS_LOSS -> pause()
+            }
+        }, main)
+        .build()
+
+    /** Headphones were unplugged: do not go on through the speaker. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = pause()
+    }
+
+    /** False when another app keeps the speaker (a call). */
+    private fun takeAudio(): Boolean {
+        if (focused) return true
+        if (audio != null && audio.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        focused = true
+        ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+        return true
+    }
+
+    private fun releaseAudio() {
+        resumeOnFocus = false
+        if (!focused) return
+        focused = false
+        audio?.abandonAudioFocusRequest(focusRequest)
+        runCatching { app.unregisterReceiver(noisy) }
+    }
+
+    /** Stops the voice and forgets what the engine still has to report; the audio focus stays. */
+    private fun silence() {
+        session++
+        pendingStart = null
+        tts.stop()
+        _state.update { it.copy(speaking = false) }
     }
 
     /**
@@ -86,33 +162,39 @@ class ReadAloud(context: Context) {
         current = article
         currentPrivate = private
         currentTabId = tabId
-        _state.value = _state.value.copy(
-            articleUrl = article.url, title = if (private) "" else article.title, site = if (private) "" else article.site,
-            finished = false, private = private, tabId = tabId,
-        )
-        runCatching {
-            androidx.core.content.ContextCompat.startForegroundService(app, android.content.Intent(app, com.voluene.monobrowser.ReadAloudService::class.java))
+        resumeOnFocus = false
+        _state.update {
+            it.copy(
+                articleUrl = article.url, title = if (private) "" else article.title, site = if (private) "" else article.site,
+                finished = false, private = private, tabId = tabId,
+            )
         }
-        val start = {
+        runCatching {
+            ContextCompat.startForegroundService(app, Intent(app, com.voluene.monobrowser.ReadAloudService::class.java))
+        }
+        val start = start@{
             tts.language = pickLocale(article.language)
             tts.setSpeechRate(_state.value.rate)
-            chunks = Speech.chunks(article, tts.maxInputLength())
+            val todo = Speech.chunks(article, maxInputLength()).filter { it.first >= from }
             tts.stop()
-            val todo = chunks.filter { it.first >= from }
+            session++
+            if (todo.isEmpty() || !takeAudio()) {
+                _state.update { it.copy(speaking = false, block = todo.firstOrNull()?.first ?: -1) }
+                return@start
+            }
             todo.forEachIndexed { i, (block, text) ->
-                val id = if (i == todo.lastIndex) "$block:$i$LAST" else "$block:$i"
+                val id = SpeechUtterance(session, block, i, last = i == todo.lastIndex).id
                 tts.speak(text, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
             }
-            _state.value = _state.value.copy(speaking = todo.isNotEmpty(), block = todo.firstOrNull()?.first ?: -1)
+            _state.update { it.copy(speaking = true, block = todo.first().first) }
         }
         if (ready) start() else pendingStart = start
     }
 
     /** Stops speaking; [resumeFrom] tells play where to continue. */
     fun pause() {
-        pendingStart = null
-        tts.stop()
-        _state.value = _state.value.copy(speaking = false)
+        silence()
+        releaseAudio()
     }
 
     val resumeFrom: Int get() = _state.value.block.coerceAtLeast(0)
@@ -141,18 +223,20 @@ class ReadAloud(context: Context) {
 
     /** Stops and forgets the article (the media controls go away). */
     fun stop() {
+        session++
         pendingStart = null
         current = null
         currentPrivate = false
         currentTabId = null
         runCatching { tts.stop() }
-        _state.value = ReadAloudState(rate = _state.value.rate, available = _state.value.available)
+        releaseAudio()
+        _state.update { ReadAloudState(rate = it.rate, available = it.available) }
     }
 
     /** 0.8x -> 1x -> 1.25x -> 1.5x -> 0.8x; applies from the next block on (the engine reads rates per call). */
     fun cycleRate() {
         val next = Speech.nextRate(_state.value.rate)
-        _state.value = _state.value.copy(rate = next)
+        _state.update { it.copy(rate = next) }
         val article = current
         if (_state.value.speaking && article != null) play(article, resumeFrom, currentPrivate, currentTabId)
     }
@@ -162,6 +246,8 @@ class ReadAloud(context: Context) {
         current = null
         currentPrivate = false
         currentTabId = null
+        session++
+        releaseAudio()
         runCatching { tts.stop(); tts.shutdown() }
     }
 
@@ -171,10 +257,24 @@ class ReadAloud(context: Context) {
         return Locale.getDefault()
     }
 
-    private fun TextToSpeech.maxInputLength(): Int = runCatching { TextToSpeech.getMaxSpeechInputLength() }.getOrDefault(4000)
+    private fun maxInputLength(): Int = runCatching { TextToSpeech.getMaxSpeechInputLength() }.getOrDefault(4000)
 
     private companion object {
-        const val LAST = ":last"
+        val SPEECH_AUDIO: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    }
+}
+
+/** What the engine reports back: [index] is the piece of the reading [session], [block] the article block it belongs to. */
+internal data class SpeechUtterance(val session: Int, val block: Int, val index: Int, val last: Boolean) {
+    val id: String get() = "$session:$block:$index:$last"
+
+    companion object {
+        fun parse(id: String): SpeechUtterance? {
+            val parts = id.split(':')
+            if (parts.size != 4) return null
+            return SpeechUtterance(parts[0].toIntOrNull() ?: return null, parts[1].toIntOrNull() ?: return null, parts[2].toIntOrNull() ?: return null, parts[3].toBoolean())
+        }
     }
 }
 

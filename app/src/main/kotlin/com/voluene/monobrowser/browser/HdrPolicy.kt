@@ -52,7 +52,6 @@ object HdrDisplay {
     /** [config] only keys a recomposition (the app moved to another display / the display changed). */
     @Suppress("DEPRECATION", "UNUSED_PARAMETER")
     fun supported(context: android.content.Context, config: android.content.res.Configuration? = null): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < HdrPolicy.MIN_SDK) return false
         val display = display(context) ?: return false
         return runCatching {
             HdrPolicy.displaySupportsHdr(android.os.Build.VERSION.SDK_INT, display.isHdr, display.hdrCapabilities?.supportedHdrTypes)
@@ -61,7 +60,6 @@ object HdrDisplay {
 
     /** One line for the log / a bug report: what this display can do. */
     fun describe(context: android.content.Context): String {
-        if (android.os.Build.VERSION.SDK_INT < HdrPolicy.MIN_SDK) return "api<26"
         val display = display(context) ?: return "no display"
         return runCatching {
             @Suppress("DEPRECATION")

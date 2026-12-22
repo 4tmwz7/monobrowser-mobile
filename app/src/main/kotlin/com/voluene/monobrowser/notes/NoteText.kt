@@ -46,7 +46,15 @@ object NoteText {
         return if (base.isEmpty()) "$block\n" else "$base\n\n$block\n"
     }
 
-    fun clamp(text: String): String = if (text.length > MAX_CHARS) text.take(MAX_CHARS) else text
+    /** Id of the note that keeps [text] when two devices edited the same note: the same text gives the same id everywhere. */
+    fun conflictId(text: String): String = "c-" + java.security.MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Whether an edit may be taken: a note does not grow past [MAX_CHARS] in the editor. A longer one (written on another
+     * device) is kept whole and can be shortened, never cut silently.
+     */
+    fun fits(old: String, new: String): Boolean = new.length <= MAX_CHARS || new.length <= old.length
 
     /**
      * `#tags` in a note: `#` right after a space / line start / bracket, then a letter or digit, then letters, digits,

@@ -6,12 +6,9 @@ import android.webkit.WebView
 import android.webkit.WebViewDatabase
 import com.voluene.monobrowser.MonoApp
 import com.voluene.monobrowser.R
-import com.voluene.monobrowser.data.HistoryDb
 import com.voluene.monobrowser.settings.ClearOnExit
 import com.voluene.monobrowser.settings.SiteThemes
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * Wiping browsing data: "Clear browsing data" in the settings, the history / cookies / cache / storage part of "Clear
@@ -31,7 +28,7 @@ internal class PrivacyController(
     /** "Clear browsing data": history is wiped on a background thread, WebView data on the main thread. */
     fun clearBrowsingData(history: Boolean, cookies: Boolean, cache: Boolean, siteStorage: Boolean, silent: Boolean) {
         if (history) {
-            core.scope.launch(Dispatchers.IO) { historyRecorder.clear() }
+            historyRecorder.clear()
             monoApp.siteCost.reset() // the sites' cost numbers are a record of the sites visited too
         }
         clearWebData(cookies, cache, siteStorage)
@@ -67,15 +64,8 @@ internal class PrivacyController(
 
     /** The history and site icons go on the app's persist lane (the ViewModel is cleared right after an exit). */
     fun clearHistoryInBackground() {
-        val app = core.app
-        val icons = historyRecorder.favicons
         monoApp.siteCost.reset()
-        monoApp.persistScope.launch {
-            runCatching { HistoryDb(app).use { it.clear() } }
-            runCatching { icons.clear() }
-            // On this lane, which an Exit drains before the process ends.
-            com.voluene.monobrowser.widget.WidgetUpdates.renderNow(app, com.voluene.monobrowser.widget.WidgetKind.TILES)
-        }
+        historyRecorder.clear() // on that lane, which an Exit drains before the process ends
     }
 
     /** Called after the last private tab is closed. */

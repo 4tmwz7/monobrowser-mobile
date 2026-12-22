@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -211,8 +212,8 @@ fun Modifier.cornerSafeHorizontalPadding(
 /** Insets (px) that [cornerSafeHorizontalPadding] measured; read by the element and by non-measuring copies of it. */
 @Stable
 class CornerInsets {
-    var start by mutableStateOf(0f)
-    var end by mutableStateOf(0f)
+    var start by mutableFloatStateOf(0f)
+    var end by mutableFloatStateOf(0f)
     internal var lastRect: Rect? = null
     internal var lastInsets: AndroidWindowInsets? = null
     internal var lastFromBottom: Boolean = false

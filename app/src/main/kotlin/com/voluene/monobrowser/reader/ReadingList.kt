@@ -1,5 +1,6 @@
 package com.voluene.monobrowser.reader
 
+import com.voluene.monobrowser.sync.SyncMerge
 import com.voluene.monobrowser.util.writeTextAtomically
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +105,13 @@ class ReadingList(
     private val removals = AtomicLong()
     private val removedAt = ConcurrentHashMap<String, Long>()
 
+    /** A list row and the state of the file it was read from. */
+    private class Row(val modified: Long, val length: Long, val info: SavedArticleInfo)
+
+    /** Rows by entry id (guarded by [lock]): a change reads only the files it touched, not every saved article again. */
+    private val rows = HashMap<String, Row>()
+
+    // Below every property: the lane may run this before the constructor is done.
     init {
         scope.launch(lane) {
             synchronized(lock) {
@@ -120,11 +128,23 @@ class ReadingList(
     private fun entryFiles() = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
 
     private fun reload() {
-        _items.value = entryFiles().mapNotNull { f ->
-            val (article, savedAt) = runCatching { ReadingListCodec.decode(f.readText()) }.getOrNull() ?: return@mapNotNull null
-            val id = f.name.removeSuffix(".json")
-            ReadingListCodec.info(id, article, savedAt, archive(id)?.length() ?: 0)
+        val files = entryFiles().associateBy { it.name.removeSuffix(".json") }
+        rows.keys.retainAll(files.keys)
+        _items.value = files.mapNotNull { (id, f) ->
+            val modified = f.lastModified()
+            val length = f.length()
+            val row = rows[id]?.takeIf { it.modified == modified && it.length == length } ?: run {
+                val (article, savedAt) = runCatching { ReadingListCodec.decode(f.readText()) }.getOrNull() ?: return@mapNotNull null
+                Row(modified, length, ReadingListCodec.info(id, article, savedAt)).also { rows[id] = it }
+            }
+            row.info.copy(offlineBytes = archive(id)?.length() ?: 0)
         }.sortedByDescending { it.savedAt }
+    }
+
+    /** Writes an entry file; call with [lock] held. */
+    private fun writeEntry(id: String, text: String): Boolean {
+        rows.remove(id) // the new file may have the same length and time
+        return runCatching { writeTextAtomically(file(id), text) }.isSuccess
     }
 
     private fun deleteOrphans(dropParts: Boolean) {
@@ -146,7 +166,7 @@ class ReadingList(
 
     private fun write(article: ReaderArticle) {
         dir.mkdirs()
-        runCatching { writeTextAtomically(file(ReadingListCodec.idFor(article.url)), ReadingListCodec.encode(article, System.currentTimeMillis())) }
+        writeEntry(ReadingListCodec.idFor(article.url), ReadingListCodec.encode(article, System.currentTimeMillis()))
     }
 
     fun save(article: ReaderArticle) = mutate { write(article) }
@@ -204,27 +224,44 @@ class ReadingList(
     /** The saved copy of entry [id], if there is one. */
     fun copyFile(id: String): File? = archive(id)?.takeIf { it.isFile && it.length() > 0 }
 
-    /** Sync: url -> stored article JSON, for every saved article (blocking). */
-    fun snapshot(): Map<String, String> =
+    /**
+     * Sync: url -> stored article JSON, for every saved article (blocking). Throws when the files cannot be read (what is
+     * missing here counts as deleted); a damaged one is left out, see [isDamaged].
+     */
+    fun snapshot(): Map<String, String> = synchronized(lock) {
+        if (dir.isDirectory && dir.listFiles() == null) throw java.io.IOException("cannot list ${dir.name}")
         entryFiles().mapNotNull { f ->
-            val text = runCatching { f.readText() }.getOrNull() ?: return@mapNotNull null
+            val text = f.readText()
             ReadingListCodec.decode(text)?.first?.url?.let { it to text }
         }.toMap()
+    }
 
-    /** Sync: makes the list match [articles] (url -> article JSON; blocking). Saved copies stay on their device. */
-    fun applySynced(articles: Map<String, String>) = synchronized(lock) {
+    /** Sync: the entry of [url] is there but unreadable, so it is missing from [snapshot] without having been removed. */
+    fun isDamaged(url: String): Boolean = synchronized(lock) {
+        val f = file(ReadingListCodec.idFor(url))
+        f.isFile && runCatching { ReadingListCodec.decode(f.readText()) }.getOrNull() == null
+    }
+
+    /**
+     * Sync: applies what changed from [seen] (a [snapshot]) to [articles] (url -> article JSON; blocking), except for
+     * entries changed here since: their keys are returned. Saved copies stay on their device.
+     */
+    fun applySynced(seen: Map<String, String>, articles: Map<String, String>): Set<String> = synchronized(lock) {
         dir.mkdirs()
         val current = snapshot()
-        articles.forEach { (url, text) ->
-            if (current[url] != text && ReadingListCodec.decode(text) != null) runCatching { writeTextAtomically(file(ReadingListCodec.idFor(url)), text) }
+        val rebased = SyncMerge.rebase(seen, articles, current)
+        val skipped = HashSet(rebased.skipped)
+        rebased.values.forEach { (url, text) ->
+            if (current[url] != text && ReadingListCodec.decode(text) != null && !writeEntry(ReadingListCodec.idFor(url), text)) skipped.add(url)
         }
-        current.keys.filter { it !in articles }.forEach {
+        current.keys.filter { it !in rebased.values }.forEach {
             val id = ReadingListCodec.idFor(it)
             noteRemoved(id)
             file(id).delete()
         }
         deleteOrphans(dropParts = false)
         reload()
+        skipped
     }
 
     /** Blocking read of a saved article (call off the main thread). */

@@ -251,4 +251,25 @@ class SessionCodecTest {
         val text = """{"version":4,"tabs":[{"id":1,"url":"https://a.example/"}],"activeTabId":1}"""
         assertTrue(SessionCodec.decode(text)!!.usedOrder.isEmpty())
     }
+
+    @Test fun manyTabsSurviveARestart() {
+        val data = SessionData(tabs = (1..600L).map { PersistedTab(it, "https://t$it.example/") }, activeTabId = 600)
+        val back = SessionCodec.decode(SessionCodec.encode(data))!!
+        assertEquals(600, back.tabs.size)
+        assertEquals(600L, back.activeTabId)
+    }
+
+    @Test fun anUnreadableSessionFileIsKeptAside() {
+        val dir = java.nio.file.Files.createTempDirectory("session").toFile()
+        try {
+            java.io.File(dir, "session.json").writeText("{broken")
+            val store = SessionStore(dir)
+            assertEquals(null, store.load())
+            assertTrue(store.save(SessionData(tabs = listOf(PersistedTab(1, "https://a.example/")), activeTabId = 1)))
+            assertEquals(1, store.load()!!.tabs.size)
+            assertEquals("{broken", java.io.File(dir, "session.json.damaged").readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

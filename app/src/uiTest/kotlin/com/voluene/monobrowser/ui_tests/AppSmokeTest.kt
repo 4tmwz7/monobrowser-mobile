@@ -193,7 +193,8 @@ class AppSmokeTest {
         lateinit var manager: TabManager
         compose.runOnUiThread {
             manager = TabManager(app).also { it.onFirstFrame() } // no Activity here: WebViews may be created right away
-            manager.updateSettings { it.copy(onboardingDone = true) }
+            // The tab counter is on the bar only when chosen (a swipe on the bar opens the tabs otherwise).
+            manager.updateSettings { it.copy(onboardingDone = true, tabsButtonChosen = true) }
         }
         compose.setContent {
             val settings by manager.settings.collectAsState()

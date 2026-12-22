@@ -107,12 +107,6 @@ class MonoWebView(context: Context) : WebView(context) {
         return super.dispatchTouchEvent(event)
     }
 
-    /**
-     * Mouse (DeX, a mouse or touchpad on a tablet): the right button opens the link menu, the middle button opens the
-     * link in a background tab. Both read the link under the pointer from Chromium's hit test, which Chromium updates
-     * from the button's ACTION_DOWN asynchronously, so the reaction waits [HIT_TEST_DELAY_MS] (and is dropped if the
-     * view is detached or destroyed meanwhile).
-     */
     /** Ctrl + mouse wheel: one call per zoom step (true = zoom in), the same per-site text size as Ctrl+= / Ctrl+-. */
     var onWheelZoom: (zoomIn: Boolean) -> Unit = {}
     private val wheelZoom = WheelZoomAccumulator()
@@ -180,6 +174,12 @@ class MonoWebView(context: Context) : WebView(context) {
 
     private fun alive(): Boolean = !destroyed && isAttachedToWindow
 
+    /**
+     * Mouse (DeX, a mouse or touchpad on a tablet): the right button opens the link menu, the middle button opens the
+     * link in a background tab. Both read the link under the pointer from Chromium's hit test, which Chromium updates
+     * from the button's ACTION_DOWN asynchronously, so the reaction waits [HIT_TEST_DELAY_MS] (and is dropped if the
+     * view is detached or destroyed meanwhile).
+     */
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
         val action = event.actionMasked
         if (action == android.view.MotionEvent.ACTION_SCROLL && event.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) &&

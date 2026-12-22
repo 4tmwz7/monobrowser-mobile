@@ -28,6 +28,7 @@ internal class DialogController(private val core: TabCore) {
         { text -> runCatching { kotlinx.serialization.json.Json.decodeFromString<Map<String, Boolean>>(text) }.getOrNull() },
         { map -> kotlinx.serialization.json.Json.encodeToString(map) },
         core.scope,
+        writeScope = (core.app as com.voluene.monobrowser.MonoApp).sessionScope,
         loadInBackground = true,
     )
     private val sitePermissions = SitePermissionStore(emptyMap()) { map -> sitePermissionFile.update { map } }

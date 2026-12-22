@@ -45,4 +45,10 @@ class SpeechTest {
         // Offline reading-list articles have no live tab and keep playing when tabs close.
         assertFalse(Speech.belongsToTab(playingTabId = null, closedTabId = 7L))
     }
+
+    @Test fun utteranceIdsRoundTrip() {
+        val u = SpeechUtterance(session = 3, block = 12, index = 4, last = true)
+        assertEquals(u, SpeechUtterance.parse(u.id))
+        assertEquals(null, SpeechUtterance.parse("12:4"))
+    }
 }

@@ -82,12 +82,12 @@ object ReadingRows {
     data class Row(val id: String, val title: String, val site: String, val minutes: Int, val monogram: String)
     data class Model(val total: Int, val rows: List<Row>)
 
-    /** [items] newest first (as [com.voluene.monobrowser.reader.ReadingList.items]); at most [rows] shown. */
     /** Height of a row in widget_reading.xml. */
     const val ROW_DP = 34
 
     fun fit(heightDp: Int): Int = WidgetSizing.fitting(heightDp, WidgetSizing.LIST_CHROME_DP, List(MAX_ROWS) { ROW_DP })
 
+    /** [items] newest first (as [com.voluene.monobrowser.reader.ReadingList.items]); at most [rows] shown. */
     fun build(items: List<SavedArticleInfo>, rows: Int): Model = Model(
         total = items.size,
         rows = items.take(rows.coerceIn(0, MAX_ROWS)).map {

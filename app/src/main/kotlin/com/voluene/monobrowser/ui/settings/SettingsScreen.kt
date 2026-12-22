@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -170,6 +171,7 @@ fun SettingsScreen(
     var clearOnExitDialog by remember { mutableStateOf(false) }
     var syncSetup by remember { mutableStateOf(false) }
     var syncStop by remember { mutableStateOf(false) }
+    var syncDeletions by remember { mutableStateOf(false) }
     var updateNotes by remember { mutableStateOf(false) }
     var onboardingAgain by remember { mutableStateOf(false) }
     val settings by manager.settings.collectAsState()
@@ -181,6 +183,7 @@ fun SettingsScreen(
         showClearOnExit = { clearOnExitDialog = true },
         showSyncSetup = { syncSetup = true },
         showSyncStop = { syncStop = true },
+        showSyncDeletions = { syncDeletions = true },
         showUpdateNotes = { updateNotes = true },
         showOnboardingAgain = { onboardingAgain = true },
         showDevice = { device = it },
@@ -273,6 +276,17 @@ fun SettingsScreen(
             stringResource(R.string.sync_stop), stringResource(R.string.sync_stop_message), stringResource(R.string.sync_stop_confirm),
             onConfirm = manager::stopSync, onDismiss = { syncStop = false },
         )
+    }
+    if (syncDeletions) {
+        val status by manager.sync.status.collectAsState()
+        val close = { syncDeletions = false }
+        com.voluene.monobrowser.ui.common.MonoDialog(close) {
+            Text(stringResource(R.string.sync_deletions_title), color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.sync_deletions_message, status.heldDeletions), color = MaterialTheme.colorScheme.onBackground)
+            MonoButton(stringResource(R.string.sync_deletions_restore), { manager.sync.resolveMassDeletion(delete = false); close() }, Modifier.fillMaxWidth(), inverted = true)
+            MonoButton(stringResource(R.string.sync_deletions_delete), { manager.sync.resolveMassDeletion(delete = true); close() }, Modifier.fillMaxWidth())
+            MonoButton(stringResource(R.string.dialog_cancel), close, Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -453,7 +467,7 @@ internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabl
  */
 @Composable
 internal fun PercentSliderRow(title: String, subtitle: String?, value: Int, enabled: Boolean = true, onChange: (Int) -> Unit) {
-    var live by remember(value) { mutableStateOf(value) }
+    var live by remember(value) { mutableIntStateOf(value) }
     val searching = LocalSettingsQuery.current.isNotBlank()
     SettingRow(
         title, subtitle,
@@ -897,7 +911,7 @@ private fun ExceptionsPage(manager: TabManager, onBack: () -> Unit) {
 @Composable
 private fun PermissionsPage(manager: TabManager, onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    var version by remember { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
     var confirmReset by remember { mutableStateOf(false) }
     val decisions = remember(version) { manager.sitePermissionList }
     SubPage(stringResource(R.string.settings_permissions), onBack) {

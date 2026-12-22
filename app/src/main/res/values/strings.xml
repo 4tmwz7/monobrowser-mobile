@@ -257,13 +257,7 @@
     <string name="onboarding_language_hint">Applies immediately.</string>
     <string name="onboarding_search_heading">Search engine</string>
     <string name="onboarding_search_text">Used by the address bar for anything that is not a web address.</string>
-    <string name="onboarding_google_hint">Fast Google search results.</string>
-    <string name="onboarding_ddg_hint">Search with a focus on privacy.</string>
-    <string name="onboarding_search_more">A custom search address can be set in Settings.</string>
     <string name="onboarding_toolbar_heading">Toolbar</string>
-    <string name="onboarding_toolbar_text">Where should the address bar live?</string>
-    <string name="onboarding_toolbar_bottom_hint">Within thumb reach (recommended)</string>
-    <string name="onboarding_toolbar_top_hint">The classic place, at the top of the screen</string>
     <string name="onboarding_default_heading">Default browser</string>
     <string name="onboarding_default_text">Open links from other apps in MonoBrowser.</string>
     <string name="onboarding_default_button">Set as default browser</string>
@@ -360,7 +354,6 @@
     <string name="update_notice_channel">Updates</string>
     <string name="update_notice_title">MonoBrowser updated to %1$s</string>
     <string name="update_notice_text">Tap to open</string>
-    <string name="update_section">Updates</string>
     <string name="update_auto">Check for updates automatically</string>
     <string name="update_auto_hint">On start and every 6 hours. Nothing is downloaded without your approval.</string>
     <string name="update_current">Current version</string>
@@ -455,15 +448,10 @@
     <string name="reader_pause">Pause reading</string>
     <string name="reader_text_options">Text options</string>
     <string name="reader_speed">Reading speed</string>
-    <string name="menu_translate">Translate page</string>
     <string name="translate_page">Translate page</string>
     <string name="settings_search">Search settings</string>
     <string name="tips_title">Gestures and shortcuts</string>
     <string name="tips_hint">Swipes and long presses that save time</string>
-    <string name="tip_swipe_bar">Swipe the address bar sideways</string>
-    <string name="tip_swipe_bar_text">Switch to the next or previous tab.</string>
-    <string name="tip_swipe_up">Swipe the address bar up</string>
-    <string name="tip_swipe_up_text">Open all tabs (swipe down when the bar is at the top).</string>
     <string name="tip_counter">Long-press the tab counter</string>
     <string name="tip_counter_text">Open a new tab.</string>
     <string name="tip_back_hold">Long-press back or forward</string>
@@ -494,7 +482,6 @@
     <string name="downloads_count">%1$d downloads</string>
     <string name="downloads_progress">%1$s of %2$s</string>
     <string name="downloads_cancel">Cancel</string>
-    <string name="sync_section">Sync</string>
     <string name="sync_setup">Set up sync</string>
     <string name="sync_setup_hint">Bookmarks, pinned sites, reading list and notes in a file on Google Drive or another cloud</string>
     <string name="sync_setup_text">MonoBrowser keeps a sync file in a place you choose: Google Drive, OneDrive, Dropbox, Nextcloud or this device. On your first device create a new file; on the others choose that same file.</string>
@@ -516,8 +503,12 @@
     <string name="sync_error_access">No access to the sync file any more. Stop syncing and choose it again.</string>
     <string name="sync_error_format">This file is not a MonoBrowser sync file.</string>
     <string name="sync_error_io">Could not read or write the sync file (offline?). It will be tried again.</string>
+    <string name="sync_deletions_hint">Waiting for your decision: %1$d synced items are missing on this device. Tap to choose.</string>
+    <string name="sync_deletions_title">Delete from the sync file?</string>
+    <string name="sync_deletions_message">Items missing on this device: %1$d. If you deleted them, delete them on the other devices too. If you did not, bring them back from the sync file.</string>
+    <string name="sync_deletions_restore">Bring them back</string>
+    <string name="sync_deletions_delete">Delete everywhere</string>
     <string name="menu_pip">Video window</string>
-    <string name="pip_unavailable">Floating video windows are not available on this device</string>
     <string name="settings_pip">Video in a floating window</string>
     <string name="settings_pip_hint">Leaving the app while a video plays in the current tab keeps it playing in a small window. Videos also keep playing in the background with the screen off.</string>
     <string name="menu_more">More</string>
@@ -594,6 +585,11 @@
     <!-- Stability (0.3 batch 1) -->
     <string name="safe_start_message">Tabs not reopened: MonoBrowser closed during its last starts. They are in the tab list.</string>
     <string name="crash_last_message">MonoBrowser closed unexpectedly last time.</string>
+    <string name="damaged_message">Damaged data could not be read and was reset: %1$s. The damaged file is kept.</string>
+    <string name="damaged_settings">settings</string>
+    <string name="damaged_bookmarks">bookmarks</string>
+    <string name="damaged_highlights">highlights</string>
+    <string name="notes_full">This note has reached its maximum length</string>
     <string name="crash_report_action">Share report</string>
     <string name="crash_report_subject">MonoBrowser crash report</string>
     <string name="crash_report_title">Last crash report</string>
@@ -839,7 +835,6 @@
     <string name="settings_tabbar_top">Top</string>
     <string name="settings_tabbar_side">Side</string>
     <string name="settings_tabbar_off">Off</string>
-    <string name="tabstrip_label">Tabs</string>
     <string name="tabstrip_workspace">Workspace: %1$s</string>
     <string name="tabstrip_all_tabs">All tabs</string>
     <string name="tabstrip_collapse">Collapse the tab list</string>
@@ -989,7 +984,6 @@
     <string name="site_identity_link">Link to another site…</string>
     <string name="site_identity_link_title">Link %1$s with a site</string>
     <string name="site_identity_link_hint">example.com</string>
-    <string name="site_identity_link_note">Both sites will share one identity from now on; you may be signed out of one of them.</string>
     <string name="site_identity_clear">Clear this site\'s data</string>
     <string name="site_identity_clear_title">Clear the data of %1$s?</string>
     <string name="site_identity_clear_text">Deletes the cookies, storage and cache of this identity. Tabs on it reload signed out.</string>

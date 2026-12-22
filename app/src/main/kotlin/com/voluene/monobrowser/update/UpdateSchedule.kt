@@ -7,6 +7,7 @@ package com.voluene.monobrowser.update
 object UpdateSchedule {
     const val STARTUP_DELAY_MS = 4_000L
     const val PERIOD_MS = 6L * 60 * 60 * 1000
+    const val RETRY_MS = 30L * 60 * 1000
     const val MIN_AUTO_INTERVAL_MS = 60L * 60 * 1000
     const val MIN_MANUAL_INTERVAL_MS = 15_000L
 
@@ -17,6 +18,9 @@ object UpdateSchedule {
     /** Manual checks are always welcome; only rapid repeats are swallowed. */
     fun isManualCheckAllowed(lastCheckMs: Long, nowMs: Long): Boolean =
         isAutoCheckDue(lastCheckMs, nowMs, MIN_MANUAL_INTERVAL_MS)
+
+    /** Wait until the next automatic check; a failed one (no network) is tried again sooner. */
+    fun nextDelayMs(lastCheckFailed: Boolean): Long = if (lastCheckFailed) RETRY_MS else PERIOD_MS
 
     /** Delay before the first automatic check: wait out the rest of the minimum interval, never less than the startup grace. */
     fun initialDelayMs(lastCheckMs: Long, nowMs: Long): Long =

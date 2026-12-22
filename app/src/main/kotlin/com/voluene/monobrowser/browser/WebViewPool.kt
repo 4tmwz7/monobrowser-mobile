@@ -452,6 +452,8 @@ internal class WebViewPool(
                 }.onFailure { android.util.Log.w(TAG, "profile $profile unavailable, using the default one", it) }
             }
         }
+        // Requests of the profile's service workers belong to no WebView: the blocker is asked separately.
+        ServiceWorkerBlocker.install(webViewProfiles[webView], adBlocker, monoApp.blockStats, tab.isPrivate && privateProfilesSupported)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

@@ -130,14 +130,17 @@ class HandoffManager(
     // ---- lifecycle ----
 
     fun enable() {
+        val socket: ServerSocket
+        val chosen: Int
         synchronized(lock) {
             if (server != null) return
-            val socket = try { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(preferredPort)) } } catch (e: IOException) { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(0)) } }
+            socket = try { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(preferredPort)) } } catch (e: IOException) { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(0)) } }
             server = socket
-            port = socket.localPort
+            chosen = socket.localPort
+            port = chosen
         }
-        onPortChosen(port)
-        Thread({ acceptLoop(server!!) }, "handoff-accept").apply { isDaemon = true }.start()
+        onPortChosen(chosen)
+        Thread({ acceptLoop(socket) }, "handoff-accept").apply { isDaemon = true }.start()
         publish()
         synchronized(lock) {
             stopBrowse = discovery.browse({ onServiceUp(it) }, { onServiceDown(it) })
@@ -482,6 +485,7 @@ class HandoffManager(
                 if (entry.hello != null || message.v != Pairing.PROTOCOL_VERSION) { channel.close(); return@start }
                 entry.hello = message
                 helloTimer.cancel(false)
+                synchronized(lock) { reconnect.remove(id)?.first?.cancel(false) } // reached: the next loss starts with a short wait again
                 updateDevice(id) { it.copy(lastSeen = now()) }
                 emitPeers()
                 listeners.forEach { it.onPeerConnected(id) }
@@ -520,10 +524,13 @@ class HandoffManager(
                 val decideLock = Any()
                 val decide: (Boolean) -> Unit = decide@{ ok ->
                     synchronized(decideLock) { if (decided) return@decide; decided = true }
-                    channel.send(Message.PairConfirm(ok))
-                    if (ok) addDevice(channel.info.remoteKey, message.name, listOfNotNull(channel.remoteAddress), port)
-                    channel.end()
-                    listeners.forEach { it.onPairDone(ok, message.name) }
+                    // The answer comes from the UI: a socket must not be written on the main thread.
+                    io.execute {
+                        channel.send(Message.PairConfirm(ok))
+                        if (ok) addDevice(channel.info.remoteKey, message.name, listOfNotNull(channel.remoteAddress), port)
+                        channel.end()
+                        listeners.forEach { it.onPairDone(ok, message.name) }
+                    }
                 }
                 if (listeners.isEmpty()) decide(false) else listeners.first().onPairRequest(request, decide)
             }
@@ -546,7 +553,7 @@ class HandoffManager(
             findDevice(id) ?: throw HandoffException("unknown device")
         }
         if (isOnline(id)) return
-        synchronized(lock) { if (!connecting.add(id)) return }
+        if (!synchronized(lock) { connecting.add(id) }) return awaitConnection(id)
         emitPeers()
         try {
             val key = Pairing.fromBase64Url(device.key, 32)!!
@@ -570,6 +577,13 @@ class HandoffManager(
             synchronized(lock) { connecting.remove(id) }
             emitPeers()
         }
+    }
+
+    /** Another thread is already dialing [id]: its result is ours too. */
+    private fun awaitConnection(id: String) {
+        val deadline = now() + CONNECT_WAIT_MS
+        while (now() < deadline && !isOnline(id) && synchronized(lock) { id in connecting }) Thread.sleep(20)
+        if (!isOnline(id)) throw HandoffException("device not reachable")
     }
 
     fun send(id: String, message: Message): Boolean {
@@ -619,7 +633,10 @@ class HandoffManager(
     }
 
     private fun onServiceDown(id: String) {
-        synchronized(lock) { services.remove(id) }
+        synchronized(lock) {
+            services.remove(id)
+            reconnect.remove(id)?.first?.cancel(false)
+        }
         emitPeers()
     }
 
@@ -635,7 +652,7 @@ class HandoffManager(
         if (skip) return
         if (smaller) {
             io.execute {
-                try { connect(id); synchronized(lock) { reconnect.remove(id) } } catch (e: Throwable) { scheduleReconnect(id) }
+                try { connect(id) } catch (e: Throwable) { scheduleReconnect(id) }
             }
             return
         }
@@ -659,8 +676,8 @@ class HandoffManager(
             val base = if (identity.id < id) reconnectBaseMs else reconnectBaseMs * 3
             val delay = minOf(60_000L, if (previous != null) previous.second * 2 else base)
             val future = scheduler.schedule({
-                synchronized(lock) { reconnect.remove(id) }
-                val still = synchronized(lock) { id in services }
+                // The entry stays until the device is reached (see [adopt]): the next failure doubles its delay.
+                val still = synchronized(lock) { (id in services).also { if (!it) reconnect.remove(id) } }
                 if (still) io.execute { try { connect(id) } catch (e: Throwable) { scheduleReconnect(id) } }
             }, delay, TimeUnit.MILLISECONDS)
             reconnect[id] = future to delay
@@ -671,6 +688,8 @@ class HandoffManager(
         const val PAIRING_WINDOW_MS = 5 * 60_000L
         const val PAIRING_MAX_FAILURES = 3
         const val HELLO_TIMEOUT_MS = 5000L
+        /** Longest wait for a dial another thread has under way. */
+        const val CONNECT_WAIT_MS = 20_000L
         const val MAX_PENDING_SOCKETS = 8
         val CAPS = listOf("tabs", "handoff", "cobrowse")
     }

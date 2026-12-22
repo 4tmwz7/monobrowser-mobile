@@ -259,7 +259,10 @@ fun BrowserScreen(manager: TabManager) {
     val privateLocked by manager.privateLocked.collectAsState()
     val privateLockNoCredential by manager.privateLockNoCredential.collectAsState()
     val privateWarning by manager.privateWarning.collectAsState()
-    val tab = tabs.firstOrNull { it.id == activeId } ?: return
+    // Read here only what the frame of the screen needs, not the list: a tab in the background that reports its title or
+    // progress then recomposes the surfaces that list it, not the whole screen.
+    val activeTab by remember { androidx.compose.runtime.derivedStateOf { tabs.firstOrNull { it.id == activeId } } }
+    val tab = activeTab ?: return
     // The sideways swipe of the address bar: the page slides with the bar, so the screen owns its state.
     val swipe = rememberBarSwipeState(tab.id)
     var overlay by remember { mutableStateOf(Overlay.None) }
@@ -281,7 +284,7 @@ fun BrowserScreen(manager: TabManager) {
         }
     }
     var notesOpenId by remember { mutableStateOf<String?>(null) }
-    var notesRequest by remember { mutableStateOf(0) } // bumped so an open notes screen follows [notesOpenId]
+    var notesRequest by remember { mutableIntStateOf(0) } // bumped so an open notes screen follows [notesOpenId]
     var creatingWorkspace by remember { mutableStateOf(false) }
     var readerArticle by remember { mutableStateOf<ReaderArticle?>(null) }
     /** The reader shows a saved copy (offline) rather than the current page. */
@@ -370,8 +373,11 @@ fun BrowserScreen(manager: TabManager) {
     // the focused pane, the active tab, shows as a normal page) and not in picture in picture. The active tab is
     // always the focused pane, so nothing below needs to know which pane a command is for.
     val splitPair by manager.split.collectAsState()
-    val splitLeft = splitPair?.let { p -> tabs.firstOrNull { it.id == p.leftId } }
-    val splitRight = splitPair?.let { p -> tabs.firstOrNull { it.id == p.rightId } }
+    val splitTabs by remember { androidx.compose.runtime.derivedStateOf {
+        splitPair?.let { p -> tabs.firstOrNull { it.id == p.leftId } to tabs.firstOrNull { it.id == p.rightId } }
+    } }
+    val splitLeft = splitTabs?.first
+    val splitRight = splitTabs?.second
     val splitActive = splitPair != null && splitLeft != null && splitRight != null && activeId in splitPair!! && splitFits && !pip
     // The left pane's width (px) while a split is shown.
     var splitLeftPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -381,7 +387,7 @@ fun BrowserScreen(manager: TabManager) {
     androidx.compose.runtime.SideEffect { manager.setSplitAllowed(splitAllowed) }
     // The tabs on screen (a split's two, else the active one).
     val shownIds: Set<Long> = if (splitActive) setOf(splitLeft!!.id, splitRight!!.id) else setOf(activeId)
-    val visiblePrivate = tabs.any { it.id in shownIds && it.isPrivate }
+    val visiblePrivate = if (splitActive) splitLeft!!.isPrivate || splitRight!!.isPrivate else tab.isPrivate
 
     // Pages that follow the system theme need to know when it changes (the browser UI theme is a separate setting).
     val systemDark = isSystemInDarkTheme()
@@ -402,9 +408,10 @@ fun BrowserScreen(manager: TabManager) {
     // "Clear data on exit": Back with nothing left to go back to in the only open tab leaves the app through Exit
     // (lowest priority: only when no other handler takes the back press). With other tabs open, or without the
     // setting, the system's own back-to-home stays (that is not an exit, nothing is cleared).
+    val tabCount by remember { androidx.compose.runtime.derivedStateOf { tabs.size } }
     BackHandler(
         enabled = overlay == Overlay.None && find == null &&
-            com.voluene.monobrowser.settings.ClearOnExit.backExits(tabs.size, tab.canGoBack, manager.backTarget(tab) != null) &&
+            com.voluene.monobrowser.settings.ClearOnExit.backExits(tabCount, tab.canGoBack, manager.backTarget(tab) != null) &&
             com.voluene.monobrowser.settings.ClearOnExit.enabled(settings.clearOnExit),
     ) { manager.host?.exitApp() }
     BackHandler(enabled = overlay == Overlay.None && find == null && (tab.canGoBack || manager.backTarget(tab) != null)) {
@@ -529,8 +536,9 @@ fun BrowserScreen(manager: TabManager) {
     // Workspaces: the switcher shows (and the tab count counts) only the current workspace.
     val mainLabel = stringResource(R.string.workspace_main)
     val workspaceNames = remember(workspaces, mainLabel) { workspaces.associate { it.id to WorkspaceOps.displayName(it, mainLabel) } }
-    val workspaceTabs = remember(tabs, currentWorkspaceId) { tabs.filter { it.workspaceId == currentWorkspaceId } }
-    val workspaceCounts = remember(tabs) { tabs.groupingBy { it.workspaceId }.eachCount() }
+    val workspaceTabs by remember { androidx.compose.runtime.derivedStateOf { tabs.filter { it.workspaceId == currentWorkspaceId } } }
+    val workspaceTabCount by remember { androidx.compose.runtime.derivedStateOf { workspaceTabs.size } }
+    val workspaceCounts by remember { androidx.compose.runtime.derivedStateOf { tabs.groupingBy { it.workspaceId }.eachCount() } }
     val workspaceState = remember(workspaces, currentWorkspaceId, workspaceNames, workspaceCounts) {
         WorkspaceUiState(
             workspaces = workspaces,
@@ -993,9 +1001,9 @@ fun BrowserScreen(manager: TabManager) {
     }
 
     // Private tabs whose page nothing may show while they are locked (no title, address or preview on any surface).
-    val lockedPrivateIds = remember(tabs, privateLocked) {
+    val lockedPrivateIds by remember { androidx.compose.runtime.derivedStateOf {
         tabs.filter { com.voluene.monobrowser.browser.PrivateLock.redact(privateLocked, it.isPrivate) }.map { it.id }.toSet()
-    }
+    } }
     // What the bar's swipes do (the settings' preset or custom set) and how the bar sits: floating pill or docked.
     val navigationMode = com.voluene.monobrowser.ui.common.rememberNavigationMode()
     val floatingBar = FloatingBar.isFloating(settings.barStyle, navigationMode)
@@ -1007,7 +1015,7 @@ fun BrowserScreen(manager: TabManager) {
     // The tabs a swipe on the address bar brings (their bars slide in while it is swiped): [first] for a swipe to the right,
     // [second] for one to the left. Classic: the neighbours in the workspace; otherwise maybe the tab used before.
     // A locked private tab slides in blank (switching to it lands on the lock pane).
-    val barNeighbours by remember(workspaceTabs, activeId, lockedPrivateIds, bindings) {
+    val barNeighbours by remember(bindings) {
         androidx.compose.runtime.derivedStateOf {
             val index = workspaceTabs.indexOfFirst { it.id == activeId }
             fun shown(t: com.voluene.monobrowser.browser.Tab?) = t?.let { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
@@ -1165,9 +1173,9 @@ fun BrowserScreen(manager: TabManager) {
     // Surfaces that show private tabs over a normal tab keep the window FLAG_SECURE (with "Hide private tabs in
     // Recents"): the tab switcher and its pull-in copy, the palette (it lists private tabs), a private neighbour's page
     // sliding in with the bar. Turning it off waits for the exit animations, which still show the private content.
-    val currentWorkspacePrivate by androidx.compose.runtime.rememberUpdatedState(workspaceTabs.any { it.isPrivate })
+    val currentWorkspacePrivate by remember { androidx.compose.runtime.derivedStateOf { workspaceTabs.any { it.isPrivate } } }
     val stripShownNow by androidx.compose.runtime.rememberUpdatedState(stripPlacement != StripPlacement.NONE)
-    val currentPalettePrivate by androidx.compose.runtime.rememberUpdatedState(tabs.any { it.isPrivate && it.id !in lockedPrivateIds })
+    val currentPalettePrivate by remember { androidx.compose.runtime.derivedStateOf { tabs.any { it.isPrivate && it.id !in lockedPrivateIds } } }
     LaunchedEffect(manager, swipe) {
         try {
             snapshotFlow {
@@ -1408,9 +1416,9 @@ fun BrowserScreen(manager: TabManager) {
             .windowInsetsPadding(if (wantNav) WindowInsets.navigationBars else ZERO_INSETS)
     }
     // Two-pane start page: what its header row, quick settings and statistics call (same paths as the bar / Settings).
-    val startHeader = remember(headerNeeded, workspaceTabs.size, manager) {
+    val startHeader = remember(headerNeeded, workspaceTabCount, manager) {
         if (headerNeeded) StartHeader(
-            tabCount = workspaceTabs.size,
+            tabCount = workspaceTabCount,
             onTabs = { manager.captureThumbnail(currentTabId) { overlay = Overlay.Tabs } },
             onNewTab = { manager.openNewTab() },
             onMenu = { overlay = Overlay.Menu },
@@ -1536,9 +1544,9 @@ fun BrowserScreen(manager: TabManager) {
             )
         }
         val currentShownIds by androidx.compose.runtime.rememberUpdatedState(shownIds)
-        val shared = remember(side, workspaceTabs.size, manager) {
+        val shared = remember(side, workspaceTabCount, manager) {
             if (side == SplitSide.RIGHT) PaneShared(
-                tabCount = workspaceTabs.size,
+                tabCount = workspaceTabCount,
                 onTabs = {
                     // Both pages as they are now (the grid shows them); the grid opens when the focused one is copied.
                     val focusedId = currentTabId
@@ -1640,7 +1648,7 @@ fun BrowserScreen(manager: TabManager) {
                 // bar's whole zero-height slot.
                 areaModifier = Modifier.urlDropOn { text -> manager.navigate(tab.id, text) },
                 tab = tab,
-                tabCount = workspaceTabs.size,
+                tabCount = workspaceTabCount,
                 toolbarTop = toolbarTop,
                 onOpenPalette = { overlay = Overlay.Palette },
                 onAddressLongPress = { addressMenuOpen = true },
@@ -1859,7 +1867,7 @@ fun BrowserScreen(manager: TabManager) {
             val blank = remember { com.voluene.monobrowser.browser.Tab(id = -1L) }
             val reusesBlank = com.voluene.monobrowser.browser.NewTabPolicy.findReusable(workspaceTabs, activeId, false, settings.newTabUrl) != null
             val picture: @Composable () -> Unit = {
-                BarPicture(blank, workspaceTabs.size + if (reusesBlank) 0 else 1, shownBarItems, toolbarTop, floatingBar, settings.showFullAddress, barChrome.value)
+                BarPicture(blank, workspaceTabCount + if (reusesBlank) 0 else 1, shownBarItems, toolbarTop, floatingBar, settings.showFullAddress, barChrome.value)
             }
             Box(Modifier.fillMaxSize().background(scheme.background)) {
                 Column(Modifier.fillMaxSize()) {
@@ -2488,7 +2496,7 @@ fun BrowserScreen(manager: TabManager) {
             )
         }
         HighlightsLayer(
-            manager, tabs, privateLocked, ::shareText,
+            manager, privateLocked, ::shareText,
             openNote = ::openNote,
         )
         PageDialogHost(dialogs, glance?.id, activeId, shownIds)
@@ -2588,9 +2596,9 @@ private fun linkMenuLabel(action: LinkMenuAction): Int = when (action) {
 }
 
 /** How often the start page re-measures its statistics while it is on screen. */
-/** Wide start-page stats refreshed off the main thread every 30 s (isolated from BrowserScreen root). */
 private const val STATS_REFRESH_MS = 30_000L
 
+/** Wide start-page stats refreshed off the main thread every 30 s (isolated from BrowserScreen root). */
 @Composable
 private fun rememberLiveStartStats(manager: TabManager, wanted: Boolean): StartStats {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -2613,7 +2621,7 @@ private fun rememberLiveStartStats(manager: TabManager, wanted: Boolean): StartS
 private fun ParkedMediaHost(manager: TabManager, shownIds: Set<Long>, floatingId: Long?, pip: Boolean) {
     val mediaTabId by remember(manager) {
         manager.mediaState.map { it?.tabId }.distinctUntilChanged()
-    }.collectAsState(initial = manager.mediaState.value?.tabId)
+    }.collectAsState(initial = remember(manager) { manager.mediaState.value?.tabId })
     val parkedId = mediaTabId?.takeIf { it !in shownIds && it != floatingId && !pip }
     parkedId?.let { id -> manager.liveWebView(id)?.let { ParkedWebView(it) } }
 }
@@ -2637,7 +2645,9 @@ private fun FloatingVideoHost(
             m?.takeIf { it.tabId == tabId }?.let { FloatingMediaInfo(it.playing, it.videoWidth, it.videoHeight) }
         }.distinctUntilChanged()
     }.collectAsState(
-        initial = manager.mediaState.value?.takeIf { it.tabId == tabId }?.let { FloatingMediaInfo(it.playing, it.videoWidth, it.videoHeight) },
+        initial = remember(manager, tabId) {
+            manager.mediaState.value?.takeIf { it.tabId == tabId }?.let { FloatingMediaInfo(it.playing, it.videoWidth, it.videoHeight) }
+        },
     )
     FloatingVideo(
         webView = web,

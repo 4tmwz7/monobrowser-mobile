@@ -45,5 +45,5 @@ jobs:
       - name: Rust tests (host)
         run: cargo test --manifest-path native/adblock/Cargo.toml
 
-      - name: Unit tests and debug build
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+      - name: Unit tests, debug build and lint
+        run: ./gradlew testDebugUnitTest assembleDebug lintDebug --no-daemon

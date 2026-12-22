@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,7 +84,7 @@ fun NotesScreen(
     currentPage: Pair<String, String>? = null,
 ) {
     var openId by remember { mutableStateOf(initialId) }
-    var handled by remember { mutableStateOf(request) }
+    var handled by remember { mutableIntStateOf(request) }
     fun leave(note: String) {
         repository.flushAsync()
         repository.discardIfBlank(note)

@@ -1,10 +1,13 @@
 package com.voluene.monobrowser.browser
 
 import com.voluene.monobrowser.data.BookmarkData
+import com.voluene.monobrowser.notes.NoteText
 import com.voluene.monobrowser.notes.NotesRepository
 import com.voluene.monobrowser.reader.ReadingList
 import com.voluene.monobrowser.settings.AppSettings
 import com.voluene.monobrowser.settings.PinnedSite
+import com.voluene.monobrowser.sync.BookmarkSync
+import com.voluene.monobrowser.sync.SyncMerge
 import com.voluene.monobrowser.util.StateFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -33,36 +36,54 @@ internal fun createSyncManager(
         listOf(
             object : com.voluene.monobrowser.sync.SyncSource {
                 override val name = "bookmarks"
-                override suspend fun read(): Map<String, String> {
-                    val (folders, bookmarks) = com.voluene.monobrowser.sync.BookmarkSync.toCollections(bookmarkFile.value)
+                private fun collect(data: BookmarkData): Map<String, String> {
+                    val (folders, bookmarks) = BookmarkSync.toCollections(data)
                     return folders.mapKeys { "f\u001E" + it.key } + bookmarks.mapKeys { "b\u001E" + it.key }
                 }
-                override suspend fun apply(merged: Map<String, String>) {
-                    val folders = merged.filterKeys { it.startsWith("f\u001E") }.mapKeys { it.key.removePrefix("f\u001E") }
-                    val bookmarks = merged.filterKeys { it.startsWith("b\u001E") }.mapKeys { it.key.removePrefix("b\u001E") }
-                    onMain { bookmarkFile.update { com.voluene.monobrowser.sync.BookmarkSync.fromCollections(it, folders, bookmarks, System.currentTimeMillis()) } }
+                override suspend fun read() = collect(bookmarkFile.value)
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> = onMain {
+                    var skipped = emptySet<String>()
+                    bookmarkFile.update { data ->
+                        val rebased = SyncMerge.rebase(seen, merged, collect(data))
+                        skipped = rebased.skipped
+                        val folders = rebased.values.filterKeys { it.startsWith("f\u001E") }.mapKeys { it.key.removePrefix("f\u001E") }
+                        val bookmarks = rebased.values.filterKeys { it.startsWith("b\u001E") }.mapKeys { it.key.removePrefix("b\u001E") }
+                        BookmarkSync.fromCollections(data, folders, bookmarks, System.currentTimeMillis())
+                    }
+                    skipped
                 }
+                // The whole file is one unit: when it was unreadable, every bookmark missing here is lost, not deleted.
+                override fun lost(key: String) = bookmarkFile.lost
+                override fun recovered() = bookmarkFile.lossHandled()
             },
             object : com.voluene.monobrowser.sync.SyncSource {
                 override val name = "pinned"
                 override suspend fun read() = core.settings.pinnedSites.associate { it.url to it.title }
-                override suspend fun apply(merged: Map<String, String>) = onMain {
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> = onMain {
+                    var skipped = emptySet<String>()
                     updateSettings { s ->
-                        val kept = s.pinnedSites.filter { it.url in merged }.map { it.copy(title = merged.getValue(it.url)) }
-                        val added = merged.filterKeys { url -> kept.none { it.url == url } }.map { (url, title) -> PinnedSite(url, title) }
+                        val rebased = SyncMerge.rebase(seen, merged, s.pinnedSites.associate { it.url to it.title })
+                        skipped = rebased.skipped
+                        val wanted = rebased.values
+                        val kept = s.pinnedSites.filter { it.url in wanted }.map { it.copy(title = wanted.getValue(it.url)) }
+                        val added = wanted.filterKeys { url -> kept.none { it.url == url } }.map { (url, title) -> PinnedSite(url, title) }
                         s.copy(pinnedSites = kept + added)
                     }
+                    skipped
                 }
             },
             object : com.voluene.monobrowser.sync.SyncSource {
                 override val name = "reading"
                 override suspend fun read() = readingList.snapshot()
-                override suspend fun apply(merged: Map<String, String>) = readingList.applySynced(merged)
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>) = readingList.applySynced(seen, merged)
+                override fun lost(key: String) = readingList.isDamaged(key)
             },
             object : com.voluene.monobrowser.sync.SyncSource {
                 override val name = "notes"
                 override suspend fun read() = notes.snapshot()
-                override suspend fun apply(merged: Map<String, String>) = notes.applySynced(merged)
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>) = notes.applySynced(seen, merged)
+                // Edited on two devices: the other text stays as a note of its own.
+                override val conflictKey = { _: String, text: String -> NoteText.conflictId(text) }
             },
         ),
         uri = { core.settings.syncUri },

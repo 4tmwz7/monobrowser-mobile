@@ -2,6 +2,7 @@ package com.voluene.monobrowser.browser
 
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.os.SystemClock
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -21,7 +22,6 @@ import com.voluene.monobrowser.adblock.ResourceType
 import com.voluene.monobrowser.util.Network
 import com.voluene.monobrowser.adblock.CosmeticScript
 import com.voluene.monobrowser.adblock.ResourceTypes
-import java.io.ByteArrayInputStream
 
 /** State callbacks from a tab's WebView; implemented by [TabManager]. */
 interface TabEvents {
@@ -63,6 +63,9 @@ class MonoWebViewClient(
 ) : WebViewClient() {
     /** shouldInterceptRequest runs off the main thread, where WebView.getUrl() must not be called. */
     @Volatile private var sourceUrl: String? = null
+
+    /** The page being loaded, from its request until [onPageStarted] (which reaches the main thread later than the page's first requests). */
+    @Volatile private var pendingPage: PendingPage? = null
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
@@ -118,14 +121,18 @@ class MonoWebViewClient(
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        val pageUrl = sourceUrl
-        if (request.isForMainFrame || !adBlocker.isActiveFor(pageUrl, isPrivate)) return null
+        if (request.isForMainFrame) {
+            pendingPage = PendingPage(request.url.toString(), SystemClock.elapsedRealtime())
+            return null
+        }
+        val pageUrl = pendingPage?.sourceFor(request.requestHeaders.orEmpty(), SystemClock.elapsedRealtime()) ?: sourceUrl
+        if (!adBlocker.isActiveFor(pageUrl, isPrivate)) return null
         val url = request.url.toString()
         val type = ResourceTypes.guess(false, request.url.path, request.requestHeaders.orEmpty())
         // Already blocked/redirected in this load (a script retrying in a loop): answered again without the JNI call
         // into the engine, and not counted again.
         blockedUrls.get(url, type)?.let { cached ->
-            return if (cached is BlockDecision.Redirect) redirectResponse(cached) else blockedResponse()
+            return if (cached is BlockDecision.Redirect) BlockResponses.redirect(cached) else BlockResponses.blocked()
         }
         val decision = adBlocker.decideActive(url, pageUrl, type)
         if (decision is BlockDecision.Allow) return null
@@ -133,18 +140,12 @@ class MonoWebViewClient(
             blockStats?.record(type)
             events.onBlocked(tabId)
         }
-        return if (decision is BlockDecision.Redirect) redirectResponse(decision) else blockedResponse()
+        return if (decision is BlockDecision.Redirect) BlockResponses.redirect(decision) else BlockResponses.blocked()
     }
-
-    /** An empty answer (204). A fresh stream each time: a response owns its stream. */
-    private fun blockedResponse() = WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(EMPTY_BYTES))
-
-    /** The stand-in resource of a `$redirect` rule (an empty script, a 1x1 gif, ...). */
-    private fun redirectResponse(r: BlockDecision.Redirect) =
-        WebResourceResponse(r.mimeType, r.encoding, 200, "OK", r.headers, ByteArrayInputStream(r.body))
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         sourceUrl = url
+        pendingPage = null
         clearBlocked()
         blockedHost = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
         injectCosmetic(view, url, scriptlets = true) // adblock: cosmetic + scriptlets
@@ -192,15 +193,15 @@ class MonoWebViewClient(
         ui.onLoadError(tabId, request.url.toString(), kind)
     }
 
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame) ui.onHttpError(tabId)
+    }
+
     /**
      * A certificate was rejected. Never proceeds by itself: only a host + certificate the user accepted on the warning
      * page in this session ([TabUi.onCertificateError] decides). Anything else is cancelled; for the page itself the
      * warning page is shown, a broken subresource just does not load.
      */
-    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-        if (request.isForMainFrame) ui.onHttpError(tabId)
-    }
-
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         val fingerprint = certificateFingerprint(error.certificate)
         val problem = CertProblem.refine(
@@ -218,9 +219,26 @@ class MonoWebViewClient(
     override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
         events.onScaleChanged(tabId, oldScale, newScale, (view as? MonoWebView)?.isUserZooming() == true)
     }
+}
 
-    private companion object {
-        val EMPTY_BYTES = ByteArray(0)
+/**
+ * A main-frame request whose page has not started yet. The first scripts and images of the new page are asked for on an IO
+ * thread before the main thread hears of the page; judged by the old page's address they got its per-site switch and the
+ * wrong first / third party answer. Requests of the old page may still arrive too, so only a referrer on the new page's
+ * host counts. A navigation that never becomes a page (a download, an aborted load) stops counting after [MAX_AGE_MS].
+ */
+internal class PendingPage(private val url: String, private val atMs: Long) {
+    private val host = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
+
+    /** The new page's address when the request with [headers] belongs to it, else null. */
+    fun sourceFor(headers: Map<String, String>, nowMs: Long): String? {
+        if (host == null || nowMs - atMs > MAX_AGE_MS) return null
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value ?: return null
+        return url.takeIf { com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(referer) == host }
+    }
+
+    companion object {
+        const val MAX_AGE_MS = 10_000L
     }
 }
 

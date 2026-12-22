@@ -1,6 +1,7 @@
 package com.voluene.monobrowser.backup
 
 import com.voluene.monobrowser.data.PersistedTab
+import com.voluene.monobrowser.data.SessionCodec
 import com.voluene.monobrowser.data.SessionData
 import com.voluene.monobrowser.data.Workspace
 import com.voluene.monobrowser.data.WorkspaceOps
@@ -110,10 +111,10 @@ class BackupCodecTest {
     }
 
     @Test fun mergeWithMoreTabsThanTheLimitAddsNothingAndDoesNotThrow() {
-        val ourTabs = (1..250L).map { PersistedTab(it, "https://t$it.com/") }
-        val (_, added) = BackupCodec.mergeSession(listOf(WorkspaceOps.main()), ourTabs, session, nextId = 300, replace = false)
+        val ourTabs = (1L..SessionCodec.MAX_TABS + 50L).map { PersistedTab(it, "https://t$it.com/") }
+        val (_, added) = BackupCodec.mergeSession(listOf(WorkspaceOps.main()), ourTabs, session, nextId = 9_000, replace = false)
         assertTrue(added.isEmpty())
-        val (_, full) = BackupCodec.mergeSession(listOf(WorkspaceOps.main()), (1..200L).map { PersistedTab(it, "https://t$it.com/") }, session, 300, replace = false)
+        val (_, full) = BackupCodec.mergeSession(listOf(WorkspaceOps.main()), (1L..SessionCodec.MAX_TABS).map { PersistedTab(it, "https://t$it.com/") }, session, 9_000, replace = false)
         assertTrue(full.isEmpty())
     }
 

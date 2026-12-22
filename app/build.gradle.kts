@@ -84,9 +84,29 @@ android {
         buildConfig = true
     }
 
-    // lintVitalAnalyzeRelease crashes on this project (AGP 9 lint bug); `./gradlew lint` still works on demand.
+    // Lint of AGP 9 crashes as soon as one enabled check reads this build script ("findFirCompiledSymbol only works on
+    // compiled declarations"), which also hits lintVitalAnalyzeRelease. So the checks are listed instead of left out:
+    // everything here looks at code, resources or the manifest only. Run with `./gradlew lintDebug`.
     lint {
         checkReleaseBuilds = false
+        checkOnly += """
+            NewApi InlinedApi Override MissingPermission MissingSuperCall ForegroundServiceType ForegroundServicePermission
+            UnspecifiedImmutableFlag UnspecifiedRegisterReceiverFlag MutableImplicitPendingIntent LaunchActivityFromNotification NotificationPermission
+            ProtectedPermissions ExportedReceiver ExportedService ExportedContentProvider IntentFilterExportedReceiver IntentFilterUniqueDataAttributes
+            AppLinkUrlError SetJavaScriptEnabled JavascriptInterface AddJavascriptInterface WebViewClientOnReceivedSslError TrustAllX509TrustManager
+            CustomX509TrustManager BadHostnameVerifier SetWorldReadable SetWorldWritable GetInstance SecureRandom HardcodedDebugMode InsecureBaseConfiguration
+            UnsafeIntentLaunch UnsafeDynamicallyLoadedCode PackageManagerGetSignatures QueryPermissionsNeeded DataExtractionRules AllowBackup FullBackupContent
+            Recycle Range Wakelock WakelockTimeout StaticFieldLeak HandlerLeak ViewConstructor WrongThread WrongConstant ResourceType CheckResult
+            DefaultLocale SimpleDateFormat StringFormatInvalid StringFormatMatches StringFormatCount MissingTranslation ExtraTranslation MissingQuantity
+            ImpliedQuantity DuplicateIds UnusedResources UnusedQuantity ObsoleteSdkInt SdCardPath DiscouragedApi DiscouragedPrivateApi
+            PrivateApi SoonBlockedPrivateApi BlockedPrivateApi CommitPrefEdits ShowToast MergeRootFrame Instantiatable MissingClass
+            InvalidWakeLockTag UseCheckPermission RestrictedApi VisibleForTests UnsafeOptInUsageError
+            RememberReturnType RememberSaveableSaverParameter UnrememberedMutableState UnrememberedAnimatable CoroutineCreationDuringComposition
+            FlowOperatorInvokedInComposition StateFlowValueCalledInComposition ProduceStateDoesNotAssignValue CompositionLocalNaming ComposableNaming
+            LaunchDuringComposition ModifierFactoryUnreferencedReceiver ReturnFromAwaitPointerEventScope SuspiciousModifierThen
+            AutoboxingStateCreation MutableCollectionMutableState OpaqueUnitKey SuspiciousCompositionLocalModifierRead UnusedMaterial3ScaffoldPaddingParameter
+            FrequentlyChangingValue UseOfNonLambdaOffsetOverload
+        """.trim().split(Regex("\\s+"))
     }
 }
 

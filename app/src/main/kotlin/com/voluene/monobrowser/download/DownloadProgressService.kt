@@ -28,6 +28,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * and on the lock screen. Polls the system DownloadManager once a second while something downloads and stops
  * when nothing does. When the app may not post notifications, the system's download notification is used instead
  * (see [ownNotification]).
+ *
+ * Android 15+ gives `dataSync` services six hours a day: when they are used up ([onTimeout]), or when every download has
+ * been paused for a while, the service ends. The downloads themselves belong to the system and go on; it reports the result.
  */
 class DownloadProgressService : Service() {
     private val scope = MainScope()
@@ -37,13 +40,14 @@ class DownloadProgressService : Service() {
     private var refused = false
     private var lastSummary: DownloadProgress.Summary? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         running = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
                 enableVibration(false)
@@ -51,44 +55,66 @@ class DownloadProgressService : Service() {
             },
         )
         scope.launch {
-            var lastIdsVersion = -1L
-            var knownActiveIds = emptyList<Long>()
-            var widgetKey = ""
-            var widgetAt = 0L
             while (isActive) {
-                val active = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val version = repository.idsVersion()
-                        val list = if (knownActiveIds.isNotEmpty() && version == lastIdsVersion && version != 0L) {
-                            repository.queryIds(knownActiveIds)
-                        } else {
-                            val all = repository.items()
-                            lastIdsVersion = repository.idsVersion()
-                            all
-                        }
-                        list.filter { it.isActive }
-                    }.getOrDefault(emptyList())
-                }
-                if (active.isEmpty()) break
-                knownActiveIds = active.map { it.id }
-                val key = com.voluene.monobrowser.widget.DownloadRows.changeKey(active)
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (key != widgetKey && now - widgetAt >= WIDGET_MS) {
-                    widgetKey = key
-                    widgetAt = now
-                    com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
-                }
-                show(DownloadProgress.summary(active))
-                val interval = if (active.all { it.status == DownloadStatus.PAUSED }) PAUSED_POLL_MS else POLL_MS
-                withTimeoutOrNull(interval) { wake.receive() }
+                followDownloads()
+                if (wake.tryReceive().isSuccess) continue // asked again during the last look
+                com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) // finished
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                foreground = false
+                // A download started just now asked for the service again: its start keeps it alive, so follow that one.
+                if (stopSelfResult(lastStartId)) break
+                wake.receive()
             }
-            com.voluene.monobrowser.widget.WidgetUpdates.refresh(this@DownloadProgressService, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) // finished
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
+    /** Shows the running downloads until there are none left (or all have been paused for [PAUSED_MAX_MS]). */
+    private suspend fun followDownloads() {
+        var lastIdsVersion = -1L
+        var knownActiveIds = emptyList<Long>()
+        var widgetKey = ""
+        var widgetAt = 0L
+        var pausedSince = 0L
+        while (true) {
+            val active = withContext(Dispatchers.IO) {
+                runCatching {
+                    val version = repository.idsVersion()
+                    val list = if (knownActiveIds.isNotEmpty() && version == lastIdsVersion && version != 0L) {
+                        repository.queryIds(knownActiveIds)
+                    } else {
+                        val all = repository.items()
+                        lastIdsVersion = repository.idsVersion()
+                        all
+                    }
+                    list.filter { it.isActive }
+                }.getOrDefault(emptyList())
+            }
+            if (active.isEmpty()) return
+            knownActiveIds = active.map { it.id }
+            val key = com.voluene.monobrowser.widget.DownloadRows.changeKey(active)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (key != widgetKey && now - widgetAt >= WIDGET_MS) {
+                widgetKey = key
+                widgetAt = now
+                com.voluene.monobrowser.widget.WidgetUpdates.refresh(this, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
+            }
+            show(DownloadProgress.summary(active))
+            val paused = active.all { it.status == DownloadStatus.PAUSED }
+            if (!paused) pausedSince = 0L else if (pausedSince == 0L) pausedSince = now
+            if (paused && now - pausedSince >= PAUSED_MAX_MS) return
+            withTimeoutOrNull(if (paused) PAUSED_POLL_MS else POLL_MS) { wake.receive() }
+        }
+    }
+
+    /** The day's time for `dataSync` services is used up: the system crashes the app unless the service ends at once. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        refused = true
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_CANCEL) {
             val ids = intent.getLongArrayExtra(EXTRA_IDS) ?: longArrayOf()
             scope.launch(Dispatchers.IO) {
@@ -169,6 +195,8 @@ class DownloadProgressService : Service() {
         /** The home screen widget is redrawn at most this often while downloading. */
         private const val WIDGET_MS = 2_000L
         private const val PAUSED_POLL_MS = 10_000L
+        /** Waiting for a network does not use up the day's service time for ever. */
+        private const val PAUSED_MAX_MS = 15 * 60_000L
         private const val ACTION_CANCEL = "com.voluene.monobrowser.download.CANCEL"
         private const val EXTRA_IDS = "ids"
 

@@ -6,8 +6,6 @@ import java.io.IOException
 /**
  * Atomic write (port of the desktop `writeJsonAtomically`): the data goes to a sibling temp file first and is
  * then renamed over the target, so a crash mid-write never leaves a truncated file behind.
- */
-/**
  * [sync] = false skips the fsync: for caches whose loss is harmless (tab state blobs), where an fsync per file costs
  * tens of milliseconds on cheap eMMC storage.
  */

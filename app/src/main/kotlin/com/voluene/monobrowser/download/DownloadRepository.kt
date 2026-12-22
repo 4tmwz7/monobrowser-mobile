@@ -84,7 +84,9 @@ class DownloadRepository(context: Context) {
                 }
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: error("insert failed")
-                context.contentResolver.openOutputStream(uri)!!.use { it.write(data.bytes) }
+                runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(data.bytes) } }
+                    // No empty file is left behind in Downloads.
+                    .onFailure { runCatching { context.contentResolver.delete(uri, null, null) } }.getOrThrow()
             } else {
                 val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).also { it.mkdirs() }
                 // MediaStore renames duplicates itself; the plain file API would overwrite them.

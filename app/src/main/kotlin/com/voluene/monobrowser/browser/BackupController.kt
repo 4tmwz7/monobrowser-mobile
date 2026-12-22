@@ -182,7 +182,7 @@ internal class BackupController(
             c.notes?.let { incoming ->
                 val ours = notesRepo.snapshot()
                 val next = if (replace) incoming else ours + codec.mergeNotes(ours, incoming) { com.voluene.monobrowser.notes.NotesStore(File(app.filesDir, "notes")).newId() }
-                notesRepo.applySynced(next.filterValues { it.isNotBlank() })
+                notesRepo.applySynced(ours, next.filterValues { it.isNotBlank() })
             }
             c.adblockUserRules?.let { theirs ->
                 blocker.updateUserRules { ours -> if (replace) theirs else codec.mergeRules(ours, theirs) }

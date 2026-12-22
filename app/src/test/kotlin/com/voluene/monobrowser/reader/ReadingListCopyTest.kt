@@ -58,6 +58,13 @@ class ReadingListCopyTest {
         assertTrue(item.hasText)
     }
 
+    @Test fun theStartUpLoadMayRunBeforeTheConstructorIsDone() {
+        File(folder.root, "reading").mkdirs()
+        File(folder.root, "reading/$id.json").writeText(ReadingListCodec.encode(stub, 1L))
+        val list = ReadingList(File(folder.root, "reading"), CoroutineScope(Dispatchers.Unconfined), File(folder.root, "offline"), Dispatchers.Unconfined)
+        assertEquals("Title", list.items.value.single().title)
+    }
+
     @Test fun anEmptyArchiveIsRefused() = runBlocking {
         val list = list()
         assertFalse(list.commitCopy(stub, list.part("")))
@@ -97,7 +104,7 @@ class ReadingListCopyTest {
         list.save(stub)
         list.await { it.isNotEmpty() }
         val since = list.removalMark()
-        list.applySynced(emptyMap())
+        list.applySynced(list.snapshot(), emptyMap())
         assertFalse(list.commitCopy(stub, list.part(), since))
         assertTrue(list.items.value.isEmpty())
     }
@@ -125,8 +132,30 @@ class ReadingListCopyTest {
         withTimeout(5_000) { while (offline.list()!!.isNotEmpty()) delay(5) }
 
         assertTrue(list.commitCopy(stub, list.part()))
-        list.applySynced(emptyMap())
+        list.applySynced(list.snapshot(), emptyMap())
         assertTrue(list.items.value.isEmpty())
         assertNull(list.copyFile(id))
+    }
+
+    @Test fun aDamagedEntryCountsAsLostNotAsRemoved() = runBlocking {
+        val list = list()
+        list.save(stub)
+        list.await { it.isNotEmpty() }
+        val stored = list.snapshot()
+        File(folder.root, "reading/$id.json").writeText("damaged")
+        assertEquals(emptyMap<String, String>(), list.snapshot())
+        assertTrue(list.isDamaged(url))
+        list.applySynced(emptyMap(), stored) // the sync file's copy repairs it
+        assertFalse(list.isDamaged(url))
+        assertEquals("Title", list.items.value.single().title)
+    }
+
+    @Test fun anEntrySavedWhileSyncingStays() = runBlocking {
+        val list = list()
+        val seen = list.snapshot()
+        list.save(stub)
+        list.await { it.isNotEmpty() }
+        assertEquals(emptySet<String>(), list.applySynced(seen, seen))
+        assertEquals(1, list.items.value.size)
     }
 }

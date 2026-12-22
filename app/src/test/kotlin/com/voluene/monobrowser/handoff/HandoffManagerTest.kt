@@ -318,4 +318,63 @@ class HandoffManagerTest {
             assertTrue(a.manager.isOnline(second.id)); assertTrue(b.manager.isOnline(first.id))
         } finally { a.manager.disable(); b.manager.disable() }
     }
+
+    @Test fun thePairingAnswerIsNotSentOnTheCallersThread() {
+        val net = FakeNet()
+        val desk = TestDevice(net, "Desk"); val phone = TestDevice(net, "Phone", "android")
+        val answered = java.util.concurrent.CompletableFuture<Thread>()
+        desk.manager.addListener(object : HandoffListener {
+            // What follows the answer runs where it was sent.
+            override fun onPairDone(ok: Boolean, name: String) { answered.complete(Thread.currentThread()) }
+        })
+        desk.manager.enable(); phone.manager.enable()
+        try {
+            phone.manager.pairWithOffer(desk.manager.startPairing())
+            assertTrue(answered.get(4, java.util.concurrent.TimeUnit.SECONDS).name.startsWith("handoff-io"))
+        } finally { desk.manager.disable(); phone.manager.disable() }
+    }
+
+    @Test fun connectWaitsForADialAlreadyUnderWay() {
+        val net = FakeNet()
+        val (desk, phone, _) = pairUp(net)
+        try {
+            waitFor("online") { desk.manager.isOnline(phone.identity.id) && phone.manager.isOnline(desk.identity.id) }
+            // A listener that accepts and says nothing: the dial hangs in the handshake.
+            java.net.ServerSocket(0).use { silent ->
+                val ghost = Identity.create()
+                val stored = PairedDevice(ghost.id, "Ghost", Pairing.toBase64Url(ghost.publicKey), 0, listOf("127.0.0.1"), silent.localPort)
+                val lonely = TestDevice(net, "Lonely", initial = listOf(stored))
+                lonely.manager.enable()
+                val first = inThread { runCatching { lonely.manager.connect(ghost.id) } }
+                waitFor("dialing") { lonely.manager.peers().single().state == PeerState.CONNECTING }
+                val second = inThread { runCatching { lonely.manager.connect(ghost.id) } }
+                Thread.sleep(200)
+                assertFalse("must not report success while the first dial runs", second.isDone)
+                silent.accept().close()
+                assertTrue(first.get(8, java.util.concurrent.TimeUnit.SECONDS).isFailure)
+                assertTrue(second.get(8, java.util.concurrent.TimeUnit.SECONDS).isFailure)
+                lonely.manager.disable()
+            }
+        } finally { desk.manager.disable(); phone.manager.disable() }
+    }
+
+    @Test fun reconnectAttemptsGetFurtherApart() {
+        val net = FakeNet()
+        java.net.ServerSocket(0).use { refusing ->
+            val times = java.util.Collections.synchronizedList(ArrayList<Long>())
+            Thread {
+                runCatching { while (true) { refusing.accept().close(); times += System.nanoTime() / 1_000_000 } }
+            }.apply { isDaemon = true }.start()
+            // The peer is announced and always hangs up; which side has the smaller id only changes the first delay.
+            val ghost = Identity.create()
+            val stored = PairedDevice(ghost.id, "Ghost", Pairing.toBase64Url(ghost.publicKey), 0, listOf("127.0.0.1"), refusing.localPort)
+            val lonely = TestDevice(net, "Lonely", initial = listOf(stored), fallbackDialDelayMs = 20, reconnectBaseMs = 100)
+            lonely.manager.enable()
+            net.discovery(ghost.id).publish(ghost.id, refusing.localPort, pairing = false, callback = null)
+            waitFor("four dials", 8000) { times.size >= 4 }
+            lonely.manager.disable()
+            val gaps = times.take(4).zipWithNext { a, b -> b - a }
+            assertTrue("gaps $gaps", gaps[1] > gaps[0] * 1.4 && gaps[2] > gaps[1] * 1.4)
+        }
+    }
 }

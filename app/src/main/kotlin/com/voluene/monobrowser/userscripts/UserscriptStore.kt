@@ -23,6 +23,11 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
 
     @Volatile private var sourceMap: Map<String, String> = emptyMap()
 
+    /** Guards changes of [scripts] and [sourceMap]: the start-up load arrives on another thread than the user's changes. */
+    private val lock = Any()
+    /** A restore that replaces everything came before the stored scripts were loaded. */
+    private var dropStored = false
+
     /** Loaded from disk (until then there is nothing to inject). */
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
@@ -31,8 +36,15 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
         io.launch {
             val index = runCatching { json.decodeFromString(ListSerializer(Userscript.serializer()), File(dir, INDEX).readText()) }.getOrDefault(emptyList())
             val sources = index.mapNotNull { s -> runCatching { s.id to File(dir, "${s.id}.user.js").readText() }.getOrNull() }.toMap()
-            sourceMap = sources
-            _scripts.value = index.filter { it.id in sources }
+            synchronized(lock) {
+                // Scripts added before this finished win over what was stored under the same name.
+                val added = _scripts.value
+                val names = added.map { it.meta.name to it.meta.namespace }.toSet()
+                val (kept, replaced) = index.filter { it.id in sources }.partition { !dropStored && (it.meta.name to it.meta.namespace) !in names }
+                sourceMap = sources - replaced.map { it.id }.toSet() + sourceMap
+                _scripts.value = kept + added
+                replaced.forEach { File(dir, "${it.id}.user.js").delete() }
+            }
             _loaded.value = true
         }
     }
@@ -48,32 +60,34 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
      */
     fun add(source: String, now: Long = System.currentTimeMillis()): Userscript? {
         val meta = UserscriptParser.parse(source) ?: return null
-        val existing = _scripts.value.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
-        val script = Userscript(existing?.id ?: UUID.randomUUID().toString(), meta, existing?.enabled ?: true, existing?.addedAt ?: now)
-        sourceMap = sourceMap + (script.id to source)
-        _scripts.value = if (existing != null) _scripts.value.map { if (it.id == script.id) script else it } else _scripts.value + script
-        val list = _scripts.value
+        val script = synchronized(lock) {
+            val existing = _scripts.value.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
+            val script = Userscript(existing?.id ?: UUID.randomUUID().toString(), meta, existing?.enabled ?: true, existing?.addedAt ?: now)
+            sourceMap = sourceMap + (script.id to source)
+            _scripts.value = if (existing != null) _scripts.value.map { if (it.id == script.id) script else it } else _scripts.value + script
+            script
+        }
         io.launch {
             dir.mkdirs()
             runCatching { writeTextAtomically(File(dir, "${script.id}.user.js"), source) }
-            saveIndex(list)
+            saveIndex()
         }
         return script
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
-        _scripts.value = _scripts.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
-        val list = _scripts.value
-        io.launch { saveIndex(list) }
+        synchronized(lock) { _scripts.value = _scripts.value.map { if (it.id == id) it.copy(enabled = enabled) else it } }
+        io.launch { saveIndex() }
     }
 
     fun remove(id: String) {
-        _scripts.value = _scripts.value.filterNot { it.id == id }
-        sourceMap = sourceMap - id
-        val list = _scripts.value
+        synchronized(lock) {
+            _scripts.value = _scripts.value.filterNot { it.id == id }
+            sourceMap = sourceMap - id
+        }
         io.launch {
             File(dir, "$id.user.js").delete()
-            saveIndex(list)
+            saveIndex()
         }
     }
 
@@ -83,10 +97,22 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
     /** Backup restore: adds / replaces each script (keeps its switch). [replace] removes the others first. */
     fun import(items: List<Pair<Boolean, String>>, replace: Boolean, now: Long = System.currentTimeMillis()) {
         // Parsed by the caller's thread (a backup import runs on IO); one state change and one batch of writes.
+        val written = LinkedHashMap<String, String>()
+        val gone = synchronized(lock) { importLocked(items, replace, now, written) }
+        io.launch {
+            dir.mkdirs()
+            gone.forEach { File(dir, "$it.user.js").delete() }
+            written.forEach { (id, source) -> runCatching { writeTextAtomically(File(dir, "$id.user.js"), source) } }
+            saveIndex()
+        }
+    }
+
+    /** Call with [lock] held. Fills [written] with the files to write; returns the ids of the scripts that go. */
+    private fun importLocked(items: List<Pair<Boolean, String>>, replace: Boolean, now: Long, written: MutableMap<String, String>): List<String> {
+        if (replace && !_loaded.value) dropStored = true
         val before = _scripts.value
         var list = if (replace) emptyList() else before
         var sources = if (replace) emptyMap() else sourceMap
-        val written = LinkedHashMap<String, String>()
         items.forEach { (enabled, source) ->
             val meta = UserscriptParser.parse(source) ?: return@forEach
             val existing = list.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
@@ -95,18 +121,14 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
             written[script.id] = source
             list = if (existing != null) list.map { if (it.id == script.id) script else it } else list + script
         }
-        val gone = before.map { it.id }.filter { it !in sources }
         sourceMap = sources
         _scripts.value = list
-        io.launch {
-            dir.mkdirs()
-            gone.forEach { File(dir, "$it.user.js").delete() }
-            written.forEach { (id, source) -> runCatching { writeTextAtomically(File(dir, "$id.user.js"), source) } }
-            saveIndex(list)
-        }
+        return before.map { it.id }.filter { it !in sources }
     }
 
-    private fun saveIndex(list: List<Userscript>) {
+    /** Writes the newest list; runs on [io], so never before the start-up load has put the stored scripts in it. */
+    private fun saveIndex() {
+        val list = _scripts.value
         dir.mkdirs()
         runCatching { writeTextAtomically(File(dir, INDEX), json.encodeToString(ListSerializer(Userscript.serializer()), list)) }
     }

@@ -89,4 +89,67 @@ class SyncMergeTest {
         val base = mapOf("bookmarks" to mapOf("k" to "v"))
         assertEquals(base, SyncCodec.decodeBase(SyncCodec.encodeBase(base)))
     }
+
+    @Test fun aNoteEditedOnTwoDevicesKeepsBothTexts() {
+        val base = mapOf("n" to "old")
+        val merge = { SyncMerge.merge(base, mapOf("n" to "mine"), mapOf("n" to e("theirs")), now, conflictKey = { _, text -> "copy-$text" }) }
+        val r = merge()
+        assertEquals(mapOf("n" to "mine", "copy-theirs" to "theirs"), r.local)
+        assertEquals("theirs", r.remote.getValue("copy-theirs").v)
+        assertEquals("mine", r.remote.getValue("n").v)
+        // The next sync, also of a device that never saw the conflict, makes no second copy.
+        val again = SyncMerge.merge(r.local, r.local, r.remote, now + 1, conflictKey = { _, text -> "copy-$text" })
+        assertFalse(again.localChanged)
+        assertFalse(again.remoteChanged)
+    }
+
+    @Test fun theSameEditOnBothSidesIsNoConflict() {
+        val r = SyncMerge.merge(mapOf("n" to "old"), mapOf("n" to "new"), mapOf("n" to e("new")), now, conflictKey = { _, _ -> "copy" })
+        assertEquals(mapOf("n" to "new"), r.local)
+        assertFalse(r.remoteChanged)
+    }
+
+    @Test fun anEditElsewhereBeatsADeletionHere() {
+        val r = SyncMerge.merge(mapOf("n" to "old"), emptyMap(), mapOf("n" to e("edited")), now)
+        assertEquals(mapOf("n" to "edited"), r.local)
+        assertEquals(e("edited"), r.remote["n"])
+        assertEquals(0, r.deletions)
+    }
+
+    @Test fun massDeletionsAreCounted() {
+        val base = (1..12).associate { "k$it" to "v" }
+        val remote = base.mapValues { e(it.value) }
+        assertEquals(12, SyncMerge.merge(base, emptyMap(), remote, now).deletions)
+        assertTrue(SyncMerge.isMassDeletion(12, 12))
+        assertFalse(SyncMerge.isMassDeletion(9, 9)) // a handful is an everyday clean-up
+        assertFalse(SyncMerge.isMassDeletion(12, 100))
+        // Already deleted in the file: nothing is lost any more.
+        assertEquals(0, SyncMerge.merge(base, emptyMap(), base.mapValues { e(null) }, now).deletions)
+    }
+
+    @Test fun dataLostHereComesBackWhenItsBaseIsForgotten() {
+        val r = SyncMerge.merge(emptyMap(), emptyMap(), mapOf("a" to e("A")), now)
+        assertEquals(mapOf("a" to "A"), r.local)
+        assertFalse(r.remoteChanged)
+    }
+
+    @Test fun rebaseKeepsEditsMadeWhileSyncing() {
+        val seen = mapOf("a" to "1", "b" to "1", "gone" to "1", "same" to "1")
+        val merged = mapOf("a" to "2", "b" to "2", "same" to "1", "in" to "new")
+        val current = mapOf("a" to "edited", "b" to "1", "gone" to "1", "same" to "edited", "mine" to "x")
+        val r = SyncMerge.rebase(seen, merged, current)
+        assertEquals(mapOf("a" to "edited", "b" to "2", "same" to "edited", "mine" to "x", "in" to "new"), r.values)
+        assertEquals(setOf("a"), r.skipped) // only this one has an incoming change that was left out
+        assertEquals(merged, SyncMerge.rebase(seen, merged, seen).values)
+    }
+
+    @Test fun anInterruptedWriteIsReadFromTheKeptCopy() {
+        val file = SyncFile(updatedBy = "Pixel", collections = mapOf("notes" to mapOf("n" to e("text"))))
+        val text = SyncCodec.encode(file)
+        assertEquals(file, SyncCodec.decode("", text))
+        assertEquals(file, SyncCodec.decode(text.take(text.length / 2), text))
+        val newer = file.copy(updatedBy = "PC")
+        assertEquals(newer, SyncCodec.decode(SyncCodec.encode(newer), text)) // another device wrote since
+        assertNull(SyncCodec.decode("not json", null))
+    }
 }

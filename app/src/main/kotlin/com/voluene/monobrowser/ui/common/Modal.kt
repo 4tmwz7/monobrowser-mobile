@@ -40,11 +40,6 @@ import com.voluene.monobrowser.ui.theme.UiMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/**
- * What a modal's content can use: [BoxScope] for alignment plus motion modifiers bound to the modal's visibility
- * and to the predictive back gesture. All of them only touch the graphics layer, so animating costs no layout
- * or recomposition per frame and runs at the display's full refresh rate.
- */
 /** Where a sheet sits: the bottom edge (phones, a toolbar at the bottom) or hanging from the top bar (wide windows). */
 enum class SheetAnchor { BOTTOM, TOP_START, TOP_CENTER, TOP_END;
     val atTop: Boolean get() = this != BOTTOM
@@ -58,6 +53,11 @@ val LocalSheetPane = androidx.compose.runtime.compositionLocalOf { SheetPane() }
 /** Below the status bar and the toolbar row at the top of the window (the toolbar is at least 48 dp tall). */
 private const val TOP_SHEET_OFFSET_DP = 52
 
+/**
+ * What a modal's content can use: [BoxScope] for alignment plus motion modifiers bound to the modal's visibility
+ * and to the predictive back gesture. All of them only touch the graphics layer, so animating costs no layout
+ * or recomposition per frame and runs at the display's full refresh rate.
+ */
 class ModalScope internal constructor(
     box: BoxScope,
     private val visibility: AnimatedVisibilityScope,

@@ -191,3 +191,31 @@ class UserscriptInjectorTest {
         assertEquals(emptySet<String>(), UserscriptInjector.originRules(UserscriptMeta("t", matches = listOf("file:///tmp/*"))))
     }
 }
+
+class UserscriptStoreTest {
+    private fun script(name: String, body: String = "1") = "// ==UserScript==\n// @name $name\n// @match *://*/*\n// ==/UserScript==\n$body"
+
+    @Test fun changesMadeBeforeTheStoredScriptsAreLoadedSurvive() {
+        val dir = java.nio.file.Files.createTempDirectory("userscripts").toFile()
+        try {
+            val first = kotlinx.coroutines.test.TestScope()
+            UserscriptStore(dir, first).apply { add(script("kept")); add(script("updated", "old")) }
+            first.testScheduler.advanceUntilIdle()
+
+            val second = kotlinx.coroutines.test.TestScope()
+            val store = UserscriptStore(dir, second)
+            store.add(script("updated", "new")) // the files have not been read yet
+            second.testScheduler.advanceUntilIdle()
+            assertEquals(setOf("kept", "updated"), store.scripts.value.map { it.meta.name }.toSet())
+
+            val third = kotlinx.coroutines.test.TestScope()
+            val reopened = UserscriptStore(dir, third)
+            third.testScheduler.advanceUntilIdle()
+            assertEquals(2, reopened.scripts.value.size)
+            assertTrue(reopened.source(reopened.scripts.value.first { it.meta.name == "updated" }.id)!!.endsWith("new"))
+            assertEquals(2, dir.listFiles { f -> f.name.endsWith(".user.js") }!!.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

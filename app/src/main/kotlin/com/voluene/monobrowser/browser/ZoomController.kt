@@ -22,6 +22,7 @@ internal class ZoomController(
     private val siteZoomFile = StateFile(
         File(core.app.filesDir, "site-zoom.json"), com.voluene.monobrowser.settings.SiteZoomData(),
         com.voluene.monobrowser.settings.SiteZoom::decode, com.voluene.monobrowser.settings.SiteZoom::encode, core.scope,
+        writeScope = (core.app as com.voluene.monobrowser.MonoApp).sessionScope,
         loadInBackground = true,
     )
     val siteZoom: StateFlow<com.voluene.monobrowser.settings.SiteZoomData> = siteZoomFile.state

@@ -112,7 +112,10 @@ internal class MediaController(
             ),
         )
         // Stopped while the app is in the background: the page may be hidden from Chromium now (saves battery).
-        if (!playing && !appVisible) (core.webViews[tabId] as? MonoWebView)?.applyRealVisibility()
+        if (!playing && !appVisible) {
+            (core.webViews[tabId] as? MonoWebView)?.applyRealVisibility()
+            pauseBackgroundLater()
+        }
         if (playing && (current?.playing != true || !com.voluene.monobrowser.WebMediaService.running)) {
             val app = core.app
             // Allowed while the app is in front (the usual case: the user pressed play); otherwise already running.
@@ -139,6 +142,7 @@ internal class MediaController(
             webView.resumeTimers()
             webView.onResume()
             runCatching { webView.evaluateJavascript(script, null) }
+            pauseBackgroundLater() // it may not start to play (or was told to stop)
         }
     }
 
@@ -409,11 +413,28 @@ internal class MediaController(
         // The tabs on screen: the active one and, in a shown split, the other pane.
         val shownViews = host.visibleTabIds.mapNotNull { webViews[it] }
         guardPlayback(!visible || _pictureInPicture.value)
+        core.mainHandler.removeCallbacks(pauseBackground)
         if (visible) {
             webViews.values.firstOrNull()?.resumeTimers()
             shownViews.forEach { it.onResume() }
             return
         }
+        pauseUnlessPlaying()
+    }
+
+    private val pauseBackground = Runnable { if (!appVisible) pauseUnlessPlaying() }
+
+    /** Playback in the background stopped or was just touched: once it has settled, pages that play nothing are paused again. */
+    private fun pauseBackgroundLater() {
+        if (appVisible) return
+        core.mainHandler.removeCallbacks(pauseBackground)
+        core.mainHandler.postDelayed(pauseBackground, BACKGROUND_SETTLE_MS)
+    }
+
+    /** Pauses the tabs on screen and every tab's timers unless some page plays media; the app is in the background. */
+    private fun pauseUnlessPlaying() {
+        val webViews = core.webViews
+        val shownViews = host.visibleTabIds.mapNotNull { webViews[it] }
         val live = webViews.values.toList()
         if (live.isEmpty()) return
         var pending = live.size
@@ -428,5 +449,10 @@ internal class MediaController(
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Long enough for the next track of a playlist to start. */
+        const val BACKGROUND_SETTLE_MS = 10_000L
     }
 }

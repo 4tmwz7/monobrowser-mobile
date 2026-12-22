@@ -90,4 +90,47 @@ class StateFileTest {
         assertTrue(s.existed)
         assertEquals(0, decodes)
     }
+
+    private fun digits(f: File, scope: TestScope, preloaded: Pair<String, Boolean>? = null) = StateFile(
+        f, "0", { it.takeIf { t -> t.all(Char::isDigit) } }, { it }, scope, StandardTestDispatcher(scope.testScheduler), preloaded = preloaded,
+    )
+
+    @Test fun anUnreadableFileIsKeptAsideAndReportedLost() {
+        val scope = TestScope()
+        val f = file("damaged!")
+        val aside = File(f.path + ".damaged").apply { deleteOnExit() }
+        val s = digits(f, scope)
+        assertTrue(s.damagedNow)
+        assertTrue(s.lost)
+        assertEquals("damaged!", f.readText()) // untouched until something is written
+        s.update { "5" }
+        scope.advanceUntilIdle()
+        assertEquals("5", f.readText())
+        assertEquals("damaged!", aside.readText())
+
+        // Also known in the next launch, until a sync brought the data back.
+        val next = digits(f, scope)
+        assertFalse(next.damagedNow)
+        assertTrue(next.lost)
+        next.lossHandled()
+        assertFalse(next.lost)
+        assertEquals("damaged!", File(f.path + ".damaged.old").apply { deleteOnExit() }.readText())
+    }
+
+    @Test fun aFailedPreloadStillFindsTheDamage() {
+        val scope = TestScope()
+        assertTrue(digits(file("damaged!"), scope, preloaded = "0" to false).damagedNow)
+        assertFalse(digits(file(null), scope, preloaded = "0" to false).damagedNow)
+    }
+
+    @Test fun writesOutliveTheOwnersScope() {
+        val scope = TestScope()
+        val owner = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        val f = file("1")
+        val s = StateFile(f, "0", { it }, { it }, owner, writeScope = scope)
+        s.update { "2" }
+        owner.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        scope.advanceUntilIdle()
+        assertEquals("2", f.readText())
+    }
 }
