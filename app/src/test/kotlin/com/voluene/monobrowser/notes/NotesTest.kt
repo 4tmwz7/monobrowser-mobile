@@ -311,6 +311,25 @@ class NotesRepositoryTest {
         assertEquals(long, repository.snapshot()["n-long"])
         repository.save("n-long", long.dropLast(1))
         assertEquals(long.length - 1, repository.snapshot().getValue("n-long").length)
+        // appendPage / appendQuote must not grow a note past MAX_CHARS
+        val before = repository.read("n-long")
+        repository.appendPage("Example", "https://example.com")
+        repository.appendQuote("quote", "Example", "https://example.com")
+        assertEquals(before, repository.read("n-long"))
+    }
+
+    @Test fun applySyncedEmitsRemovedIds() = runTest {
+        val repository = repo(this)
+        val a = repository.create("a")
+        runCurrent()
+        val seen = repository.snapshot()
+        val emitted = mutableListOf<Set<String>>()
+        val job = backgroundScope.launch { repository.synced.collect { emitted.add(it) } }
+        runCurrent()
+        repository.applySynced(seen, emptyMap())
+        runCurrent()
+        job.cancel()
+        assertTrue(emitted.any { a in it })
     }
 
     @Test fun createWritesAsynchronouslyWithoutBlockingCaller() = runTest {

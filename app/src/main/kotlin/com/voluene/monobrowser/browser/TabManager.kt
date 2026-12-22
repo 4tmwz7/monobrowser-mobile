@@ -2136,8 +2136,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     /** Sets the page zoom of the tab's site (100 % = untouched pages). */
     fun setSitePageZoom(tabId: Long, percent: Int) = zoomControl.setSitePageZoom(tabId, percent)
 
-    override fun onScaleChanged(tabId: Long, oldScale: Float, scale: Float, userZoom: Boolean) =
+    override fun onScaleChanged(tabId: Long, oldScale: Float, scale: Float, userZoom: Boolean) {
+        if (media.onScaleChanged(tabId, oldScale, scale, userZoom)) return
         zoomControl.onScaleChanged(tabId, oldScale, scale, userZoom)
+    }
 
     // --- Start page (see StartPageController) ---
 

@@ -158,7 +158,7 @@ class SyncManager(
             if (write) {
                 // Another device may have written meanwhile: its changes must not be overwritten unseen.
                 val latest = readText(target)
-                if (latest != text && attempt < MAX_ATTEMPTS - 1) {
+                if (latest != text) {
                     text = latest
                     return@repeat
                 }

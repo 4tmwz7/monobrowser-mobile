@@ -39,7 +39,10 @@ class StateFile<T : Any>(
     val existed: Boolean
     private val _state: MutableStateFlow<T>
     private val lock = Any()
+    private val updateLock = Any()
     @Volatile private var loaded = false
+    private val version = java.util.concurrent.atomic.AtomicLong(0L)
+    private var writtenVersion = 0L
     private val writeQueued = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The unreadable file is still in place: the next write moves it aside first. */
@@ -95,6 +98,11 @@ class StateFile<T : Any>(
 
     /** The lost data was brought back from elsewhere (sync). The unreadable file stays, under another name. */
     fun lossHandled() = synchronized(lock) {
+        val target = file ?: return@synchronized
+        if (unreadable && damagedFile != null) {
+            damagedFile.delete()
+            if (!target.exists() || target.renameTo(damagedFile)) unreadable = false
+        }
         val moved = damagedFile?.takeIf { it.exists() } ?: return@synchronized
         moved.renameTo(File(moved.parentFile, moved.name + ".old"))
         Unit
@@ -102,28 +110,48 @@ class StateFile<T : Any>(
 
     fun update(transform: (T) -> T) {
         ensureLoaded()
-        var changed = false
-        _state.update { before ->
+        val changed = synchronized(updateLock) {
+            val before = _state.value
             val after = transform(before)
-            changed = after != before
-            after
+            if (after != before) {
+                _state.value = after
+                version.incrementAndGet()
+                true
+            } else {
+                false
+            }
         }
         if (changed) persist()
     }
 
+    /** Writes any queued change to disk on the caller's thread (throws when the file cannot be written). */
+    fun flush() {
+        ensureLoaded()
+        if (!writeNow()) throw java.io.IOException("cannot write ${file?.name}")
+    }
+
+    private fun writeNow(): Boolean {
+        val target = file ?: return true
+        writeQueued.set(false)
+        synchronized(lock) {
+            val (v, snapshot) = synchronized(updateLock) { version.get() to _state.value }
+            if (v == writtenVersion) return true
+            if (unreadable && damagedFile != null) {
+                damagedFile.delete()
+                if (target.exists() && !target.renameTo(damagedFile)) return false
+                unreadable = false
+            }
+            val ok = runCatching { writeTextAtomically(target, encode(snapshot)) }.isSuccess
+            if (ok) writtenVersion = v
+            return ok
+        }
+    }
+
     private fun persist() {
-        val target = file ?: return
+        if (file == null) return
         if (!writeQueued.compareAndSet(false, true)) return // the write already queued takes this value as well
         val write = {
-            writeQueued.set(false)
-            synchronized(lock) {
-                if (unreadable && damagedFile != null) {
-                    damagedFile.delete()
-                    target.renameTo(damagedFile)
-                    unreadable = false
-                }
-                runCatching { writeTextAtomically(target, encode(_state.value)) }
-            }
+            writeNow()
             Unit
         }
         if (writeScope != null) writeScope.launch { write() } else scope.launch(dispatcher) { write() }

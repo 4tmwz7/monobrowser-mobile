@@ -209,4 +209,11 @@ class BackupCodecTest {
         val bad = BackupFile(highlights = BackupCodec.exportHighlights(data.copy(pages = listOf(page.copy(key = "evil.com/")))))
         assertEquals(0, (BackupCodec.read(BackupCodec.encode(bad)) as BackupRead.Ok).content.highlights!!.pages.size)
     }
+
+    @Test fun longSyncedNoteSurvivesBackupRoundTrip() {
+        val long = "x".repeat(com.voluene.monobrowser.notes.NoteText.MAX_CHARS + 500)
+        val file = BackupFile(notes = mapOf("n-long" to long))
+        val read = BackupCodec.read(BackupCodec.encode(file)) as BackupRead.Ok
+        assertEquals(long, read.content.notes?.get("n-long"))
+    }
 }

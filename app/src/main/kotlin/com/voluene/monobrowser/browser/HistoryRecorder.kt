@@ -35,6 +35,7 @@ internal class HistoryRecorder(
 
     /** A page finished loading in [tabId]: normal tabs record the visit (off the main thread). */
     fun onPageFinished(tabId: Long, url: String) {
+        waiting.remove(tabId)?.cancel()
         val tab = core.tab(tabId)
         if (tab != null && !tab.isPrivate && tabId != core.glance.value?.id && UrlUtils.isHttpUrl(url) && tabId !in core.errorUrls) {
             positions[tabId] = position(tabId)

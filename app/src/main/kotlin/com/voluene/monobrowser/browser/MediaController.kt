@@ -316,6 +316,7 @@ internal class MediaController(
         if (_pictureInPicture.value) return
         core.webViews[id]?.let { web ->
             runCatching { web.evaluateJavascript("window.__monoPip && window.__monoPip(false); window.__monoGuard && window.__monoGuard(${!appVisible})", null) }
+            armPipZoomReset(id)
         }
     }
 
@@ -340,7 +341,40 @@ internal class MediaController(
             return
         }
         if (wholePage) return
-        core.webViews[tabId]?.let { runCatching { it.evaluateJavascript("window.__monoPip && window.__monoPip($active)", null) } }
+        core.webViews[tabId]?.let { web ->
+            runCatching { web.evaluateJavascript("window.__monoPip && window.__monoPip($active)", null) }
+            if (!active) armPipZoomReset(tabId)
+        }
+    }
+
+    private var pipZoomResetTab: Long? = null
+    private var pipZoomResetUntil = 0L
+
+    private fun armPipZoomReset(tabId: Long) {
+        pipZoomResetTab = tabId
+        pipZoomResetUntil = android.os.SystemClock.elapsedRealtime() + PIP_ZOOM_RESET_WINDOW_MS
+    }
+
+    /**
+     * Leaving video-only PiP widens the WebView back from the small PiP window to the screen; Chromium WebView
+     * scales the visual viewport up during that resize, cropping the page. Undoes that automatic scale jump.
+     * Returns true when the scale change was absorbed and reversed.
+     */
+    fun onScaleChanged(tabId: Long, oldScale: Float, scale: Float, userZoom: Boolean): Boolean {
+        if (tabId != pipZoomResetTab) return false
+        if (android.os.SystemClock.elapsedRealtime() > pipZoomResetUntil || userZoom) {
+            pipZoomResetTab = null
+            return false
+        }
+        if (oldScale > 0f && scale > oldScale * 1.05f) {
+            pipZoomResetTab = null
+            core.webViews[tabId]?.let { web ->
+                val factor = (oldScale / scale).coerceIn(0.02f, 1f)
+                web.post { runCatching { web.zoomBy(factor) } }
+            }
+            return true
+        }
+        return false
     }
 
     /** Pages may not pause their own playback while nobody can see them (background, floating window). */
@@ -362,6 +396,7 @@ internal class MediaController(
         if (_fullScreen.value?.tabId == id) exitFullScreen()
         if (_floating.value == id) _floating.value = null
         if (floatingCopy == id) floatingCopy = null
+        if (pipZoomResetTab == id) pipZoomResetTab = null
         clearTab(id)
     }
 
@@ -454,5 +489,7 @@ internal class MediaController(
     private companion object {
         /** Long enough for the next track of a playlist to start. */
         const val BACKGROUND_SETTLE_MS = 10_000L
+        /** Window after leaving PiP during which Chromium's automatic resize-zoom is undone. */
+        const val PIP_ZOOM_RESET_WINDOW_MS = 2_000L
     }
 }

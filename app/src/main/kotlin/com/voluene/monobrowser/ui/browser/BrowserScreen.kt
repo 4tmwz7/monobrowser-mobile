@@ -1015,7 +1015,7 @@ fun BrowserScreen(manager: TabManager) {
     // The tabs a swipe on the address bar brings (their bars slide in while it is swiped): [first] for a swipe to the right,
     // [second] for one to the left. Classic: the neighbours in the workspace; otherwise maybe the tab used before.
     // A locked private tab slides in blank (switching to it lands on the lock pane).
-    val barNeighbours by remember(bindings) {
+    val barNeighboursState = remember(bindings) {
         androidx.compose.runtime.derivedStateOf {
             val index = workspaceTabs.indexOfFirst { it.id == activeId }
             fun shown(t: com.voluene.monobrowser.browser.Tab?) = t?.let { if (it.id in lockedPrivateIds) it.copy(title = "", url = "") else it }
@@ -1155,16 +1155,18 @@ fun BrowserScreen(manager: TabManager) {
     // While the bar swipe slides the neighbour's page in, the capture of the departing page inserts into the preview
     // maps: the neighbour's previews must not be evicted meanwhile, so the screen marks it for TabManager. The side
     // is read as a flow (it changes a few times per gesture; the offset itself never leaves the draw phase).
-    val currentNeighbours by androidx.compose.runtime.rememberUpdatedState(barNeighbours)
+    val currentNeighbours by androidx.compose.runtime.rememberUpdatedState(barNeighboursState)
     LaunchedEffect(swipe) {
         try {
-            snapshotFlow { swipe.shownSide(currentTabId) }.collect { side ->
-                manager.protectedPreviewId = when (side) {
+            snapshotFlow {
+                val side = swipe.shownSide(currentTabId)
+                val neighbours = currentNeighbours.value
+                when (side) {
                     0 -> null
-                    -1 -> currentNeighbours.second?.id // dragged left: the next tab slides in from the right
-                    else -> currentNeighbours.first?.id
+                    -1 -> neighbours.second?.id // dragged left: the next tab slides in from the right
+                    else -> neighbours.first?.id
                 }
-            }
+            }.collect { manager.protectedPreviewId = it }
         } finally {
             manager.protectedPreviewId = null
         }
@@ -1180,14 +1182,15 @@ fun BrowserScreen(manager: TabManager) {
         try {
             snapshotFlow {
                 val side = swipe.shownSide(currentTabId)
+                val neighbours = currentNeighbours.value
                 com.voluene.monobrowser.browser.PrivateLock.surfaceShowsPrivate(
                     switcherOpen = overlay == Overlay.Tabs || pullShown || sidebar.visible, switcherListsPrivate = currentWorkspacePrivate,
                     paletteOpen = overlay == Overlay.Palette, paletteListsPrivate = currentPalettePrivate,
                     stripShown = stripShownNow, stripListsPrivate = currentWorkspacePrivate,
                     swipeNeighbourPrivate = when (side) {
                         0 -> false
-                        -1 -> currentNeighbours.second?.isPrivate == true
-                        else -> currentNeighbours.first?.isPrivate == true
+                        -1 -> neighbours.second?.isPrivate == true
+                        else -> neighbours.first?.isPrivate == true
                     },
                 )
             }.collectLatest { shown ->
@@ -1687,8 +1690,8 @@ fun BrowserScreen(manager: TabManager) {
                 excludeSystemGestures = navigationMode == com.voluene.monobrowser.ui.common.NavigationMode.GESTURES && barVisible &&
                     !somethingOpen() && !sidebar.visible && !pip && fullScreen == null && !onboardingShown && !(privateLocked && visiblePrivate),
                 chromeOut = barChrome,
-                previousTab = barNeighbours.first,
-                nextTab = barNeighbours.second,
+                previousTab = barNeighboursState.value.first,
+                nextTab = barNeighboursState.value.second,
                 items = shownBarItems,
                 bookmarked = bookmarked,
                 onBookmarks = { overlay = Overlay.Bookmarks },
@@ -1752,9 +1755,9 @@ fun BrowserScreen(manager: TabManager) {
                         translationX = { swipe.shownOffset(tab.id) },
                     )
                     val side = swipe.shownSide(tab.id)
-                    val incoming = BarSwipe.incoming(side, barNeighbours.first != null, barNeighbours.second != null, newTabAtEnd)
+                    val incoming = BarSwipe.incoming(side, barNeighboursState.value.first != null, barNeighboursState.value.second != null, newTabAtEnd)
                     if (incoming != BarSwipe.Incoming.NONE) {
-                        val shown = if (incoming == BarSwipe.Incoming.CARD) (if (side < 0) barNeighbours.second else barNeighbours.first) else null
+                        val shown = if (incoming == BarSwipe.Incoming.CARD) (if (side < 0) barNeighboursState.value.second else barNeighboursState.value.first) else null
                         Box(
                             Modifier.fillMaxSize()
                                 .graphicsLayer { translationX = BarSwipe.neighbourX(swipe.shownOffset(tab.id), swipe.width, gapPx) }
@@ -1808,7 +1811,7 @@ fun BrowserScreen(manager: TabManager) {
                     if (showStart && problem == null) startPage(tab, false, false)
                     PageCoverLayer(swipe, tab, pagePreviews, manager.pageVisible)
                 }
-                PageNeighbour(swipe, tab.id, barNeighbours.first, barNeighbours.second, pagePreviews, gapPx, newTabAtEnd = newTabAtEnd)
+                PageNeighbour(swipe, tab.id, barNeighboursState.value.first, barNeighboursState.value.second, pagePreviews, gapPx, newTabAtEnd = newTabAtEnd)
                 if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS && webViewsReady) {
                     UpdateBanner(
                         updater = manager.updater,
@@ -2519,7 +2522,12 @@ fun BrowserScreen(manager: TabManager) {
         }
         // The floating video window, over everything but a full-screen video (it is the whole window in PiP).
         // A locked private video is not shown floating over normal tabs (it is paused; unlocking brings it back).
-        val floatingPrivate = floatingId?.let { id -> tabs.any { it.id == id && it.isPrivate } } == true
+        val floatingPrivate by remember {
+            androidx.compose.runtime.derivedStateOf {
+                val id = floatingId
+                id != null && tabs.any { it.id == id && it.isPrivate }
+            }
+        }
         floatingId?.takeUnless { privateLocked && floatingPrivate }?.let { id ->
             FloatingVideoHost(manager, id, pip, toolbarTop, pipPage)
         }

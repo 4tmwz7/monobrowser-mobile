@@ -133,4 +133,25 @@ class StateFileTest {
         scope.advanceUntilIdle()
         assertEquals("2", f.readText())
     }
+
+    @Test fun flushWritesSynchronouslyBeforeScopeRuns() {
+        val scope = TestScope()
+        val f = file("1")
+        val s = state(f, scope, background = false)
+        s.update { "2" }
+        assertEquals("1", f.readText()) // queued, not yet written
+        s.flush()
+        assertEquals("2", f.readText())
+    }
+
+    @Test fun lossHandledClearsUnreadableBeforeAnyWrite() {
+        val scope = TestScope()
+        val f = file("damaged!")
+        val old = File(f.path + ".damaged.old").apply { deleteOnExit() }
+        val s = digits(f, scope)
+        assertTrue(s.lost)
+        s.lossHandled()
+        assertFalse(s.lost)
+        assertEquals("damaged!", old.readText())
+    }
 }

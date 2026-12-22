@@ -587,7 +587,7 @@
     <!-- Stabilność (0.3, etap 1) -->
     <string name="safe_start_message">Karty nie zostały otwarte: MonoBrowser zamykał się przy starcie. Są na liście kart.</string>
     <string name="crash_last_message">MonoBrowser ostatnio nieoczekiwanie się zamknął.</string>
-    <string name="damaged_message">Nie udało się odczytać uszkodzonych danych, zaczynają od nowa: %1$s. Uszkodzony plik został zachowany.</string>
+    <string name="damaged_message">Uszkodzone dane zostały zresetowane (%1$s). Kopia pliku została zachowana.</string>
     <string name="damaged_settings">ustawienia</string>
     <string name="damaged_bookmarks">zakładki</string>
     <string name="damaged_highlights">zakreślenia</string>

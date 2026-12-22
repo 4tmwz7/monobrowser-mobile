@@ -64,6 +64,34 @@ class ReadAloud(context: Context) {
 
     /** Counts every start and stop: an engine callback of an earlier reading, still on its way, changes nothing. */
     private var session = 0
+
+    // --- Sharing the speaker with calls and other players ---
+
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private var focused = false
+    /** Paused by a call or a short sound of another app: goes on when that is over. */
+    private var resumeOnFocus = false
+
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(SPEECH_AUDIO)
+        .setWillPauseWhenDucked(true)
+        .setOnAudioFocusChangeListener({ change ->
+            when (change) {
+                AudioManager.AUDIOFOCUS_GAIN -> if (resumeOnFocus) resume()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value.speaking) {
+                    silence()
+                    resumeOnFocus = true
+                }
+                AudioManager.AUDIOFOCUS_LOSS -> pause()
+            }
+        }, main)
+        .build()
+
+    /** Headphones were unplugged: do not go on through the speaker. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = pause()
+    }
+
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         ready = status == TextToSpeech.SUCCESS
         if (!ready) _state.update { it.copy(available = false, speaking = false) }
@@ -98,33 +126,6 @@ class ReadAloud(context: Context) {
                 _state.update { it.copy(speaking = false) }
             }
         })
-    }
-
-    // --- Sharing the speaker with calls and other players ---
-
-    private val audio = app.getSystemService(AudioManager::class.java)
-    private var focused = false
-    /** Paused by a call or a short sound of another app: goes on when that is over. */
-    private var resumeOnFocus = false
-
-    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(SPEECH_AUDIO)
-        .setWillPauseWhenDucked(true)
-        .setOnAudioFocusChangeListener({ change ->
-            when (change) {
-                AudioManager.AUDIOFOCUS_GAIN -> if (resumeOnFocus) resume()
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (_state.value.speaking) {
-                    silence()
-                    resumeOnFocus = true
-                }
-                AudioManager.AUDIOFOCUS_LOSS -> pause()
-            }
-        }, main)
-        .build()
-
-    /** Headphones were unplugged: do not go on through the speaker. */
-    private val noisy = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = pause()
     }
 
     /** False when another app keeps the speaker (a call). */

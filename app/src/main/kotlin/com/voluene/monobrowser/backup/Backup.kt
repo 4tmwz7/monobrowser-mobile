@@ -175,7 +175,7 @@ object BackupCodec {
                 },
                 history = file.history?.filter { isHttp(it.url) && it.url.length <= 4096 && it.visitedAt > 0 }
                     ?.map { it.copy(title = it.title.take(300)) }?.take(MAX_HISTORY),
-                notes = file.notes?.filter { (id, text) -> NOTE_ID.matches(id) && text.length <= 200_000 }?.entries?.take(MAX_NOTES)
+                notes = file.notes?.filter { (id, text) -> NOTE_ID.matches(id) && text.length <= MAX_IMPORT_NOTE_CHARS }?.entries?.take(MAX_NOTES)
                     ?.associate { it.key to it.value },
                 adblockExceptions = file.adblockExceptions?.asSequence()?.mapNotNull { com.voluene.monobrowser.adblock.HostUtils.normalizeHost(it) }
                     ?.distinct()?.take(MAX_ADBLOCK_EXCEPTIONS)?.toList(),
@@ -279,5 +279,6 @@ object BackupCodec {
 
     private fun isHttp(url: String) = url.startsWith("http://", true) || url.startsWith("https://", true)
 
+    private const val MAX_IMPORT_NOTE_CHARS = 2_000_000
     private val NOTE_ID = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 }

@@ -40,17 +40,25 @@ internal fun createSyncManager(
                     val (folders, bookmarks) = BookmarkSync.toCollections(data)
                     return folders.mapKeys { "f\u001E" + it.key } + bookmarks.mapKeys { "b\u001E" + it.key }
                 }
-                override suspend fun read() = collect(bookmarkFile.value)
-                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> = onMain {
-                    var skipped = emptySet<String>()
-                    bookmarkFile.update { data ->
-                        val rebased = SyncMerge.rebase(seen, merged, collect(data))
-                        skipped = rebased.skipped
-                        val folders = rebased.values.filterKeys { it.startsWith("f\u001E") }.mapKeys { it.key.removePrefix("f\u001E") }
-                        val bookmarks = rebased.values.filterKeys { it.startsWith("b\u001E") }.mapKeys { it.key.removePrefix("b\u001E") }
-                        BookmarkSync.fromCollections(data, folders, bookmarks, System.currentTimeMillis())
+                override suspend fun read(): Map<String, String> {
+                    val snapshot = bookmarkFile.value
+                    bookmarkFile.flush()
+                    return collect(snapshot)
+                }
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> {
+                    val skipped = onMain {
+                        var skipped = emptySet<String>()
+                        bookmarkFile.update { data ->
+                            val rebased = SyncMerge.rebase(seen, merged, collect(data))
+                            skipped = rebased.skipped
+                            val folders = rebased.values.filterKeys { it.startsWith("f\u001E") }.mapKeys { it.key.removePrefix("f\u001E") }
+                            val bookmarks = rebased.values.filterKeys { it.startsWith("b\u001E") }.mapKeys { it.key.removePrefix("b\u001E") }
+                            BookmarkSync.fromCollections(data, folders, bookmarks, System.currentTimeMillis())
+                        }
+                        skipped
                     }
-                    skipped
+                    bookmarkFile.flush()
+                    return skipped
                 }
                 // The whole file is one unit: when it was unreadable, every bookmark missing here is lost, not deleted.
                 override fun lost(key: String) = bookmarkFile.lost
@@ -58,18 +66,26 @@ internal fun createSyncManager(
             },
             object : com.voluene.monobrowser.sync.SyncSource {
                 override val name = "pinned"
-                override suspend fun read() = core.settings.pinnedSites.associate { it.url to it.title }
-                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> = onMain {
-                    var skipped = emptySet<String>()
-                    updateSettings { s ->
-                        val rebased = SyncMerge.rebase(seen, merged, s.pinnedSites.associate { it.url to it.title })
-                        skipped = rebased.skipped
-                        val wanted = rebased.values
-                        val kept = s.pinnedSites.filter { it.url in wanted }.map { it.copy(title = wanted.getValue(it.url)) }
-                        val added = wanted.filterKeys { url -> kept.none { it.url == url } }.map { (url, title) -> PinnedSite(url, title) }
-                        s.copy(pinnedSites = kept + added)
+                override suspend fun read(): Map<String, String> {
+                    val snapshot = core.settings.pinnedSites
+                    core.flushSettings()
+                    return snapshot.associate { it.url to it.title }
+                }
+                override suspend fun apply(seen: Map<String, String>, merged: Map<String, String>): Set<String> {
+                    val skipped = onMain {
+                        var skipped = emptySet<String>()
+                        updateSettings { s ->
+                            val rebased = SyncMerge.rebase(seen, merged, s.pinnedSites.associate { it.url to it.title })
+                            skipped = rebased.skipped
+                            val wanted = rebased.values
+                            val kept = s.pinnedSites.filter { it.url in wanted }.map { it.copy(title = wanted.getValue(it.url)) }
+                            val added = wanted.filterKeys { url -> kept.none { it.url == url } }.map { (url, title) -> PinnedSite(url, title) }
+                            s.copy(pinnedSites = kept + added)
+                        }
+                        skipped
                     }
-                    skipped
+                    core.flushSettings()
+                    return skipped
                 }
             },
             object : com.voluene.monobrowser.sync.SyncSource {

@@ -543,7 +543,9 @@ class NotesRepository(
     fun appendPage(pageTitle: String, url: String): String {
         // Before the background read has finished the list may still be empty: ask the files, not a new note.
         val id = _notes.value.firstOrNull()?.id ?: newestOnDiskBeforeLoad() ?: create()
-        save(id, NoteText.appendPage(read(id), pageTitle, url))
+        val current = read(id)
+        val next = NoteText.appendPage(current, pageTitle, url)
+        if (NoteText.fits(current, next)) save(id, next)
         return id
     }
 
@@ -553,7 +555,9 @@ class NotesRepository(
     /** Appends selected text (a quote with its page) to the most recently edited note. Returns the note id. */
     fun appendQuote(quote: String, pageTitle: String, url: String): String {
         val id = _notes.value.firstOrNull()?.id ?: newestOnDiskBeforeLoad() ?: create()
-        save(id, NoteText.appendQuote(read(id), quote, pageTitle, url))
+        val current = read(id)
+        val next = NoteText.appendQuote(current, quote, pageTitle, url)
+        if (NoteText.fits(current, next)) save(id, next)
         return id
     }
 
@@ -625,7 +629,7 @@ class NotesRepository(
             val replaced = synchronized(lock) { (written.keys + removed).filterTo(HashSet()) { it !in pending && (it in removed || it !in deleted) } }
             (list.filterNot { it.id in replaced } + metas.filter { it.id in replaced }).sortedByDescending { it.modified }
         }
-        _synced.tryEmit(written.keys)
+        _synced.tryEmit(written.keys + removed)
         return skipped
     }
 
