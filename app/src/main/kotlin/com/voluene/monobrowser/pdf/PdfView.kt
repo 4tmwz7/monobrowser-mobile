@@ -39,6 +39,10 @@ class PdfView(context: Context) : View(context) {
     var bottomInset = 0
         set(value) { if (field != value) { field = value; relayout() } }
 
+    /** The hairline between two pages (white pages on a white background would run into each other). */
+    var lineColor = Color.LTGRAY
+        set(value) { if (field != value) { field = value; invalidate() } }
+
     private var pages: PdfPages? = null
     private var layout: PdfLayout? = null
     private var scale = 1f
@@ -49,6 +53,7 @@ class PdfView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
     private val paper = Paint().apply { color = Color.WHITE }
+    private val line = Paint()
     private val rect = RectF()
 
     /** Whole pages at normal size, only those near the screen (see [wanted]). */
@@ -105,6 +110,7 @@ class PdfView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         scope = MainScope()
+        post { requestFocus() } // keys scroll the pages, not the buttons above
         refresh()
     }
 
@@ -199,6 +205,11 @@ class PdfView(context: Context) : View(context) {
             val top = layout.top(page, scale) - y
             rect.set(left, top, left + layout.contentWidth(scale), top + layout.height(page, scale))
             canvas.drawRect(rect, paper)
+            if (page > 0) {
+                line.color = lineColor
+                val middle = top - GAP_DP * density * scale / 2
+                canvas.drawRect(left, middle, rect.right, middle + density, line)
+            }
             pictures[page]?.let { canvas.drawBitmap(it, null, rect, picture) }
             for (detail in details) {
                 if (detail.page != page) continue
@@ -248,6 +259,7 @@ class PdfView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility") // onSingleTapUp calls performClick
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && !isFocused) requestFocus()
         pinch.onTouchEvent(event)
         gestures.onTouchEvent(event)
         return true

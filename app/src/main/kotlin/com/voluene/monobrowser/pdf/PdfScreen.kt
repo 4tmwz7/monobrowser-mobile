@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -93,17 +94,18 @@ fun PdfScreen(
                 is PdfState.Ready -> {
                     val bottom = WindowInsets.navigationBars.getBottom(LocalDensity.current)
                     val description = stringResource(R.string.pdf_page_of, page + 1, count)
+                    val line = scheme.outline.toArgb()
                     AndroidView(
                         factory = { PdfView(it).also { made -> view = made } },
                         modifier = Modifier.fillMaxSize().windowInsetsPadding(side),
                         update = {
                             it.onPage = { at, of -> page = at; count = of }
                             it.bottomInset = bottom
+                            it.lineColor = line
                             it.contentDescription = description
                             if (it.tag !== state) {
                                 it.tag = state
                                 it.show(state.pages)
-                                it.requestFocus()
                             }
                         },
                     )
