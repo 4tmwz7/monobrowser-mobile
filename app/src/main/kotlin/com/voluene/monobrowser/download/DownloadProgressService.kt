@@ -230,7 +230,13 @@ class DownloadProgressService : Service() {
         /** [own]: the download is the app's own and needs the service to go on in the background, notification or not. */
         fun start(context: Context, own: Boolean = false) {
             if (!own && !ownNotification(context)) return
-            runCatching { androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, DownloadProgressService::class.java)) }
+            val intent = Intent(context, DownloadProgressService::class.java)
+            // A plain start while the app is in front (always, except for a download that ends up here from the background):
+            // startForegroundService kills the app when a busy main thread, as right after a cold start, lets the service
+            // answer seconds too late. The service puts itself in the foreground either way.
+            if (runCatching { context.startService(intent) }.getOrNull() == null) {
+                runCatching { androidx.core.content.ContextCompat.startForegroundService(context, intent) }
+            }
         }
     }
 }

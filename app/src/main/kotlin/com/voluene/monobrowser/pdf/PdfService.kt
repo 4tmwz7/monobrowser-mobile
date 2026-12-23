@@ -208,6 +208,7 @@ class PdfClient(private val context: Context, private val onLost: () -> Unit) {
     }
 
     private companion object {
-        const val BIND_TIMEOUT_MS = 10_000L
+        /** Starting the process takes a moment on a phone, long on a slow or busy one; the screen offers other apps meanwhile. */
+        const val BIND_TIMEOUT_MS = 60_000L
     }
 }

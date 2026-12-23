@@ -200,6 +200,7 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     /** Downloads the last process was cut off in go on (once the screen is there: the service needs the app in front). */
     fun resumeInterrupted() {
         core.scope.launch {
+            kotlinx.coroutines.delay(RESUME_DELAY_MS) // the page in front loads first
             if (withContext(Dispatchers.IO) { downloads.resumeInterrupted() }) com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = true)
         }
     }
@@ -230,5 +231,6 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
 
     private companion object {
         const val PDF_TAP_MS = 20_000L
+        const val RESUME_DELAY_MS = 2_000L
     }
 }
