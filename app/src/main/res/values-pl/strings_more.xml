@@ -14,4 +14,14 @@
     <string name="download_resume">Wznów</string>
     <string name="download_retry">Spróbuj ponownie</string>
     <string name="downloads_channel_result">Zakończone pobieranie</string>
+    <string name="pdf_opening">Otwieranie…</string>
+    <string name="pdf_page_of">PDF, strona %1$d z %2$d</string>
+    <string name="pdf_go_to_page">Przejdź do strony</string>
+    <string name="pdf_go">Przejdź</string>
+    <string name="pdf_open_elsewhere">Otwórz w innej aplikacji</string>
+    <string name="pdf_password">Ten PDF wymaga hasła</string>
+    <string name="pdf_password_wrong">Błędne hasło</string>
+    <string name="pdf_password_hint">Hasło</string>
+    <string name="pdf_locked">Ten PDF jest chroniony hasłem.</string>
+    <string name="pdf_broken">Nie udało się otworzyć tego pliku PDF.</string>
 </resources>

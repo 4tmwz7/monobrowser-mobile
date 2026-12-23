@@ -35,6 +35,10 @@ object MenuIcons {
     val AddToHome: ImageVector by lazy {
         icon("AddToHome", "M17,1H7C5.9,1 5,1.9 5,3v18c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2v-4h-2v1H7V6h10v1h2V3C19,1.9 18.1,1 17,1zM18,8h-2v3h-3v2h3v3h2v-3h3v-2h-3V8z")
     }
+    /** A square with an arrow leaving it (open in another app). */
+    val OpenElsewhere: ImageVector by lazy {
+        icon("OpenElsewhere", "M19,19H5V5h7V3H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.6l-9.8,9.8 1.4,1.4L19,6.4V10h2V3h-7z")
+    }
     /** Protection (the blocked-requests counter). */
     val Shield: ImageVector by lazy { icon("Shield", "M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5z") }
     val Folder: ImageVector by lazy { icon("Folder", "M2,4h8l2,2h10v14H2z") }

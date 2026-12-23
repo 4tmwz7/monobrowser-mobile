@@ -150,11 +150,12 @@ class MonoApp : Application() {
     @Volatile var exitCleaner: (() -> Boolean)? = null
 
     override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(LocaleHelper.wrap(base)) // Android < 13: per-app language
+        super.attachBaseContext(if (com.voluene.monobrowser.pdf.PdfService.isIsolated()) base else LocaleHelper.wrap(base)) // Android < 13: per-app language
     }
 
     override fun onCreate() {
         super.onCreate()
+        if (com.voluene.monobrowser.pdf.PdfService.isIsolated()) return // draws PDFs, has no access to the app's files
         CrashRecorder.install(this) // local file only, see Settings -> About
         preloadStartupFiles()
         handoff.start() // brings the feature back only when the user left it on

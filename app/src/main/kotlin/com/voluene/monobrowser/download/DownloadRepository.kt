@@ -12,6 +12,8 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import com.voluene.monobrowser.util.DataUrl
 import com.voluene.monobrowser.util.writeTextAtomically
+import com.voluene.monobrowser.pdf.PdfActivity
+import com.voluene.monobrowser.pdf.PdfLayout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -211,6 +213,16 @@ class DownloadRepository(context: Context) {
             .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    /** What a tap on a finished download opens: the app's own viewer for a PDF, else [openIntent]. */
+    fun viewIntent(id: Long): Intent? {
+        if (finishedFile(id) == null) return null
+        val item = item(id)
+        return if (item != null && PdfLayout.isPdf(item.title, item.mimeType)) PdfActivity.intent(context, id) else openIntent(id)
+    }
+
+    /** The address one of the app's own downloads came from. */
+    fun sourceUrl(id: Long): String? = engine?.get(id)?.url
 
     /** A finished download's file and type; null while it is not there (any more). */
     fun finishedFile(id: Long): Pair<Uri, String>? {

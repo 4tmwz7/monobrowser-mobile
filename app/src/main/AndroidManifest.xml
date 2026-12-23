@@ -184,6 +184,17 @@
             android:exported="false"
             android:stopWithTask="false" />
 
+        <!-- Shows downloaded PDFs; the pages are drawn in an isolated process without access to the app's data. -->
+        <activity
+            android:name=".pdf.PdfActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|colorMode"
+            android:exported="false" />
+        <service
+            android:name=".pdf.PdfService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":pdf" />
+
         <service
             android:name=".download.DownloadProgressService"
             android:exported="false"

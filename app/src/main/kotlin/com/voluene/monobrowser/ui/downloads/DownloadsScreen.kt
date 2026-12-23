@@ -109,14 +109,17 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                                 item.isActive -> {
                                     if (item.canPause) MonoButton(stringResource(R.string.download_pause), { act { downloads.pause(item.id) } })
                                     if (item.canResume) MonoButton(stringResource(R.string.download_resume), {
-                                        act { downloads.resume(item.id) }
-                                        com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                        act {
+                                            downloads.resume(item.id)
+                                            // After it: the service ends when it finds nothing to follow.
+                                            com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                        }
                                     }, inverted = true)
                                     MonoButton(stringResource(R.string.download_cancel), { act { downloads.cancel(item.id) } })
                                 }
                                 item.status == DownloadStatus.DONE -> {
                                     MonoButton(stringResource(R.string.download_open), {
-                                        val intent = downloads.openIntent(item.id)
+                                        val intent = downloads.viewIntent(item.id)
                                         try {
                                             if (intent == null) throw ActivityNotFoundException()
                                             context.startActivity(intent)
@@ -142,8 +145,11 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                                 }
                                 else -> {
                                     if (item.canResume) MonoButton(stringResource(R.string.download_retry), {
-                                        act { downloads.resume(item.id) }
-                                        com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                        act {
+                                            downloads.resume(item.id)
+                                            // After it: the service ends when it finds nothing to follow.
+                                            com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                        }
                                     }, inverted = true)
                                     MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
                                 }

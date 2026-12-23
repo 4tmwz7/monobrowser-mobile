@@ -15,6 +15,7 @@ import androidx.webkit.WebViewFeature
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.download.BlobDownload
 import com.voluene.monobrowser.download.DownloadRepository
+import com.voluene.monobrowser.pdf.PdfLayout
 import com.voluene.monobrowser.util.UrlUtils
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -43,13 +44,31 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
 
     private fun onFinished(item: com.voluene.monobrowser.download.DownloadItem) {
         when (item.status) {
-            com.voluene.monobrowser.download.DownloadStatus.DONE -> core.showMessage(core.str(R.string.download_complete, item.title), core.str(R.string.message_open)) {
-                val open = downloads.openIntent(item.id)
-                if (open == null || runCatching { core.app.startActivity(open) }.isFailure) core.toast(R.string.download_failed)
+            com.voluene.monobrowser.download.DownloadStatus.DONE -> {
+                if (item.isOwn && takePdfTap(downloads.sourceUrl(item.id)) && open(item.id)) return
+                core.showMessage(core.str(R.string.download_complete, item.title), core.str(R.string.message_open)) {
+                    if (!open(item.id)) core.toast(R.string.download_failed)
+                }
             }
             com.voluene.monobrowser.download.DownloadStatus.FAILED -> core.showMessage(core.str(R.string.download_failed))
             else -> Unit
         }
+    }
+
+    private fun open(id: Long): Boolean {
+        val intent = downloads.viewIntent(id) ?: return false
+        return runCatching { core.app.startActivity(intent) }.isSuccess
+    }
+
+    /** PDF links tapped a moment ago: they open by themselves once they are here. */
+    private class PdfTap(val tabId: Long, val at: Long)
+    private val pdfTaps = HashMap<String, PdfTap>()
+
+    /** True when the PDF from [url] should open now: tapped shortly ago and that page is still in front. */
+    private fun takePdfTap(url: String?): Boolean {
+        val tap = pdfTaps.remove(url ?: return false) ?: return false
+        val inFront = (core.host as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+        return inFront && core.activeTabId.value == tap.tabId && android.os.SystemClock.elapsedRealtime() - tap.at < PDF_TAP_MS
     }
 
     init {
@@ -85,6 +104,10 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
                 val referer = core.webViews[tabId]?.url
                 val jar = cookieJar(tabId)
                 val cookies = jar.getCookie(url)
+                // A file the server wants saved ("attachment") is only downloaded.
+                if (PdfLayout.isPdf(android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType), mimeType) &&
+                    contentDisposition?.trim()?.startsWith("attachment", ignoreCase = true) != true
+                ) pdfTaps[url] = PdfTap(tabId, android.os.SystemClock.elapsedRealtime())
                 core.scope.launch {
                     val started = withContext(Dispatchers.IO) {
                         runCatching { downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private) { jar.getCookie(it) } }
@@ -92,7 +115,10 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
                     started.onSuccess { (id, name) ->
                         core.toast(R.string.download_started, name)
                         com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = id < 0)
-                    }.onFailure { core.toast(R.string.download_failed) }
+                    }.onFailure {
+                        pdfTaps.remove(url)
+                        core.toast(R.string.download_failed)
+                    }
                 }
             } }
             else -> core.toast(R.string.download_failed)
@@ -200,5 +226,9 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
                 ?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
         } else null
         startDownload(tabId, src, webView?.settings?.userAgentString, null, mime)
+    }
+
+    private companion object {
+        const val PDF_TAP_MS = 20_000L
     }
 }

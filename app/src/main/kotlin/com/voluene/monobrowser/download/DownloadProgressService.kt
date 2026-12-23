@@ -104,7 +104,8 @@ class DownloadProgressService : Service() {
             val paused = active.all { it.status == DownloadStatus.PAUSED }
             if (!paused) pausedSince = 0L else if (pausedSince == 0L) pausedSince = now
             if (paused && now - pausedSince >= PAUSED_MAX_MS) return
-            withTimeoutOrNull(if (paused) PAUSED_POLL_MS else POLL_MS) { wake.receive() }
+            // Woken: a download may have come back that is not among the known ones (a failed one tried again).
+            if (withTimeoutOrNull(if (paused) PAUSED_POLL_MS else POLL_MS) { wake.receive() } != null) knownActiveIds = emptyList()
         }
     }
 

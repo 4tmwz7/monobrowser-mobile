@@ -139,6 +139,11 @@ class DownloadEngine(
             OwnDownload(id, url, name, mimeType, userAgent, referer, cookie, private, uri).also {
                 records()[id] = it
                 if (cookies != null) liveCookies[id] = cookies
+                // The app's own list is shorter: older finished entries are shown nowhere any more.
+                records().values.filter { old -> old.status == DownloadStatus.DONE }.sortedByDescending { old -> old.id }.dropLast(MAX_DONE).forEach { old ->
+                    records().remove(old.id)
+                    jobs.remove(old.id)
+                }
                 save()
             }
         }
@@ -298,6 +303,7 @@ class DownloadEngine(
 
     companion object {
         const val PARALLEL = 3
+        private const val MAX_DONE = 300
         private const val MAX_ATTEMPTS = 8
         private const val WAIT_STEP_MS = 1_000L
     }
