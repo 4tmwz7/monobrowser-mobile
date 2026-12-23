@@ -141,4 +141,5 @@
     <string name="settings_kw_licenses" translatable="false">About and updates, O aplikacji i aktualizacje, licencje, licenses, open source</string>
     <string name="settings_kw_onboarding_again" translatable="false">ekrany powitalne, welcome, onboarding, pierwsze uruchomienie, first run, od nowa, start over, kreator, setup</string>
     <string name="settings2_adblock_link">Ad blocking settings</string>
+    <string name="settings_kw_gpc" translatable="false">Privacy and blocking, privacy &amp; blocking, Prywatność i blokowanie, GPC, Global Privacy Control, do not track, nie śledź, nie sprzedawaj danych, do not sell, tracking, śledzenie, prywatność, privacy</string>
 </resources>

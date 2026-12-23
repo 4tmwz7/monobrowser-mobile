@@ -41,6 +41,7 @@ internal fun settingsKeywords(item: SettingsItem): Int = when (item) {
     SettingsItem.ADBLOCK_CUSTOM -> R.string.settings_kw_adblock_custom
     SettingsItem.HTTPS_ONLY -> R.string.settings_kw_https_only
     SettingsItem.STRIP_TRACKING -> R.string.settings_kw_strip_tracking
+    SettingsItem.GLOBAL_PRIVACY_CONTROL -> R.string.settings_kw_gpc
     SettingsItem.PERMISSIONS -> R.string.settings_kw_permissions
     SettingsItem.FINGERPRINT -> R.string.settings_kw_fingerprint
     SettingsItem.FINGERPRINT_EXCEPTIONS -> R.string.settings_kw_fingerprint_exceptions

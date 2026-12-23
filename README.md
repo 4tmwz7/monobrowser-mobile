@@ -31,7 +31,7 @@ Release builds check GitHub Releases for updates on startup and every 6 hours (c
 - **Per-site identities:** optional WebView profile isolation per registrable domain with built-in and custom SSO link groups, LRU/age pruning, and per-site data clearing.
 - **Fingerprint randomization:** optional deterministic per-site/per-session noise on small canvas, WebGL, and Web Audio readbacks plus coarsened hardware/screen values, with per-site exceptions.
 - **Passwords and passkeys:** no vault of its own. Logins are filled by the Android autofill service you choose; passkeys (WebAuthn) go through the system's password manager, which has to trust the browser (Settings → Privacy and security).
-- **Link & transport hardening:** tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`, ...), optional HTTPS-Only mode, certificate error interstitials, per-site camera/microphone/location permissions, clear-data-on-exit, and `.user.js` userscripts (`GM_addStyle`, `GM_info`).
+- **Link & transport hardening:** tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`, ...), optional HTTPS-Only mode, certificate error interstitials, per-site camera/microphone/location permissions, clear-data-on-exit, a per-site switch for third-party cookies, the Global Privacy Control signal, and `.user.js` userscripts (stored values, cross-site requests limited by `@connect`, styles).
 
 ### Reading and Highlights
 - **Reader view & offline list:** clean article extraction with serif/sans and font-size controls, plus offline "Read later" storage.
@@ -149,7 +149,8 @@ app/src/uiTest/                  opt-in Robolectric UI tests
 - **Per-site identities & fingerprinting:** each active profile uses extra memory/disk (~2–10 MB + site data); cross-domain SSO requires linking sites, and cross-identity back/forward history segments live in memory only. Fingerprint randomization skips large canvases (>256k px) and large audio buffers (>65k samples) and can be toggled off per site.
 - **LAN Devices:** receives tabs only while the app process is alive (no persistent background service) and requires a local network allowing peer-to-peer traffic and mDNS.
 - **Samsung Now Bar (One UI 8):** third-party Live Update download notifications require *Developer options → Live notifications for all apps*.
-- **Userscripts:** only `GM_addStyle` and `GM_info` are implemented.
+- **Userscripts:** `GM_getValue`/`setValue`/`deleteValue`/`listValues`, `GM_xmlhttpRequest`, `GM_addStyle`, `GM_log` and `GM_info` are implemented (also as `GM.*`); other `GM_*` functions and `@require` are not. Values that scripts store are not part of a backup.
+- **Global Privacy Control:** pages always see `navigator.globalPrivacyControl`; the `Sec-GPC` header goes only with pages the app opens itself, a WebView cannot add it to links and subresources.
 - **Floating video & whole-page PiP:** the page under the in-app floating video is a separate non-autoplay copy; whole-page PiP mirrors the current scroll position.
 - **Recents exit cleanup:** relies on Android keeping the exit-watch service alive long enough to observe the swipe from Recents.
 

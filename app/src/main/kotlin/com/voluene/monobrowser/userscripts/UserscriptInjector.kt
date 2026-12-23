@@ -5,13 +5,21 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Builds the JavaScript that runs one userscript in a page. Each script gets its own wrapper (and its own
  * document-start registration), so a syntax error in one never stops the others. The wrapper checks the frame's URL
- * against the script's patterns (the same regexes as [MatchPattern.applies]), waits for `@run-at`, and provides the
- * small GM shim (`GM_addStyle`, `GM_info`, `GM.addStyle`, `GM.info`, `unsafeWindow`). Other `GM_*` APIs are absent:
- * a script that needs them fails on its own, the browser shows them as unsupported. Pure.
+ * against the script's patterns (the same regexes as [MatchPattern.applies]), waits for `@run-at`, and provides the GM
+ * functions the script was granted ([GmShim]). Others are absent: a script that needs them fails on its own, the browser
+ * shows them as unsupported. Pure.
+ *
+ * The wrapper itself is strict code and the script's functions are not inside it, so a page function the script calls
+ * can reach neither the wrapper's text (the token) nor the GM functions through `caller` / `arguments`: the script takes
+ * those from [HANDOVER], which exists only at document start, before the page's own code.
  */
 object UserscriptInjector {
-    /** [deferToRunAt]: true at document start (the wrapper waits for DOMContentLoaded / load itself). */
-    fun wrap(script: Userscript, source: String, deferToRunAt: Boolean = true): String {
+    /**
+     * [deferToRunAt]: true at document start (the wrapper waits for DOMContentLoaded / load itself). [token]: the script's
+     * secret for the app side of the GM functions; null when the page's code may already have run (no document-start
+     * scripts): stored values and requests are then left out.
+     */
+    fun wrap(script: Userscript, source: String, deferToRunAt: Boolean = true, token: String? = null): String {
         val meta = script.meta
         val include = (meta.matches.mapNotNull(MatchPattern::matchRegex) + meta.includes.mapNotNull(MatchPattern::globRegex))
         val exclude = (meta.excludeMatches.mapNotNull(MatchPattern::matchRegex) + meta.excludes.mapNotNull(MatchPattern::globRegex))
@@ -23,9 +31,11 @@ object UserscriptInjector {
             else -> 2
         }
         val info = "{script:{name:${js(meta.name)},namespace:${js(meta.namespace)},version:${js(meta.version)},description:${js(meta.description)}},scriptHandler:'MonoBrowser',version:'1'}"
+        val shim = GmShim.script(info, token?.takeIf { t -> t.all { it.isLetterOrDigit() || it == '-' } }, GmApi.usesValues(meta), GmApi.usesRequests(meta))
         // The user's source sits alone between the wrapper lines; a trailing line comment in it cannot swallow the end.
         return """
-(function(){
+(function(__make){
+'use strict';
 try{
 var __u=String(location.href).split('#')[0];
 if(!/^https?:/i.test(__u))return;
@@ -35,23 +45,32 @@ if(!__in.some(function(r){return r.test(__u);})||__ex.some(function(r){return r.
 var __key='__monoUS_'+${js(script.id)};
 if(window[__key])return;
 try{Object.defineProperty(window,__key,{value:true});}catch(e){window[__key]=true;}
-var __run=function(){
-var GM_info=$info;
-var GM_addStyle=function(css){var s=document.createElement('style');s.textContent=String(css);(document.head||document.documentElement).appendChild(s);return s;};
-var GM={info:GM_info,addStyle:function(css){return Promise.resolve(GM_addStyle(css));}};
-var unsafeWindow=window;
-try{
-$source
-}catch(e){console.error('[userscript '+${js(meta.name)}+']',e);}
-};
+$shim
+Object.defineProperty(window,'$HANDOVER',{value:__api,configurable:true});
+var __user=__make();
+var __run=function(){try{__apply(__user,window,[]);}catch(e){__err('[userscript '+${js(meta.name)}+']',e);}};
 var __at=$runAt;
 if(__at===0)__run();
 else if(__at===1){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',__run,{once:true});else __run();}
 else{var __idle=function(){setTimeout(__run,0);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',__idle,{once:true});else __idle();}
 }catch(e){console.error('[userscript]',e);}
-})();
+})(function(){
+var __g=window.$HANDOVER;delete window.$HANDOVER;
+var ${FUNCTIONS.joinToString(",") { "$it=__g.$it" }},unsafeWindow=window;
+return function(){
+$source
+};
+});
 """.trimStart()
     }
+
+    /** The wrapper hands the GM functions over to the script under this name, for a moment, at document start. */
+    private const val HANDOVER = "__monoUSapi"
+
+    /** Every name a script may use; one it was not granted is `undefined`. */
+    private val FUNCTIONS = listOf(
+        "GM", "GM_info", "GM_addStyle", "GM_log", "GM_getValue", "GM_setValue", "GM_deleteValue", "GM_listValues", "GM_xmlhttpRequest",
+    )
 
     /**
      * WebView `addDocumentStartJavaScript` origin rules narrowing injection to the hosts a script can match, so

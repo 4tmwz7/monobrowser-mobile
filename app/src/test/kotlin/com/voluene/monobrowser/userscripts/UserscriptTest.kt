@@ -22,6 +22,9 @@ class UserscriptParserTest {
         // @grant        GM_addStyle
         // @grant        GM_xmlhttpRequest
         // @grant        GM_xmlhttpRequest
+        // @grant        GM_registerMenuCommand
+        // @connect      api.example.net
+        // @require      https://cdn.example.net/lib.js
         // @noframes
         // ==/UserScript==
         GM_addStyle('body{background:#000}');
@@ -38,7 +41,9 @@ class UserscriptParserTest {
         assertEquals(listOf("https://admin.example.com/*"), m.excludeMatches)
         assertEquals(RunAt.DOCUMENT_START, m.runAt)
         assertTrue(m.noFrames)
-        assertEquals(listOf("GM_xmlhttpRequest"), m.unsupportedGrants)
+        assertEquals(listOf("GM_addStyle", "GM_xmlhttpRequest", "GM_registerMenuCommand"), m.grants)
+        assertEquals(listOf("api.example.net"), m.connects)
+        assertEquals(listOf("GM_registerMenuCommand", "@require"), m.unsupportedGrants)
     }
 
     @Test fun defaultsToDocumentIdle() {
@@ -163,7 +168,7 @@ class UserscriptInjectorTest {
         assertTrue(js.contains("window.top!==window"))
         assertTrue(js.contains("\"A \\\"quoted\\\" name\""))
         // The source's trailing line comment cannot swallow the end of the wrapper.
-        assertTrue(js.contains("// trailing comment\n}catch"))
+        assertTrue(js.contains("// trailing comment\n};"))
         assertTrue(js.contains("__monoUS_"))
     }
 

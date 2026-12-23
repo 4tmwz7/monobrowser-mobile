@@ -88,7 +88,7 @@ internal class LoadGuard(
         upgradedLoads[tabId] = url
         lastMainRequest[tabId] = upgraded
         appearance.applyPageTheme(tabId, upgraded)
-        webView.loadUrl(upgraded)
+        webView.loadUrl(upgraded, GlobalPrivacyControl.headers(core.settings.globalPrivacyControl, upgraded, emptyMap()))
         return true
     }
 

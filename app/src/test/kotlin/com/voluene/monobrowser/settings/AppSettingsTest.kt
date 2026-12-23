@@ -131,6 +131,7 @@ class AppSettingsTest {
         val s = AppSettings(
             siteIsolation = true, identityLinks = listOf(listOf("a.com", "b.org")), identityKeepDays = 7, identityMaxProfiles = 8,
             fingerprintRandomization = false, fingerprintExceptions = listOf("bank.example"),
+            globalPrivacyControl = false, thirdPartyCookieSites = listOf("shop.example"),
         )
         assertEquals(s, SettingsCodec.decode(SettingsCodec.encode(s)))
     }
@@ -141,11 +142,13 @@ class AppSettingsTest {
                 identityLinks = listOf(listOf("only.com"), listOf("a.com", "b.com", "not a host")),
                 identityKeepDays = 5, identityMaxProfiles = 1000,
                 fingerprintExceptions = listOf("WWW.Example.com", "example.com", "bad host"),
+                thirdPartyCookieSites = listOf("WWW.Example.com", "example.com", "bad host"),
             ),
         )
         assertEquals(listOf(listOf("a.com", "b.com")), s.identityLinks)
         assertEquals(30, s.identityKeepDays)
         assertEquals(24, s.identityMaxProfiles)
         assertEquals(listOf("example.com"), s.fingerprintExceptions)
+        assertEquals(listOf("example.com"), s.thirdPartyCookieSites)
     }
 }

@@ -24,6 +24,8 @@ enum class PaletteActionId {
     DEVICES_SEND, DEVICES_CONTINUE, DEVICES_SHARE, DEVICES_PAIR, DEVICES_STOP, DEVICES_SETTINGS,
     /** Hides the address bar for a while / brings it back. */
     HIDE_BAR, SHOW_BAR,
+    /** An icon of the page on the home screen. */
+    ADD_TO_HOME,
 }
 
 /** A command; [keywords] are extra search words (both languages, no diacritics needed), never shown. */

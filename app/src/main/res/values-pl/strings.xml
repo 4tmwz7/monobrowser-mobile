@@ -705,7 +705,7 @@
     <string name="userscript_invalid">To nie jest skrypt użytkownika: potrzebny jest blok ==UserScript== z @name oraz @match lub @include</string>
     <string name="userscripts">Skrypty użytkownika</string>
     <string name="userscripts_summary">Włączone: %1$d z %2$d</string>
-    <string name="userscripts_hint">Własne skrypty (.user.js) zmieniające strony. Działają z uprawnieniami strony: dodawaj tylko zaufane. Dostępne są tylko GM_addStyle i GM_info; inne funkcje GM_* nie działają.</string>
+    <string name="userscripts_hint">Własne skrypty (.user.js) zmieniające strony. Działają z uprawnieniami strony: dodawaj tylko zaufane. Mogą zapisywać wartości i pobierać dane z innych witryn wskazanych w @connect. Część funkcji GM_* i @require nie działa.</string>
     <string name="userscripts_add_file">Dodaj z pliku</string>
     <string name="userscripts_add_paste">Wklej skrypt</string>
     <string name="userscripts_add">Dodaj</string>

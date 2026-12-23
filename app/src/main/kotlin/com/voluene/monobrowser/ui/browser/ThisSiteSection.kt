@@ -45,6 +45,8 @@ class SiteActions(
     val onSetPageTheme: (SiteTheme?) -> Unit = {},
     /** Fingerprint randomization for this site on / off. */
     val onToggleFingerprint: () -> Unit = {},
+    /** Cookies of other sites embedded in this site's pages: allow / refuse. */
+    val onToggleThirdPartyCookies: () -> Unit = {},
     val onResetPermission: (SitePermission) -> Unit = {},
     val onRestoreElement: (RemovedElement) -> Unit = {},
     /** "Reset all for this site" (the screen asks first). */
@@ -53,7 +55,7 @@ class SiteActions(
 
 /**
  * Everything that is remembered or switched per site, in one place: ad blocking, desktop site, text size and page
- * zoom, page theme, fingerprint protection, permissions and removed elements, with "Reset all for this site".
+ * zoom, page theme, fingerprint protection, other sites' cookies, permissions and removed elements, with "Reset all for this site".
  */
 @Composable
 internal fun ThisSiteSection(
@@ -123,6 +125,9 @@ internal fun ThisSiteSection(
         if (info.isPrivate) PrivateNote()
     }
 
+    ToggleRow(stringResource(R.string.site_cookies), stringResource(R.string.site_cookies_hint), info.thirdPartyCookies, true, actions.onToggleThirdPartyCookies)
+    if (info.isPrivate) PrivateNote()
+
     Text(stringResource(R.string.site_permissions), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     if (info.permissions.isEmpty()) {
         Text(stringResource(R.string.site_permissions_none), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
@@ -145,7 +150,7 @@ internal fun ThisSiteSection(
 
     // Only what "Reset all" changes: a private tab leaves the saved settings alone (see TabManager.resetSite).
     val changed = desktopMode || info.hasSiteZoom || info.pageTheme != null || info.permissions.isNotEmpty() || info.privateSwitches ||
-        (!info.isPrivate && (!adblockOnForSite || info.desktopByDefault || info.fingerprintExcepted || removedElements.isNotEmpty()))
+        (!info.isPrivate && (!adblockOnForSite || info.desktopByDefault || info.fingerprintExcepted || info.thirdPartyCookies || removedElements.isNotEmpty()))
     MonoButton(stringResource(R.string.site_reset_all), actions.onResetAll, Modifier.fillMaxWidth(), enabled = changed)
     if (info.isPrivate) Text(stringResource(R.string.site_reset_private), color = fg.copy(alpha = 0.6f), fontSize = 13.sp)
 }

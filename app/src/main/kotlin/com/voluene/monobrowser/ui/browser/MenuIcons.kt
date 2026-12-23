@@ -31,6 +31,10 @@ object MenuIcons {
     val Offline: ImageVector by lazy {
         icon("Offline", "M12,2C6.5,2 2,6.5 2,12s4.5,10 10,10 10,-4.5 10,-10S17.5,2 12,2zM17,18H7v-2h10v2zM10.3,14L7,10.7l1.4,-1.4 1.9,1.9 5.3,-5.3L17,7.3 10.3,14z")
     }
+    /** A phone with a plus (an icon of the page on the home screen). */
+    val AddToHome: ImageVector by lazy {
+        icon("AddToHome", "M17,1H7C5.9,1 5,1.9 5,3v18c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2v-4h-2v1H7V6h10v1h2V3C19,1.9 18.1,1 17,1zM18,8h-2v3h-3v2h3v3h2v-3h3v-2h-3V8z")
+    }
     /** Protection (the blocked-requests counter). */
     val Shield: ImageVector by lazy { icon("Shield", "M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5z") }
     val Folder: ImageVector by lazy { icon("Folder", "M2,4h8l2,2h10v14H2z") }

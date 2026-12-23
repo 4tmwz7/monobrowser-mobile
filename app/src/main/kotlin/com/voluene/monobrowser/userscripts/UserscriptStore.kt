@@ -21,6 +21,9 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
     private val _scripts = MutableStateFlow<List<Userscript>>(emptyList())
     val scripts: StateFlow<List<Userscript>> = _scripts.asStateFlow()
 
+    /** What the scripts keep themselves (`GM_setValue`). */
+    val values = UserscriptValues(dir, io)
+
     @Volatile private var sourceMap: Map<String, String> = emptyMap()
 
     /** Guards changes of [scripts] and [sourceMap]: the start-up load arrives on another thread than the user's changes. */
@@ -34,8 +37,10 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
 
     init {
         io.launch {
-            val index = runCatching { json.decodeFromString(ListSerializer(Userscript.serializer()), File(dir, INDEX).readText()) }.getOrDefault(emptyList())
-            val sources = index.mapNotNull { s -> runCatching { s.id to File(dir, "${s.id}.user.js").readText() }.getOrNull() }.toMap()
+            val stored = runCatching { json.decodeFromString(ListSerializer(Userscript.serializer()), File(dir, INDEX).readText()) }.getOrDefault(emptyList())
+            val sources = stored.mapNotNull { s -> runCatching { s.id to File(dir, "${s.id}.user.js").readText() }.getOrNull() }.toMap()
+            // The metadata is read from the source again: the index may be from a version that knew less of it.
+            val index = stored.map { s -> sources[s.id]?.let(UserscriptParser::parse)?.let { s.copy(meta = it) } ?: s }
             synchronized(lock) {
                 // Scripts added before this finished win over what was stored under the same name.
                 val added = _scripts.value
@@ -62,7 +67,7 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
         val meta = UserscriptParser.parse(source) ?: return null
         val script = synchronized(lock) {
             val existing = _scripts.value.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
-            val script = Userscript(existing?.id ?: UUID.randomUUID().toString(), meta, existing?.enabled ?: true, existing?.addedAt ?: now)
+            val script = Userscript(existing?.id ?: UUID.randomUUID().toString(), meta, existing?.enabled ?: true, existing?.addedAt ?: now, existing?.allowedHosts.orEmpty())
             sourceMap = sourceMap + (script.id to source)
             _scripts.value = if (existing != null) _scripts.value.map { if (it.id == script.id) script else it } else _scripts.value + script
             script
@@ -80,7 +85,16 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
         io.launch { saveIndex() }
     }
 
+    /** The user lets the script's requests go to [host]. */
+    fun allowHost(id: String, host: String) {
+        synchronized(lock) {
+            _scripts.value = _scripts.value.map { if (it.id == id) it.copy(allowedHosts = (it.allowedHosts + host).distinct()) else it }
+        }
+        io.launch { saveIndex() }
+    }
+
     fun remove(id: String) {
+        values.forget(id)
         synchronized(lock) {
             _scripts.value = _scripts.value.filterNot { it.id == id }
             sourceMap = sourceMap - id
@@ -102,6 +116,7 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
         io.launch {
             dir.mkdirs()
             gone.forEach { File(dir, "$it.user.js").delete() }
+            gone.forEach(values::forget)
             written.forEach { (id, source) -> runCatching { writeTextAtomically(File(dir, "$id.user.js"), source) } }
             saveIndex()
         }
@@ -116,7 +131,11 @@ class UserscriptStore(private val dir: File, private val io: CoroutineScope) {
         items.forEach { (enabled, source) ->
             val meta = UserscriptParser.parse(source) ?: return@forEach
             val existing = list.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
-            val script = Userscript(existing?.id ?: UUID.randomUUID().toString(), meta, (existing?.enabled ?: true) && enabled, existing?.addedAt ?: now)
+            // The same script as before a replacing restore keeps its id, and with it what it stored.
+            val known = existing ?: before.firstOrNull { it.meta.name == meta.name && it.meta.namespace == meta.namespace }
+            val script = Userscript(
+                known?.id ?: UUID.randomUUID().toString(), meta, (existing?.enabled ?: true) && enabled, existing?.addedAt ?: now, known?.allowedHosts.orEmpty(),
+            )
             sources = sources + (script.id to source)
             written[script.id] = source
             list = if (existing != null) list.map { if (it.id == script.id) script else it } else list + script

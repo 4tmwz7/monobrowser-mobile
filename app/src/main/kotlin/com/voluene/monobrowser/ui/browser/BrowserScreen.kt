@@ -306,6 +306,8 @@ fun BrowserScreen(manager: TabManager) {
     var clearIdentityTab by remember { mutableStateOf<Long?>(null) }
     var historySteps by remember { mutableStateOf<List<TabManager.HistoryStep>?>(null) }
     var pageThemeDialog by remember { mutableStateOf(false) }
+    /** "Add to home screen": the address and title of the page whose icon is being named. */
+    var homeShortcut by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Devices: handoff of tabs and live co-browsing with paired devices (state in HandoffService, dialogs in ui/handoff).
     // Read on demand inside menus/dialogs so peer discovery ticks do not recompose the whole browser screen.
     val handoffState = manager.handoff.state.collectAsState()
@@ -642,6 +644,7 @@ fun BrowserScreen(manager: TabManager) {
             MenuId.SAVE_OFFLINE to MenuTile(R.string.offline_save_short, MenuIcons.Offline, enabled = isWeb && !tab.isPrivate && !tab.isLoading) {
                 manager.saveOffline(tab.id) { overlay = Overlay.ReadingList }
             },
+            MenuId.ADD_TO_HOME to MenuTile(R.string.menu_add_home_short, MenuIcons.AddToHome, enabled = isWeb && !tab.isPrivate) { homeShortcut = tab.url to tab.title },
             MenuId.REOPEN_CLOSED to MenuTile(R.string.menu_reopen_short, MenuIcons.Restore, enabled = recentlyClosed.value.isNotEmpty()) { manager.reopenClosedTab() },
             MenuId.NOTES to MenuTile(R.string.menu_notes, Icons.Filled.Edit) { openNotes(newNote = false) },
             MenuId.NOTE_ADD to MenuTile(R.string.menu_note_add_short, Icons.Filled.List, enabled = isWeb && !tab.isPrivate) { manager.addPageToNote(tab.id) },
@@ -760,6 +763,7 @@ fun BrowserScreen(manager: TabManager) {
         add(PaletteAction(PaletteActionId.CLOSE_TAB, stringResource(R.string.tab_close), "zamknij karte close tab"))
         if (recentlyClosed.value.isNotEmpty()) add(PaletteAction(PaletteActionId.REOPEN_CLOSED, stringResource(R.string.tab_reopen_closed), "przywroc zamknieta karte reopen closed"))
         if (tab.url.isNotBlank() && !tab.showsLocalDocument) add(PaletteAction(PaletteActionId.SHARE, stringResource(R.string.menu_share), "udostepnij share link"))
+        if (isWeb && !tab.isPrivate) add(PaletteAction(PaletteActionId.ADD_TO_HOME, stringResource(R.string.menu_add_home), "skrot ikona ekran glowny pulpit home screen shortcut icon install"))
         add(PaletteAction(PaletteActionId.NEW_WORKSPACE, stringResource(R.string.workspace_new), "nowa przestrzen workspace space new"))
         devicesEntries(tab).forEach { entry ->
             add(PaletteAction(
@@ -808,6 +812,7 @@ fun BrowserScreen(manager: TabManager) {
             PaletteActionId.SHOW_BAR -> manager.showBar()
             PaletteActionId.BOOKMARK_PAGE -> manager.toggleBookmark(tab.id)
             PaletteActionId.SHARE -> shareLink()
+            PaletteActionId.ADD_TO_HOME -> homeShortcut = tab.url to tab.title
             PaletteActionId.TOGGLE_ADBLOCK_SITE -> manager.toggleAdblockForSite(tab.id)
             PaletteActionId.PAGE_THEME_SITE -> pageThemeDialog = true
             PaletteActionId.TOGGLE_ADBLOCK -> manager.updateSettings { it.copy(adblockEnabled = !it.adblockEnabled) }
@@ -2375,6 +2380,10 @@ fun BrowserScreen(manager: TabManager) {
                         manager.setFingerprintForSite(tab.id, !info.fingerprintActive)
                         siteInfo = manager.siteInfo(tab.id)
                     },
+                    onToggleThirdPartyCookies = {
+                        manager.setThirdPartyCookiesForSite(tab.id, !info.thirdPartyCookies)
+                        siteInfo = manager.siteInfo(tab.id)
+                    },
                     onResetPermission = { permission ->
                         manager.forgetSitePermission(tab.id, info.origin, permission)
                         siteInfo = manager.siteInfo(tab.id)
@@ -2467,6 +2476,13 @@ fun BrowserScreen(manager: TabManager) {
                 onOpenInBackground = manager::backgroundGlance,
                 onClose = manager::closeGlance,
                 loadProgress = { loadProgress.value[g.id] ?: g.progress },
+            )
+        }
+        homeShortcut?.let { (url, title) ->
+            com.voluene.monobrowser.ui.common.TextInputDialog(
+                stringResource(R.string.menu_add_home), com.voluene.monobrowser.browser.HomeShortcut.defaultLabel(title, url),
+                stringResource(R.string.home_shortcut_name), stringResource(R.string.userscripts_add),
+                { name -> manager.addToHomeScreen(url, name) }, { homeShortcut = null },
             )
         }
         if (pageThemeDialog && siteHost != null) {

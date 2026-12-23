@@ -9,7 +9,7 @@
     <string name="site_theme_default">Domyślny</string>
     <string name="site_reset_all">Resetuj wszystko dla tej strony</string>
     <string name="site_reset_title">Zresetować %1$s?</string>
-    <string name="site_reset_text">Blokowanie reklam zostanie włączone, uprawnienia zapomniane, powiększenie, motyw strony, wersja na komputer i ochrona przed odciskiem przeglądarki wrócą do domyślnych, a usunięte elementy się pojawią. Dane zapisane przez stronę zostają.</string>
+    <string name="site_reset_text">Blokowanie reklam zostanie włączone, uprawnienia zapomniane, powiększenie, motyw strony, wersja na komputer, ochrona przed odciskiem przeglądarki i ciasteczka innych stron wrócą do domyślnych, a usunięte elementy się pojawią. Dane zapisane przez stronę zostają.</string>
     <string name="site_reset_confirm">Resetuj</string>
     <string name="site_reset_done">Zresetowano ustawienia strony</string>
     <string name="archive_settings_section">Karty</string>
@@ -28,6 +28,6 @@
     <string name="archive_delete_all">Usuń wszystkie</string>
     <string name="archive_delete_all_title">Usunąć wszystkie zarchiwizowane karty?</string>
     <string name="archive_delete_all_text">Lista zostanie wyczyszczona. Tego nie można cofnąć.</string>
-    <string name="site_reset_private">Karta prywatna: resetowane jest tylko to, co pamięta ta sesja prywatna (uprawnienia, powiększenie, motyw strony, wersja na komputer oraz przełączniki blokowania reklam i ochrony przed odciskiem). Zapisane ustawienia witryn i usunięte elementy zostają.</string>
+    <string name="site_reset_private">Karta prywatna: resetowane jest tylko to, co pamięta ta sesja prywatna (uprawnienia, powiększenie, motyw strony, wersja na komputer oraz przełączniki blokowania reklam, ochrony przed odciskiem i ciasteczek). Zapisane ustawienia witryn i usunięte elementy zostają.</string>
     <string name="site_private_session_only">Tylko dla tej sesji prywatnej</string>
 </resources>

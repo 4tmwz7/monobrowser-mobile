@@ -221,6 +221,10 @@ data class AppSettings(
     val fingerprintRandomization: Boolean? = null,
     /** Sites (site keys) the fingerprint randomization leaves alone. */
     val fingerprintExceptions: List<String> = emptyList(),
+    /** Global Privacy Control: tell sites not to sell or share the visitor's data (see `GlobalPrivacyControl`). */
+    val globalPrivacyControl: Boolean = true,
+    /** Sites (site keys) whose pages may use cookies of other sites embedded in them (see `ThirdPartyCookies`). */
+    val thirdPartyCookieSites: List<String> = emptyList(),
     /** Sites (site keys) that open as "desktop site" (see `SiteDesktop`). */
     val desktopSites: List<String> = emptyList(),
     /** Tabs not opened for this many days are archived (one of [ARCHIVE_TAB_DAYS]; 0 = never). */
@@ -264,6 +268,7 @@ data class AppSettings(
         val IDENTITY_KEEP_DAYS = listOf(7, 30, 90, 0)
         val IDENTITY_MAX_PROFILES = listOf(8, 16, 24, 48)
         const val MAX_FINGERPRINT_EXCEPTIONS = 200
+        const val MAX_COOKIE_SITES = 200
         val ARCHIVE_TAB_DAYS = listOf(0, 1, 7, 30)
     }
 }
@@ -354,6 +359,8 @@ object SettingsCodec {
             identityMaxProfiles = s.identityMaxProfiles.takeIf { it in AppSettings.IDENTITY_MAX_PROFILES } ?: 24,
             fingerprintExceptions = s.fingerprintExceptions.mapNotNull { com.voluene.monobrowser.browser.SiteKey.ofInput(it) }.distinct()
                 .take(AppSettings.MAX_FINGERPRINT_EXCEPTIONS),
+            thirdPartyCookieSites = s.thirdPartyCookieSites.mapNotNull { com.voluene.monobrowser.browser.SiteKey.ofInput(it) }.distinct()
+                .takeLast(AppSettings.MAX_COOKIE_SITES),
             desktopSites = s.desktopSites.mapNotNull { com.voluene.monobrowser.browser.SiteDesktop.key(it) }.distinct()
                 .takeLast(com.voluene.monobrowser.browser.SiteDesktop.MAX_SITES),
             archiveTabsAfterDays = s.archiveTabsAfterDays.takeIf { it in AppSettings.ARCHIVE_TAB_DAYS } ?: 0,
