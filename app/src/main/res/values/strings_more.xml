@@ -10,4 +10,8 @@
     <string name="home_shortcut_unsupported">This home screen does not accept icons from apps</string>
     <string name="userscript_connect">%1$s wants to connect to %2$s</string>
     <string name="userscript_connect_allow">Allow</string>
+    <string name="download_pause">Pause</string>
+    <string name="download_resume">Resume</string>
+    <string name="download_retry">Try again</string>
+    <string name="downloads_channel_result">Finished downloads</string>
 </resources>

@@ -106,7 +106,14 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             when {
-                                item.isActive -> MonoButton(stringResource(R.string.download_cancel), { act { downloads.cancel(item.id) } })
+                                item.isActive -> {
+                                    if (item.canPause) MonoButton(stringResource(R.string.download_pause), { act { downloads.pause(item.id) } })
+                                    if (item.canResume) MonoButton(stringResource(R.string.download_resume), {
+                                        act { downloads.resume(item.id) }
+                                        com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                    }, inverted = true)
+                                    MonoButton(stringResource(R.string.download_cancel), { act { downloads.cancel(item.id) } })
+                                }
                                 item.status == DownloadStatus.DONE -> {
                                     MonoButton(stringResource(R.string.download_open), {
                                         val intent = downloads.openIntent(item.id)
@@ -133,7 +140,13 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
                                     })
                                     MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
                                 }
-                                else -> MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
+                                else -> {
+                                    if (item.canResume) MonoButton(stringResource(R.string.download_retry), {
+                                        act { downloads.resume(item.id) }
+                                        com.voluene.monobrowser.download.DownloadProgressService.start(context, own = true)
+                                    }, inverted = true)
+                                    MonoButton(stringResource(R.string.download_remove), { act { downloads.forget(item.id) } })
+                                }
                             }
                         }
                     }
@@ -148,7 +161,7 @@ fun DownloadsScreen(downloads: DownloadRepository, updater: UpdateManager, onOpe
 private fun statusText(item: DownloadItem): String = when (item.status) {
     DownloadStatus.PENDING -> stringResource(R.string.download_status_pending)
     DownloadStatus.RUNNING -> if (item.percent >= 0) stringResource(R.string.download_status_running, item.percent) else stringResource(R.string.download_status_running_unknown)
-    DownloadStatus.PAUSED -> stringResource(R.string.download_status_paused)
+    DownloadStatus.PAUSED -> stringResource(R.string.download_status_paused) + if (item.percent >= 0) "  \u00b7  ${item.percent}%" else ""
     DownloadStatus.DONE -> stringResource(R.string.download_status_done)
     DownloadStatus.FAILED -> stringResource(R.string.download_status_failed)
 }

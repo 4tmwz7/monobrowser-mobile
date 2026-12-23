@@ -761,6 +761,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
+        downloadControl.resumeInterrupted()
         com.voluene.monobrowser.widget.WidgetUpdates.attach(monoApp, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS) updater.notificationGate = updateGate
         if (pendingPrivateWarning) {

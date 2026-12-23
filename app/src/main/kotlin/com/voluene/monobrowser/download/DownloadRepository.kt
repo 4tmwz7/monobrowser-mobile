@@ -29,27 +29,46 @@ data class DownloadItem(
 ) {
     /** 0..100, or -1 when the size is unknown. */
     val percent: Int get() = if (totalBytes > 0) (downloadedBytes * 100 / totalBytes).toInt().coerceIn(0, 100) else -1
+    /** Done by the app itself ([DownloadEngine]), so it can be paused; the system's DownloadManager cannot do that. */
+    val isOwn: Boolean get() = id < 0
+    val canPause: Boolean get() = isOwn && (status == DownloadStatus.PENDING || status == DownloadStatus.RUNNING)
+    val canResume: Boolean get() = isOwn && (status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED)
     val isActive: Boolean get() = status == DownloadStatus.PENDING || status == DownloadStatus.RUNNING || status == DownloadStatus.PAUSED
 }
 
-/** Hands downloads to the system [DownloadManager] and remembers which ones this app started. */
+/**
+ * The downloads this app started: those it does itself ([DownloadEngine], Android 10+; ids below zero) and those of the
+ * system [DownloadManager] (older Android, and entries from before the engine).
+ */
 class DownloadRepository(context: Context) {
     private val context = context.applicationContext
     // Null when the Downloads system app is disabled (debloated ROMs): downloads then fail with a toast, not a crash.
     private val manager = this.context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+    private val engine: DownloadEngine? get() = (context as? com.voluene.monobrowser.MonoApp)?.downloadEngine
     private val idsFile = File(this.context.filesDir, "downloads.json")
     private val cacheKey = idsFile.absolutePath
     private val privateFile = File(this.context.filesDir, "downloads-private.json")
 
     /**
-     * Enqueues an http(s) download; returns (id, file name). [private] (started in a private tab) keeps it out of the home
+     * Starts an http(s) download; returns (id, file name). [private] (started in a private tab) keeps it out of the home
      * screen widget; it is still listed on the Downloads screen, where it can be followed, opened and cancelled.
      */
     fun enqueue(
         url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookie: String?, referer: String?,
         private: Boolean = false,
+        /** The tab's cookies for an address, for as long as the app runs (redirects, a later resume). */
+        cookies: ((String) -> String?)? = null,
     ): Pair<Long, String> {
         val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        engine?.let { engine ->
+            // The type goes by the name's extension: MediaStore would append another one for a type that does not match it.
+            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
+                ?: mimeType?.substringBefore(';')?.trim()?.takeIf { '/' in it } ?: "application/octet-stream"
+            val started = engine.start(url, fileName, type, userAgent, referer, cookie, private, cookies) ?: throw IllegalStateException("no file")
+            if (private) markPrivate(started.id)
+            writeIds(listOf(started.id) + readIds())
+            return started.id to started.name
+        }
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(fileName)
             // Progress is our notification (DownloadProgressService: Live Update / Now Bar on Android 16+); the system
@@ -118,8 +137,15 @@ class DownloadRepository(context: Context) {
     /** Monotonic counter bumped whenever the tracked download id list changes in this process. */
     fun idsVersion(): Long = synchronized(cacheLock) { idsCaches[cacheKey]?.version ?: 0L }
 
-    /** Queries the system DownloadManager for [ids] only, preserving their order. */
+    /** The downloads [ids] in their order: the app's own from the engine, the others from the system DownloadManager. */
     fun queryIds(ids: List<Long>): List<DownloadItem> {
+        val own = ids.filter { it < 0 }
+        if (own.isEmpty()) return querySystem(ids)
+        val byId = (querySystem(ids - own.toSet()) + own.mapNotNull { engine?.item(it) }).associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
+    private fun querySystem(ids: List<Long>): List<DownloadItem> {
         if (ids.isEmpty()) return emptyList()
         val byId = HashMap<Long, DownloadItem>(ids.size)
         val manager = manager ?: return emptyList()
@@ -151,28 +177,50 @@ class DownloadRepository(context: Context) {
         return ids.mapNotNull { byId[it] }
     }
 
-    /** Cancels a running download (the system removes the partial file) and drops it from the list. */
+    /** Only a download the app does itself ([DownloadItem.canPause]). */
+    fun pause(id: Long) { engine?.pause(id) }
+
+    fun resume(id: Long) { engine?.resume(id) }
+
+    /** Own downloads that were running when the app was last closed go on; true when there were any. */
+    fun resumeInterrupted(): Boolean = engine?.resumeInterrupted() == true
+
+    /** Cancels a running download (its partial file is deleted) and drops it from the list. */
     fun cancel(id: Long) {
-        manager?.remove(id)
+        if (id < 0) engine?.cancel(id) else manager?.remove(id)
         forget(id)
     }
 
     /** Removes the entry from the list; a finished file stays on disk. */
-    fun forget(id: Long) = writeIds(readIds() - id)
+    fun forget(id: Long) {
+        if (id < 0) engine?.forget(id)
+        writeIds(readIds() - id)
+    }
 
     fun forgetFinished() {
         val active = items().filter { it.isActive }.map { it.id }.toSet()
-        writeIds(readIds().filter { it in active })
+        val (kept, gone) = readIds().partition { it in active }
+        gone.forEach { if (it < 0) engine?.forget(it) }
+        writeIds(kept)
     }
 
     /** Intent that opens a finished download, or null when the file is gone. */
     fun openIntent(id: Long): Intent? {
+        val (uri, mime) = finishedFile(id) ?: return null
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /** A finished download's file and type; null while it is not there (any more). */
+    fun finishedFile(id: Long): Pair<Uri, String>? {
+        if (id < 0) {
+            val own = engine?.get(id)?.takeIf { it.status == DownloadStatus.DONE } ?: return null
+            return if (engine?.fileExists(id) == true) Uri.parse(own.uri) to own.mimeType else null
+        }
         val manager = manager ?: return null
         val uri = manager.getUriForDownloadedFile(id) ?: return null
-        val mime = manager.getMimeTypeForDownloadedFile(id)
-        return Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, mime ?: "*/*")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return uri to (manager.getMimeTypeForDownloadedFile(id) ?: "*/*")
     }
 
     /**
@@ -181,11 +229,16 @@ class DownloadRepository(context: Context) {
      * receiving app reads it without any storage permission.
      */
     fun shareIntent(id: Long, chooserTitle: String): Intent? {
+        if (id < 0) return finishedFile(id)?.let { (uri, mime) -> sendIntent(uri, mime, chooserTitle) }
         val manager = manager ?: return null
         // Android 10+: the file's MediaStore.Downloads entry (ours, readable by us), which other apps can read through
         // the grant; the download provider's own URI may refuse readers other than the app that downloaded it.
         val uri = mediaStoreUri(manager, id) ?: manager.getUriForDownloadedFile(id) ?: return null
         val mime = manager.getMimeTypeForDownloadedFile(id)?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        return sendIntent(uri, mime, chooserTitle)
+    }
+
+    private fun sendIntent(uri: Uri, mime: String, chooserTitle: String): Intent {
         val send = Intent(Intent.ACTION_SEND)
             .setType(mime)
             .putExtra(Intent.EXTRA_STREAM, uri)

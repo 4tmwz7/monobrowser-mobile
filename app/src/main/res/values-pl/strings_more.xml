@@ -10,4 +10,8 @@
     <string name="home_shortcut_unsupported">Ten ekran główny nie przyjmuje ikon z aplikacji</string>
     <string name="userscript_connect">%1$s chce połączyć się z %2$s</string>
     <string name="userscript_connect_allow">Zezwól</string>
+    <string name="download_pause">Wstrzymaj</string>
+    <string name="download_resume">Wznów</string>
+    <string name="download_retry">Spróbuj ponownie</string>
+    <string name="downloads_channel_result">Zakończone pobieranie</string>
 </resources>

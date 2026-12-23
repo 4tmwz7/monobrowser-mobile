@@ -63,6 +63,19 @@ class MonoApp : Application() {
      */
     val handoff: com.voluene.monobrowser.handoff.HandoffService by lazy { com.voluene.monobrowser.handoff.HandoffService(this) }
 
+    /**
+     * Downloads the app does itself (they can be paused); null before Android 10, where the system's DownloadManager does
+     * them all. Process-wide: a download goes on without the browser screen.
+     */
+    val downloadEngine: com.voluene.monobrowser.download.DownloadEngine? by lazy {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) null
+        else com.voluene.monobrowser.download.DownloadEngine(
+            java.io.File(filesDir, "downloads-own.json"), com.voluene.monobrowser.download.MediaStoreFiles(this),
+            CoroutineScope(SupervisorJob() + Dispatchers.IO), online = { com.voluene.monobrowser.util.Network.isOnline(this) },
+            onChanged = { com.voluene.monobrowser.widget.WidgetUpdates.refresh(this, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) },
+        ).also { engine -> MainScope().launch { engine.finished.collect { com.voluene.monobrowser.download.DownloadResult.notify(this@MonoApp, it) } } }
+    }
+
     /** Media playing in pages, for WebMediaService. */
     val webMedia: com.voluene.monobrowser.media.WebMediaHub by lazy { com.voluene.monobrowser.media.WebMediaHub(this) }
 
@@ -238,7 +251,7 @@ class MonoApp : Application() {
                 true
             } == true
             if (BuildConfig.DEBUG) android.util.Log.d("MonoExit", "drain done=$drained live=$liveActivities downloads=${DownloadProgressService.running}")
-            if (!drained || liveActivities > 0 || DownloadProgressService.running) {
+            if (!drained || liveActivities > 0 || DownloadProgressService.running || downloadEngine?.busy == true) {
                 // The process stays: trims are passed on again (they were held back only because it was ending).
                 exiting = false
                 return@launch

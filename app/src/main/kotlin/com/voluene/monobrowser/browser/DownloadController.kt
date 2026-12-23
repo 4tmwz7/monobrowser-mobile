@@ -22,12 +22,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Downloads started from pages: link downloads through the system DownloadManager (with the tab's cookies and referer),
- * `data:` and `blob:` downloads written by the app, "Save image", and the "Downloaded x - Open" message when the system
- * reports a finished download. The repository itself ([downloads]) is the one the Downloads screen shows.
+ * Downloads started from pages: link downloads (with the tab's cookies and referer; see [DownloadRepository] for who does them),
+ * `data:` and `blob:` downloads written by the app, "Save image", and the "Downloaded x - Open" message when a
+ * download has finished. The repository itself ([downloads]) is the one the Downloads screen shows.
  */
 internal class DownloadController(private val core: TabCore, val downloads: DownloadRepository) {
-    /** Finished downloads started by this app: "Downloaded x · Open". */
+    /** Finished downloads of the system's DownloadManager: "Downloaded x · Open". */
     private val receiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             val id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
@@ -36,15 +36,19 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             com.voluene.monobrowser.widget.WidgetUpdates.refresh(core.app, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS)
             core.scope.launch {
                 val item = withContext(Dispatchers.IO) { runCatching { downloads.item(id) }.getOrNull() } ?: return@launch
-                when (item.status) {
-                    com.voluene.monobrowser.download.DownloadStatus.DONE -> core.showMessage(core.str(R.string.download_complete, item.title), core.str(R.string.message_open)) {
-                        val open = downloads.openIntent(id)
-                        if (open == null || runCatching { core.app.startActivity(open) }.isFailure) core.toast(R.string.download_failed)
-                    }
-                    com.voluene.monobrowser.download.DownloadStatus.FAILED -> core.showMessage(core.str(R.string.download_failed))
-                    else -> Unit
-                }
+                onFinished(item)
             }
+        }
+    }
+
+    private fun onFinished(item: com.voluene.monobrowser.download.DownloadItem) {
+        when (item.status) {
+            com.voluene.monobrowser.download.DownloadStatus.DONE -> core.showMessage(core.str(R.string.download_complete, item.title), core.str(R.string.message_open)) {
+                val open = downloads.openIntent(item.id)
+                if (open == null || runCatching { core.app.startActivity(open) }.isFailure) core.toast(R.string.download_failed)
+            }
+            com.voluene.monobrowser.download.DownloadStatus.FAILED -> core.showMessage(core.str(R.string.download_failed))
+            else -> Unit
         }
     }
 
@@ -53,6 +57,12 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             core.app, receiver, android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
             ContextCompat.RECEIVER_EXPORTED, // sent by the system's download provider
         )
+        (core.app as? com.voluene.monobrowser.MonoApp)?.let { app ->
+            core.scope.launch {
+                val engine = withContext(Dispatchers.IO) { app.downloadEngine } ?: return@launch
+                engine.finished.collect(::onFinished)
+            }
+        }
     }
 
     fun close() {
@@ -73,14 +83,15 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
             UrlUtils.isHttpUrl(url) -> withStoragePermission { withNotificationPermission {
                 // The WebView is asked here, the rest (the system's download provider, our list of ids) is disk work.
                 val referer = core.webViews[tabId]?.url
-                val cookies = cookiesFor(tabId, url)
+                val jar = cookieJar(tabId)
+                val cookies = jar.getCookie(url)
                 core.scope.launch {
                     val started = withContext(Dispatchers.IO) {
-                        runCatching { downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private) }
+                        runCatching { downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private) { jar.getCookie(it) } }
                     }
-                    started.onSuccess { (_, name) ->
+                    started.onSuccess { (id, name) ->
                         core.toast(R.string.download_started, name)
-                        com.voluene.monobrowser.download.DownloadProgressService.start(core.app)
+                        com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = id < 0)
                     }.onFailure { core.toast(R.string.download_failed) }
                 }
             } }
@@ -160,17 +171,25 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
         }
     }
 
-    private fun cookiesFor(tabId: Long, url: String): String? {
+    /** Downloads the last process was cut off in go on (once the screen is there: the service needs the app in front). */
+    fun resumeInterrupted() {
+        core.scope.launch {
+            if (withContext(Dispatchers.IO) { downloads.resumeInterrupted() }) com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = true)
+        }
+    }
+
+    /** The cookie store of the tab's profile (asked for on the main thread, usable from any). */
+    private fun cookieJar(tabId: Long): CookieManager {
         val webView = core.webViews[tabId]
         return if (webView != null && WebViewSupport.has(WebViewFeature.MULTI_PROFILE)) {
-            WebViewCompat.getProfile(webView).cookieManager.getCookie(url)
+            WebViewCompat.getProfile(webView).cookieManager
         } else {
-            CookieManager.getInstance().getCookie(url)
+            CookieManager.getInstance()
         }
     }
 
     /**
-     * "Save image": a web image goes through the download pipeline (DownloadManager with the tab's cookies and referer,
+     * "Save image": a web image goes through the download pipeline (with the tab's cookies and referer,
      * like a link download), a `data:` image is written to Downloads directly, a `blob:` one is read from the page.
      */
     fun saveImage(tabId: Long, src: String) {
