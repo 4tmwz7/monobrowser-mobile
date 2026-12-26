@@ -12,6 +12,8 @@
 }
 # Media in pages: JS bridge (method names are called from page scripts)
 -keepclassmembers class com.voluene.monobrowser.browser.MediaController$MediaBridge { @android.webkit.JavascriptInterface <methods>; }
+# Userscripts: JS bridge (method names are called from page scripts)
+-keepclassmembers class com.voluene.monobrowser.browser.UserscriptBridge$Values { @android.webkit.JavascriptInterface <methods>; }
 # Page cost: JS bridge (method names are called from page scripts)
 -keepclassmembers class com.voluene.monobrowser.browser.PageCostController$CostBridge { @android.webkit.JavascriptInterface <methods>; }
 # ML Kit (on-device AI): component registrars are created by reflection (no-arg constructor) at startup

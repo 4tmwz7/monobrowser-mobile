@@ -4,7 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * What the "This site" switches of a PRIVATE tab change: ad blocking per host and fingerprint noise per site, kept in
+ * What the "This site" switches of a PRIVATE tab change: ad blocking per host, fingerprint noise and other sites'
+ * cookies per site, kept in
  * memory only (Firefox-like). A private tab never writes the saved per-site settings; the answer it gets instead comes
  * from here, on top of those settings, and only for private tabs. The whole store is dropped when the last private
  * tab closes ([clear]) and is never written to disk. Thread-safe (read from WebView IO threads).
@@ -18,6 +19,8 @@ class PrivateSiteOverrides {
 
     /** Site (registrable domain) -> fingerprint noise switched on (true) or off (false). */
     val fingerprint: StateFlow<Map<String, Boolean>> = _fingerprint
+
+    private val _cookies = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     /** The override for [hostOrUrl]: its own entry, else the one of the nearest parent domain; null when there is none. */
     fun adblockFor(hostOrUrl: String?): Boolean? {
@@ -62,17 +65,29 @@ class PrivateSiteOverrides {
         if (site != null) _fingerprint.value = _fingerprint.value - site
     }
 
+    /** Site (registrable domain) -> cookies of other sites allowed (true) or refused (false). */
+    fun cookiesFor(site: String?): Boolean? = site?.let { _cookies.value[it] }
+
+    fun setCookies(site: String, allowed: Boolean) {
+        _cookies.value = _cookies.value + (site to allowed)
+    }
+
+    fun clearCookies(site: String?) {
+        if (site != null) _cookies.value = _cookies.value - site
+    }
+
     /** True when any override exists for the host / site of a page (the "Reset all" button then has something to do). */
-    fun hasAnyFor(hostOrUrl: String?, site: String?): Boolean = adblockFor(hostOrUrl) != null || fingerprintFor(site) != null
+    fun hasAnyFor(hostOrUrl: String?, site: String?): Boolean = adblockFor(hostOrUrl) != null || fingerprintFor(site) != null || cookiesFor(site) != null
 
     /** The private session ended: nothing is kept. */
     fun clear() {
         _adblock.value = emptyMap()
         lastLookup = null
         _fingerprint.value = emptyMap()
+        _cookies.value = emptyMap()
     }
 
-    val isEmpty: Boolean get() = _adblock.value.isEmpty() && _fingerprint.value.isEmpty()
+    val isEmpty: Boolean get() = _adblock.value.isEmpty() && _fingerprint.value.isEmpty() && _cookies.value.isEmpty()
 
     companion object {
         /** [overrides] entry of [hostOrUrl] or its nearest parent domain (an entry for `news.a.com` beats one for `a.com`). */

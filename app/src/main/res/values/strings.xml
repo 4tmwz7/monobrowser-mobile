@@ -699,7 +699,7 @@
     <string name="userscript_invalid">Not a userscript: it needs a ==UserScript== block with @name and @match or @include</string>
     <string name="userscripts">Userscripts</string>
     <string name="userscripts_summary">%1$d of %2$d on</string>
-    <string name="userscripts_hint">Your own scripts (.user.js) that change pages. They run with the page\'s rights: add only scripts you trust. Only GM_addStyle and GM_info are available; other GM_* functions are not.</string>
+    <string name="userscripts_hint">Your own scripts (.user.js) that change pages. They run with the page\'s rights: add only scripts you trust. They can store values and, for sites named by @connect, load data from other sites. Some GM_* functions and @require are not available.</string>
     <string name="userscripts_add_file">Add from file</string>
     <string name="userscripts_add_paste">Paste script</string>
     <string name="userscripts_add">Add</string>

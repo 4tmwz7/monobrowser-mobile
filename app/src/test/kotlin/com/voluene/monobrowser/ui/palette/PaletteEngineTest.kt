@@ -61,10 +61,25 @@ class PaletteEngineTest {
         assertEquals(recent.take(PaletteEngine.MAX_RECENT), empty.filterIsInstance<PaletteResult.History>().map { it.link })
     }
 
-    @Test fun emptyQueryListsEveryBookmarkIncludingFolders() {
+    @Test fun emptyQueryListsOnlyTheFirstBookmarksIncludingFolders() {
         val all = (1..20).map { PaletteLink("Item $it", "https://x.example/$it", if (it % 2 == 0) "Folder" else "") }
         val r = PaletteEngine.search("", emptyList(), all, emptyList(), emptyList()).filterIsInstance<PaletteResult.Bookmark>()
-        assertEquals(all, r.map { it.link })
+        assertEquals(all.take(PaletteEngine.MAX_RECENT_BOOKMARKS), r.map { it.link })
+    }
+
+    @Test fun emptyQueryListsTheSamePageOnce() {
+        val recent = listOf(
+            PaletteLink("lakes - Search", "https://www.google.com/search?q=lakes&sxsrf=abc"),
+            PaletteLink("lakes - Search", "https://google.com/search?q=lakes"), // the same search, other parameters
+            PaletteLink("lakes - Search", "https://duck.example/?q=lakes"), // another site
+            PaletteLink("", "https://google.com/a"),
+            PaletteLink("", "https://google.com/b"), // no title: only the address counts
+        )
+        val empty = PaletteEngine.search("", emptyList(), emptyList(), recent, emptyList())
+        assertEquals(listOf(recent[0], recent[2], recent[3]), empty.filterIsInstance<PaletteResult.History>().map { it.link })
+        // Typed text still finds each address.
+        val typed = PaletteEngine.search("lakes", emptyList(), emptyList(), recent.take(3), emptyList())
+        assertEquals(recent.take(3), typed.filterIsInstance<PaletteResult.History>().map { it.link })
     }
 
     @Test fun groupsAreOrderedGoTabsBookmarksHistoryActions() {
@@ -209,5 +224,11 @@ class PaletteEngineTest {
             val ids = PaletteEngine.search(q, tabs, bookmarks, emptyList(), actions + themeAction).filterIsInstance<PaletteResult.Run>().map { it.action.id }
             assertTrue(q, PaletteActionId.PAGE_THEME_SITE in ids)
         }
+    }
+
+    @Test fun theCaseOfTheHostDoesNotMakeAnotherPage() {
+        val recent = listOf(PaletteLink("A", "https://Example.COM/a"), PaletteLink("A", "https://www.example.com/a?utm=1"))
+        val rows = PaletteEngine.search("", emptyList(), emptyList(), recent, emptyList()).filterIsInstance<PaletteResult.History>()
+        assertEquals(listOf(recent[0]), rows.map { it.link })
     }
 }

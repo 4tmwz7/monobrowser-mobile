@@ -21,16 +21,26 @@ internal class UserscriptController(
     /** Document-start registrations of userscripts per WebView (removed and re-added when the scripts change). */
     private val userscriptHandlers = java.util.IdentityHashMap<WebView, List<androidx.webkit.ScriptHandler>>()
 
+    /** Stored values and cross-site requests of the scripts (`GM_setValue`, `GM_xmlhttpRequest`...). */
+    private val bridge = UserscriptBridge(core, userscripts)
+
+    /** A WebView was made: the bridge goes in before its first page. */
+    fun wire(isPrivate: Boolean, webView: WebView) {
+        if (WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) bridge.wire(isPrivate, webView)
+        applyUserscripts(isPrivate, webView)
+    }
+
     private fun userscriptsAllowed(isPrivate: Boolean) = !isPrivate || core.settings.userscriptsInPrivate
 
     /** (Re)registers the enabled userscripts on [webView]; they apply from its next page on. */
     fun applyUserscripts(isPrivate: Boolean, webView: WebView) {
         userscriptHandlers.remove(webView)?.forEach { runCatching { it.remove() } }
-        if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT) || !userscriptsAllowed(isPrivate)) return
-        val handlers = userscripts.enabled().mapNotNull { (script, source) ->
+        if (!WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val scripts = if (userscriptsAllowed(isPrivate)) userscripts.enabled() else emptyList()
+        val handlers = scripts.mapNotNull { (script, source) ->
             val rules = com.voluene.monobrowser.userscripts.UserscriptInjector.originRules(script.meta)
             if (rules.isEmpty()) return@mapNotNull null
-            val wrapped = com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(script, source)
+            val wrapped = com.voluene.monobrowser.userscripts.UserscriptInjector.wrap(script, source, token = bridge.token(script.id))
             runCatching {
                 WebViewCompat.addDocumentStartJavaScript(webView, wrapped, rules)
             }.recoverCatching {
@@ -38,7 +48,9 @@ internal class UserscriptController(
                 WebViewCompat.addDocumentStartJavaScript(webView, wrapped, setOf("*"))
             }.getOrNull()
         }
-        if (handlers.isNotEmpty()) userscriptHandlers[webView] = handlers
+        // Last of them (they run in this order): the bridge is gone before the page's own code runs.
+        val hide = runCatching { WebViewCompat.addDocumentStartJavaScript(webView, com.voluene.monobrowser.userscripts.GmApi.HIDE_SCRIPT, setOf("*")) }.getOrNull()
+        userscriptHandlers[webView] = handlers + listOfNotNull(hide)
     }
 
     /**
@@ -92,6 +104,13 @@ internal class UserscriptController(
     /** A WebView is destroyed: its registrations go with it. */
     fun forgetWebView(webView: WebView) {
         userscriptHandlers.remove(webView)
+        bridge.forgetWebView(webView)
+    }
+
+    /** The private session ended: what scripts stored in private tabs and were allowed there goes with it. */
+    fun clearPrivate() {
+        userscripts.values.clearPrivate()
+        bridge.clearPrivate()
     }
 
     /** Reads at most [limit] bytes (InputStream.readNBytes needs API 33). */

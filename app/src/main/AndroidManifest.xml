@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Download progress as a Live Update (Android 16+, shown in the status bar chip and Samsung's Now Bar). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Downloads go on with the screen off (partial wake lock and Wi-Fi lock, held only while bytes are transferred). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -183,6 +185,17 @@
             android:name=".ExitWatchService"
             android:exported="false"
             android:stopWithTask="false" />
+
+        <!-- Shows downloaded PDFs; the pages are drawn in an isolated process without access to the app's data. -->
+        <activity
+            android:name=".pdf.PdfActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|colorMode"
+            android:exported="false" />
+        <service
+            android:name=".pdf.PdfService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":pdf" />
 
         <service
             android:name=".download.DownloadProgressService"

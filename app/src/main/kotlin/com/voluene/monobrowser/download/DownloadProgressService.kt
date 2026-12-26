@@ -25,12 +25,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Running downloads in one ongoing notification with a progress bar and the percentage. On Android 16+ it is a
  * Live Update (promoted ongoing notification, percentage as its status chip), which One UI shows in the Now Bar
- * and on the lock screen. Polls the system DownloadManager once a second while something downloads and stops
- * when nothing does. When the app may not post notifications, the system's download notification is used instead
+ * and on the lock screen. It also keeps the app's own downloads ([DownloadEngine]) running in the background, with
+ * Pause / Resume actions for them. Polls the [DownloadRepository] once a second while something downloads and stops
+ * when nothing does. When the app may not post notifications, the system's own download notification is used instead
  * (see [ownNotification]).
  *
  * Android 15+ gives `dataSync` services six hours a day: when they are used up ([onTimeout]), or when every download has
- * been paused for a while, the service ends. The downloads themselves belong to the system and go on; it reports the result.
+ * been paused for a while, the service ends. The system's downloads go on without it; the app's own go on as long as the
+ * process lives and are picked up again at the next start ([DownloadEngine.resumeInterrupted]).
  */
 class DownloadProgressService : Service() {
     private val scope = MainScope()
@@ -102,7 +104,8 @@ class DownloadProgressService : Service() {
             val paused = active.all { it.status == DownloadStatus.PAUSED }
             if (!paused) pausedSince = 0L else if (pausedSince == 0L) pausedSince = now
             if (paused && now - pausedSince >= PAUSED_MAX_MS) return
-            withTimeoutOrNull(if (paused) PAUSED_POLL_MS else POLL_MS) { wake.receive() }
+            // Woken: a download may have come back that is not among the known ones (a failed one tried again).
+            if (withTimeoutOrNull(if (paused) PAUSED_POLL_MS else POLL_MS) { wake.receive() } != null) knownActiveIds = emptyList()
         }
     }
 
@@ -115,10 +118,16 @@ class DownloadProgressService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        if (intent?.action == ACTION_CANCEL) {
-            val ids = intent.getLongArrayExtra(EXTRA_IDS) ?: longArrayOf()
+        val act: ((Long) -> Unit)? = when (intent?.action) {
+            ACTION_CANCEL -> repository::cancel
+            ACTION_PAUSE -> repository::pause
+            ACTION_RESUME -> repository::resume
+            else -> null
+        }
+        if (act != null) {
+            val ids = intent?.getLongArrayExtra(EXTRA_IDS) ?: longArrayOf()
             scope.launch(Dispatchers.IO) {
-                ids.forEach { runCatching { repository.cancel(it) } }
+                ids.forEach { runCatching { act(it) } }
                 wake.trySend(Unit)
             }
         } else {
@@ -142,7 +151,7 @@ class DownloadProgressService : Service() {
             getString(R.string.downloads_progress, Formatter.formatShortFileSize(this, summary.done), Formatter.formatShortFileSize(this, summary.total))
         } else {
             Formatter.formatShortFileSize(this, summary.done)
-        }
+        }.let { if (summary.paused) getString(R.string.download_status_paused) + "  \u00b7  " + it else it }
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification_download)
             .setContentTitle(title)
@@ -159,11 +168,16 @@ class DownloadProgressService : Service() {
             if (summary.percent >= 0) builder.setSubText("${summary.percent}%")
         }
         if (summary.ids.isNotEmpty()) {
-            val cancel = PendingIntent.getService(
-                this, 1, Intent(this, DownloadProgressService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_IDS, summary.ids.toLongArray()),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            builder.addAction(Notification.Action.Builder(null, getString(R.string.downloads_cancel), cancel).build())
+            fun action(request: Int, label: Int, name: String, ids: List<Long>) {
+                val intent = PendingIntent.getService(
+                    this, request, Intent(this, DownloadProgressService::class.java).setAction(name).putExtra(EXTRA_IDS, ids.toLongArray()),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                builder.addAction(Notification.Action.Builder(null, getString(label), intent).build())
+            }
+            if (summary.pausable.isNotEmpty()) action(2, R.string.download_pause, ACTION_PAUSE, summary.pausable)
+            else if (summary.resumable.isNotEmpty()) action(3, R.string.download_resume, ACTION_RESUME, summary.resumable)
+            action(1, R.string.downloads_cancel, ACTION_CANCEL, summary.ids)
         }
         // Ask to be shown as a Live Update (status bar chip, Now Bar); the key NotificationCompat uses as well.
         builder.extras.putBoolean("android.requestPromotedOngoing", true)
@@ -198,6 +212,8 @@ class DownloadProgressService : Service() {
         /** Waiting for a network does not use up the day's service time for ever. */
         private const val PAUSED_MAX_MS = 15 * 60_000L
         private const val ACTION_CANCEL = "com.voluene.monobrowser.download.CANCEL"
+        private const val ACTION_PAUSE = "com.voluene.monobrowser.download.PAUSE"
+        private const val ACTION_RESUME = "com.voluene.monobrowser.download.RESUME"
         private const val EXTRA_IDS = "ids"
 
         /** The service exists (main thread): an explicit Exit then keeps the process (see MonoApp.endAfterExit). */
@@ -211,9 +227,16 @@ class DownloadProgressService : Service() {
         fun ownNotification(context: Context): Boolean =
             androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-        fun start(context: Context) {
-            if (!ownNotification(context)) return
-            runCatching { androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, DownloadProgressService::class.java)) }
+        /** [own]: the download is the app's own and needs the service to go on in the background, notification or not. */
+        fun start(context: Context, own: Boolean = false) {
+            if (!own && !ownNotification(context)) return
+            val intent = Intent(context, DownloadProgressService::class.java)
+            // A plain start while the app is in front (always, except for a download that ends up here from the background):
+            // startForegroundService kills the app when a busy main thread, as right after a cold start, lets the service
+            // answer seconds too late. The service puts itself in the foreground either way.
+            if (runCatching { context.startService(intent) }.getOrNull() == null) {
+                runCatching { androidx.core.content.ContextCompat.startForegroundService(context, intent) }
+            }
         }
     }
 }
@@ -221,14 +244,24 @@ class DownloadProgressService : Service() {
 /** Pure parts (unit-tested). */
 object DownloadProgress {
     /** All running downloads in one line: first title, bytes, percent (-1 = unknown size). */
-    data class Summary(val title: String, val done: Long, val total: Long, val percent: Int, val ids: List<Long>)
+    data class Summary(
+        val title: String, val done: Long, val total: Long, val percent: Int, val ids: List<Long>,
+        /** Downloads a tap can pause; those it can go on with. */
+        val pausable: List<Long> = emptyList(), val resumable: List<Long> = emptyList(),
+        /** Nothing moves. */
+        val paused: Boolean = false,
+    )
 
     fun summary(items: List<DownloadItem>): Summary {
         val done = items.sumOf { it.downloadedBytes.coerceAtLeast(0) }
         val known = items.all { it.totalBytes > 0 }
         val total = if (known) items.sumOf { it.totalBytes } else 0L
         val percent = if (known && total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
-        return Summary(items.firstOrNull()?.title.orEmpty(), done, total, percent, items.map { it.id })
+        return Summary(
+            items.firstOrNull()?.title.orEmpty(), done, total, percent, items.map { it.id },
+            pausable = items.filter { it.canPause }.map { it.id }, resumable = items.filter { it.canResume }.map { it.id },
+            paused = items.isNotEmpty() && items.all { it.status == DownloadStatus.PAUSED },
+        )
     }
 }
 

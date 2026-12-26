@@ -32,7 +32,7 @@ enum class SettingsItem {
     ADBLOCK, EXCEPTIONS, RESET_STATS, ADBLOCK_CARD, ADBLOCK_WIFI_ONLY, ADBLOCK_CUSTOM,
 
     // Privacy and security
-    HTTPS_ONLY, STRIP_TRACKING, PERMISSIONS, FINGERPRINT, FINGERPRINT_EXCEPTIONS, CLEAR_DATA, CLEAR_ON_EXIT,
+    HTTPS_ONLY, STRIP_TRACKING, GLOBAL_PRIVACY_CONTROL, PERMISSIONS, FINGERPRINT, FINGERPRINT_EXCEPTIONS, CLEAR_DATA, CLEAR_ON_EXIT,
     /** Password autofill and passkeys: opens the system's autofill settings. */
     PASSWORDS,
     /** A row that opens the private tabs sub-page. */
@@ -111,7 +111,8 @@ object SettingsStructure {
         ),
         SettingsCategory.PRIVACY to listOf(
             block(
-                SettingsSection.WEBSITES, SettingsItem.HTTPS_ONLY, SettingsItem.STRIP_TRACKING, SettingsItem.PERMISSIONS,
+                SettingsSection.WEBSITES, SettingsItem.HTTPS_ONLY, SettingsItem.STRIP_TRACKING,
+                SettingsItem.GLOBAL_PRIVACY_CONTROL, SettingsItem.PERMISSIONS,
                 SettingsItem.FINGERPRINT, SettingsItem.FINGERPRINT_EXCEPTIONS,
             ),
             block(SettingsSection.DATA, SettingsItem.PASSWORDS, SettingsItem.CLEAR_DATA, SettingsItem.CLEAR_ON_EXIT),

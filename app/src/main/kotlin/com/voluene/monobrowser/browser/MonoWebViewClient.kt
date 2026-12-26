@@ -49,6 +49,8 @@ interface TabEvents {
      * cache, which reports no page start): state that belonged to another page must go.
      */
     fun onHistoryUpdated(tabId: Long, url: String) {}
+    /** [view]'s main frame shows [url] now (its page started, or its history entry was committed). */
+    fun onPageCommitted(tabId: Long, view: WebView, url: String) {}
 }
 
 class MonoWebViewClient(
@@ -149,6 +151,7 @@ class MonoWebViewClient(
         clearBlocked()
         blockedHost = com.voluene.monobrowser.adblock.HostUtils.hostOfUrl(url)
         injectCosmetic(view, url, scriptlets = true) // adblock: cosmetic + scriptlets
+        events.onPageCommitted(tabId, view, url)
         events.onPageStarted(tabId, url)
         events.onNavState(tabId, url, view.canGoBack(), view.canGoForward())
     }
@@ -180,6 +183,7 @@ class MonoWebViewClient(
             clearBlocked()
             blockedHost = host
         }
+        events.onPageCommitted(tabId, view, url)
         events.onNavigationRequest(tabId, url) // history navigations (back/forward, bfcache) may not report a page start
         events.onHistoryUpdated(tabId, url)
         events.onNavState(tabId, url, view.canGoBack(), view.canGoForward())

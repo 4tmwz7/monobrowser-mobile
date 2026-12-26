@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="site_cookies">Ciasteczka innych stron</string>
+    <string name="site_cookies_hint">Domyślnie blokowane. Włącz, gdy na tej witrynie nie działa logowanie, czat albo odtwarzacz. Strona wczyta się ponownie.</string>
+    <string name="settings_gpc">Proś strony, by nie sprzedawały danych</string>
+    <string name="settings_gpc_hint">Wysyła sygnał Global Privacy Control. Tam, gdzie wymaga tego prawo, strony muszą go uszanować; inne mogą go zignorować.</string>
+    <string name="menu_add_home_short">Na ekran główny</string>
+    <string name="menu_add_home">Dodaj do ekranu głównego</string>
+    <string name="home_shortcut_name">Nazwa pod ikoną</string>
+    <string name="home_shortcut_unsupported">Ten ekran główny nie przyjmuje ikon z aplikacji</string>
+    <string name="userscript_connect">%1$s chce połączyć się z %2$s</string>
+    <string name="userscript_connect_allow">Zezwól</string>
+    <string name="download_pause">Wstrzymaj</string>
+    <string name="download_resume">Wznów</string>
+    <string name="download_retry">Spróbuj ponownie</string>
+    <string name="downloads_channel_result">Zakończone pobieranie</string>
+    <string name="pdf_opening">Otwieranie…</string>
+    <string name="pdf_page_of">PDF, strona %1$d z %2$d</string>
+    <string name="pdf_go_to_page">Przejdź do strony</string>
+    <string name="pdf_go">Przejdź</string>
+    <string name="pdf_open_elsewhere">Otwórz w innej aplikacji</string>
+    <string name="pdf_password">Ten PDF wymaga hasła</string>
+    <string name="pdf_password_wrong">Błędne hasło</string>
+    <string name="pdf_password_hint">Hasło</string>
+    <string name="pdf_locked">Ten PDF jest chroniony hasłem.</string>
+    <string name="pdf_broken">Nie udało się otworzyć tego pliku PDF.</string>
+</resources>

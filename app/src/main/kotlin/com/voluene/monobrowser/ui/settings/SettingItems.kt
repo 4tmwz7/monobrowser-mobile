@@ -367,6 +367,7 @@ internal fun SettingItem(item: SettingsItem, env: SettingsEnv) {
         }
         SettingsItem.PERMISSIONS -> SettingRow(stringResource(R.string.settings_permissions), stringResource(R.string.settings_permissions_hint), onClick = { env.open(Page.Permissions) })
         SettingsItem.STRIP_TRACKING -> SwitchRow(stringResource(R.string.settings_strip_tracking), stringResource(R.string.settings_strip_tracking_hint), settings.stripTracking) { v -> env.update { it.copy(stripTracking = v) } }
+        SettingsItem.GLOBAL_PRIVACY_CONTROL -> SwitchRow(stringResource(R.string.settings_gpc), stringResource(R.string.settings_gpc_hint), settings.globalPrivacyControl) { v -> env.update { it.copy(globalPrivacyControl = v) } }
         SettingsItem.CLEAR_DATA -> SettingRow(stringResource(R.string.settings_clear_data), stringResource(R.string.settings_clear_data_hint), onClick = env.showClearData)
         SettingsItem.RESET_STATS -> {
             SettingRow(stringResource(R.string.settings_reset_stats), stringResource(R.string.settings_reset_stats_hint), onClick = { manager.resetBlockStats() })

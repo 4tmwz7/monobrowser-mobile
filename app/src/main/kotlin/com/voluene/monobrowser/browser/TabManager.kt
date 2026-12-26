@@ -49,10 +49,10 @@ import com.voluene.monobrowser.data.PersistedTab
 import com.voluene.monobrowser.data.SessionCodec
 import com.voluene.monobrowser.data.SessionData
 import com.voluene.monobrowser.data.SessionStore
-import com.voluene.monobrowser.download.BlobDownload
 import com.voluene.monobrowser.download.DownloadRepository
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import com.voluene.monobrowser.adblock.Adblock
 import com.voluene.monobrowser.util.UrlUtils
 import com.voluene.monobrowser.util.TrackingParams
@@ -617,6 +617,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (s.siteIsolation != before.siteIsolation || s.identityLinks != before.identityLinks ||
             s.fingerprintRandomization != before.fingerprintRandomization || s.fingerprintExceptions != before.fingerprintExceptions
         ) fingerprint.reapplyAll()
+        if (s.thirdPartyCookieSites != before.thirdPartyCookieSites) thirdPartyCookies.reapplyAll()
+        if (s.globalPrivacyControl != before.globalPrivacyControl) gpc.reapplyAll()
         if (s.identityKeepDays != before.identityKeepDays || s.identityMaxProfiles != before.identityMaxProfiles) identity.prune()
         if (s.pageCostEnabled != before.pageCostEnabled) pageCost.onEnabledChanged()
         if (s.dataSaver != before.dataSaver) dataSaver.refresh()
@@ -677,7 +679,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             override val visibleTabIds: Set<Long> get() = this@TabManager.visibleTabIds
             override fun prepareLoad(tabId: Long, url: String) {
                 appearance.applyPageTheme(tabId, url)
-                fingerprint.onNavigation(tabId, url)
+                syncSitePrivacy(tabId, url)
             }
             override fun reopenGlance(url: String, sourceTabId: Long) = this@TabManager.openGlance(url, sourceTabId)
             override fun closeGlance() = this@TabManager.closeGlance()
@@ -687,6 +689,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     )
 
     private val fingerprint = FingerprintController(core, File(app.filesDir, "fingerprint.key"), { identity.resolver }, adBlocker.privateOverrides)
+
+    /** Per-site cookies of embedded sites and the "do not sell or share" signal (see SitePrivacy.kt). */
+    private val thirdPartyCookies = ThirdPartyCookies(core, adBlocker.privateOverrides)
+    private val gpc = GpcController(core)
 
     /** The quick link preview (see GlanceController). */
     private val glanceControl: GlanceController = GlanceController(
@@ -754,6 +760,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
      */
     fun onFirstFrame() {
         if (!pool.onFirstFrame()) return
+        downloadControl.resumeInterrupted()
         com.voluene.monobrowser.widget.WidgetUpdates.attach(monoApp, viewModelScope, readingList.items, notes.notes, settingsFile.state, historyRecorder.revision)
         if (com.voluene.monobrowser.BuildConfig.UPDATE_CHECKS) updater.notificationGate = updateGate
         if (pendingPrivateWarning) {
@@ -1051,7 +1058,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private fun privateSessionEnded() {
         adBlocker.privateOverrides.clear() // the "This site" switches of private tabs live in memory for the session only
         privacy.onPrivateSessionEnded()
+        downloads.endPrivateSession()
         highlightControl.clearPrivate()
+        userscriptControl.clearPrivate()
     }
 
     /** Drops what a tab's page left behind (zoom tracking, warning pages, HTTPS-Only state). */
@@ -1193,8 +1202,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         markActivation(id, url) // typed by the user: a short link that redirects to an app may ask
         // Another identity: the tab gets a WebView on that profile, which loads the page.
         if (webView != null && identity.takeOver(id, webView, url)) return
-        fingerprint.onNavigation(id, url)
-        webView?.loadUrl(url)
+        syncSitePrivacy(id, url)
+        webView?.let { gpc.load(it, url) }
     }
 
     /** Shared or selected text from another app: a URL is opened, anything else is searched, in a new tab. */
@@ -1339,7 +1348,13 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         syncSiteDesktop(id, url)
         appearance.applyPageTheme(id, url)
         dataSaver.apply(id, url)
+        syncSitePrivacy(id, url)
+    }
+
+    /** What must fit the site of [url] before its document exists: the fingerprint script and other sites' cookies. */
+    private fun syncSitePrivacy(id: Long, url: String) {
         fingerprint.onNavigation(id, url)
+        thirdPartyCookies.onNavigation(id, url)
     }
     fun stop(id: Long) { webViews[id]?.stopLoading() }
 
@@ -1385,7 +1400,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // Another identity: the tab gets a WebView on that profile, which loads the page.
         if (identity.takeOver(id, webView, target, headers = headers, fromCallback = false)) return
         prepareLoad(id, target)
-        if (headers.isEmpty()) webView.loadUrl(target) else webView.loadUrl(target, headers)
+        gpc.load(webView, target, headers)
     }
 
     /** [loadMain] in the tab's WebView; false when the tab has none. */
@@ -1512,6 +1527,8 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
         override fun forgetWebView(webView: WebView) {
             fingerprint.forgetWebView(webView)
+            gpc.forgetWebView(webView)
+            thirdPartyCookies.forgetWebView(webView)
             pageMenus.forgetWebView(webView)
             zoomControl.forgetWebView(webView)
             userscriptControl.forgetWebView(webView)
@@ -1533,11 +1550,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.keepPlayingInBackground = { media.keepsPlaying(tab.id) }
         webView.settings.textZoom = zoomControl.siteTextZoom(tab.isPrivate, tab.url)
         dataSaver.apply(tab.id, webView, tab.url)
-        webView.addJavascriptInterface(downloadControl.BlobBridge(tab.id), BlobDownload.BRIDGE)
+        downloadControl.wire(tab.id, webView)
         media.wire(tab.id, webView)
         pageCost.wire(tab.id, webView)
         zoomControl.syncPageZoomScript(webView, tab.isPrivate)
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            thirdPartyCookies.onDownload(tab.id, webView) // no page came of it: the one on screen keeps its own switch
             startDownload(tab.id, url, userAgent, contentDisposition, mimeType)
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
@@ -1562,8 +1580,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY -> onScrolled(tab.id, scrollY - oldScrollY, scrollY) }
         highlightControl.wire(tab, webView)
         if (tab.muted) media.applyMute(tab.id, webView, true)
-        userscriptControl.applyUserscripts(tab.isPrivate, webView)
+        userscriptControl.wire(tab.isPrivate, webView)
         fingerprint.sync(webView, tab.isPrivate, tab.url)
+        thirdPartyCookies.sync(webView, tab.isPrivate, tab.url)
+        gpc.sync(webView)
     }
 
     // --- Page menu actions ---
@@ -1664,6 +1684,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // memory callbacks half torn down; the process crashed in WebView's onTrimMemory ~1 s after Exit).
         pool.destroyAll(privateIds)
         // Private tabs are never kept: their cookies and storage go with them.
+        if (hadPrivate) downloads.endPrivateSession()
         if (hadPrivate) pool.deletePrivateProfile()
         if (hadPrivate && !pool.hasPrivateProfile && settingsFile.value.privateClearShared) privacy.clearSharedWebData()
     }
@@ -1851,7 +1872,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     override fun onNavigationRequest(tabId: Long, url: String) {
         loadGuard.onNavigationRequest(tabId, url)
-        fingerprint.onNavigation(tabId, url) // before the page commits: its document-start script is the one for its site
+        syncSitePrivacy(tabId, url) // before the page commits: its document-start script is the one for its site
         appearance.applyPageTheme(tabId, url)
         dataSaver.apply(tabId, url)
         zoomControl.applyTextZoom(tabId, url)
@@ -1881,7 +1902,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (tabId == _activeTabId.value) showBar()
     }
 
+    override fun onPageCommitted(tabId: Long, view: WebView, url: String) = thirdPartyCookies.onCommit(tabId, view, url)
+
     override fun onPageFinished(tabId: Long, url: String) {
+        thirdPartyCookies.onLoadEnded(tabId, url)
         pool.markStateDirty(tabId)
         update(tabId) { it.copy(url = url, progress = 100) }
         identity.onPageFinished(tabId, url)
@@ -2341,7 +2365,9 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         val fingerprintActive: Boolean = false,
         /** The site is on the list the fingerprint noise leaves alone. */
         val fingerprintExcepted: Boolean = false,
-        /** A private tab: a session-only ad blocking or fingerprint switch is set for this site (cleared by "Reset all"). */
+        /** Pages of this site may use cookies of other sites. */
+        val thirdPartyCookies: Boolean = false,
+        /** A private tab: a session-only ad blocking, fingerprint or cookie switch is set for this site (cleared by "Reset all"). */
         val privateSwitches: Boolean = false,
         /** The page theme chosen for this site; null = the global setting. */
         val pageTheme: SiteTheme? = null,
@@ -2373,6 +2399,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             fingerprintAvailable = fingerprint.enabled,
             fingerprintActive = fingerprint.isActiveFor(url, tab.isPrivate),
             fingerprintExcepted = SiteKey.ofUrl(url)?.let { it in settingsFile.value.fingerprintExceptions } == true,
+            thirdPartyCookies = thirdPartyCookies.allowedFor(url, tab.isPrivate),
             privateSwitches = tab.isPrivate && adBlocker.privateOverrides.hasAnyFor(url, SiteKey.ofUrl(url)),
             pageTheme = siteThemes.lookup(HostUtils.hostOfUrl(url), forPrivate = tab.isPrivate),
             desktopByDefault = SiteDesktop.key(url)?.let { it in settingsFile.value.desktopSites } == true,
@@ -2391,11 +2418,11 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
 
     /**
      * "Reset all for this site": ad blocking on again, permissions forgotten, default zoom, page theme and desktop mode,
-     * fingerprint protection as everywhere, and the [removed] elements back. Data the site stored and links between
+     * fingerprint protection and other sites' cookies as everywhere, and the [removed] elements back. Data the site stored and links between
      * sites' identities are not touched. The page reloads once, after the ad blocker has the restored elements.
      *
      * A private tab resets only what the private session keeps itself (its permissions, zoom, page theme, the tab's
-     * desktop mode and the session-only ad blocking / fingerprint switches): saved exceptions and removed elements are
+     * desktop mode and the session-only ad blocking / fingerprint / cookie switches): saved exceptions and removed elements are
      * saved settings, which it leaves alone.
      */
     fun resetSite(tabId: Long, removed: List<com.voluene.monobrowser.elementpicker.RemovedElement>) {
@@ -2415,8 +2442,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         SiteKey.ofUrl(url)?.let { site ->
             if (tab.isPrivate) {
                 adBlocker.privateOverrides.clearFingerprint(site)
+                adBlocker.privateOverrides.clearCookies(site)
                 fingerprint.reapplyAll()
-            } else if (site in settingsFile.value.fingerprintExceptions) updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site) }
+                thirdPartyCookies.reapplyAll()
+            } else if (site in settingsFile.value.fingerprintExceptions || site in settingsFile.value.thirdPartyCookieSites) {
+                updateSettings { it.copy(fingerprintExceptions = it.fingerprintExceptions - site, thirdPartyCookieSites = it.thirdPartyCookieSites - site) }
+            }
         }
         SiteDesktop.key(url)?.let { site ->
             if (!tab.isPrivate && site in settingsFile.value.desktopSites) updateSettings { it.copy(desktopSites = it.desktopSites - site) }
@@ -2475,6 +2506,33 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
             s.copy(fingerprintExceptions = if (active) s.fingerprintExceptions - site else (s.fingerprintExceptions + site).distinct())
         }
         reload(tabId)
+    }
+
+    /** Cookies of other sites embedded in the pages of the tab's site: allowed or refused; the page reloads to apply it. */
+    fun setThirdPartyCookiesForSite(tabId: Long, allowed: Boolean) {
+        val tab = tab(tabId) ?: return
+        val site = SiteKey.ofUrl(errorUrls[tabId] ?: tab.url) ?: return
+        if (tab.isPrivate) {
+            adBlocker.privateOverrides.setCookies(site, allowed)
+            thirdPartyCookies.reapplyAll()
+        } else {
+            updateSettings { s ->
+                s.copy(thirdPartyCookieSites = if (allowed) (s.thirdPartyCookieSites + site).distinct() else s.thirdPartyCookieSites - site)
+            }
+        }
+        reload(tabId)
+    }
+
+    /** "Add to home screen": the launcher asks before it puts the icon there. */
+    fun addToHomeScreen(url: String, label: String) {
+        val app = getApplication<Application>()
+        if (!HomeShortcut.supported(app)) return toast(R.string.home_shortcut_unsupported)
+        viewModelScope.launch {
+            val icon = withContext(Dispatchers.IO) {
+                com.voluene.monobrowser.data.TopSites.hostKey(url)?.let(favicons::load)?.asAndroidBitmap()
+            }
+            if (!HomeShortcut.request(app, url, label, icon)) toast(R.string.home_shortcut_unsupported)
+        }
     }
 
     // --- Reader view, read aloud, notes (see ReadingController) ---

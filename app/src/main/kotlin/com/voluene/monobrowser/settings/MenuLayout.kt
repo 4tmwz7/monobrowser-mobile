@@ -50,7 +50,9 @@ enum class MenuId {
     /** Keeps the page for offline use: a web archive on its reading list entry. */
     SAVE_OFFLINE,
     /** Hides the address bar for a while (it covers something on the page); a handle at the edge brings it back. */
-    HIDE_BAR;
+    HIDE_BAR,
+    /** An icon of the page on the phone's home screen. */
+    ADD_TO_HOME;
 
     /** Settings cannot be hidden (it is the way back to this configuration). */
     val mandatory: Boolean get() = this == SETTINGS
@@ -71,7 +73,7 @@ object MenuLayout {
     val DEFAULT_ORDER: List<MenuId> = listOf(
         MenuId.BOOKMARKS, MenuId.HISTORY, MenuId.DOWNLOADS, MenuId.SETTINGS,
         MenuId.BOOKMARK_TOGGLE, MenuId.FIND, MenuId.PICTURE_IN_PICTURE, MenuId.HIDE_BAR, MenuId.SHARE,
-        MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER, MenuId.SAVE_OFFLINE,
+        MenuId.NEW_TAB, MenuId.NEW_PRIVATE_TAB, MenuId.REOPEN_CLOSED, MenuId.READER, MenuId.SAVE_OFFLINE, MenuId.ADD_TO_HOME,
         MenuId.READ_ALOUD, MenuId.AI_SUMMARIZE, MenuId.PAGE_THEME, MenuId.DESKTOP_SITE,
         MenuId.NOTES, MenuId.NOTE_ADD, MenuId.HIGHLIGHTS, MenuId.DEVICES,
         MenuId.SPLIT_VIEW, MenuId.SWAP_PANES, MenuId.REMOVE_ELEMENT, MenuId.EXIT,

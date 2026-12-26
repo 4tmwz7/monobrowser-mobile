@@ -19,7 +19,11 @@ data class UserscriptMeta(
     val excludeMatches: List<String> = emptyList(),
     val runAt: RunAt = RunAt.DOCUMENT_IDLE,
     val noFrames: Boolean = false,
-    /** `@grant` values other than `none` / `GM_addStyle` / `GM_info`: these APIs do not exist here (shown as a note). */
+    /** Every `@grant` value: a script gets only the functions it names. */
+    val grants: List<String> = emptyList(),
+    /** `@connect`: hosts its requests may go to (see [GmConnect]). */
+    val connects: List<String> = emptyList(),
+    /** `@grant` values without a function here ([GmApi.SUPPORTED_GRANTS]) and `@require`, which is not loaded (shown as a note). */
     val unsupportedGrants: List<String> = emptyList(),
 )
 
@@ -30,13 +34,12 @@ data class Userscript(
     val meta: UserscriptMeta,
     val enabled: Boolean = true,
     val addedAt: Long = 0,
+    /** Hosts the user let the script's requests go to although no `@connect` names them. */
+    val allowedHosts: List<String> = emptyList(),
 )
 
 /** Parses the metadata block. Pure. */
 object UserscriptParser {
-    /** GM APIs the browser provides a shim for. */
-    val SUPPORTED_GRANTS = setOf("none", "GM_addStyle", "GM.addStyle", "GM_info", "GM.info", "unsafeWindow")
-
     /** Largest script accepted (a userscript is text; anything bigger is not one). */
     const val MAX_SOURCE_CHARS = 2_000_000
 
@@ -56,6 +59,8 @@ object UserscriptParser {
         val excludes = mutableListOf<String>()
         val excludeMatches = mutableListOf<String>()
         val grants = mutableListOf<String>()
+        val connects = mutableListOf<String>()
+        var requires = false
         var runAt = RunAt.DOCUMENT_IDLE
         var noFrames = false
         source.substring(start, end).lineSequence().forEach { raw ->
@@ -73,6 +78,8 @@ object UserscriptParser {
                 "exclude" -> if (value.isNotEmpty()) excludes += value
                 "exclude-match" -> if (value.isNotEmpty()) excludeMatches += value
                 "grant" -> if (value.isNotEmpty()) grants += value
+                "connect" -> if (value.isNotEmpty()) connects += value
+                "require" -> requires = true
                 "noframes" -> noFrames = true
                 "run-at" -> runAt = when (value) {
                     "document-start", "document-body" -> RunAt.DOCUMENT_START
@@ -86,7 +93,8 @@ object UserscriptParser {
             name = name.take(200), namespace = namespace.take(200), version = version.take(50), description = description.take(500),
             matches = matches, includes = includes, excludes = excludes, excludeMatches = excludeMatches,
             runAt = runAt, noFrames = noFrames,
-            unsupportedGrants = grants.filter { it !in SUPPORTED_GRANTS }.distinct(),
+            grants = grants.distinct(), connects = connects.distinct(),
+            unsupportedGrants = grants.filter { it !in GmApi.SUPPORTED_GRANTS }.distinct() + listOfNotNull("@require".takeIf { requires }),
         )
     }
 }

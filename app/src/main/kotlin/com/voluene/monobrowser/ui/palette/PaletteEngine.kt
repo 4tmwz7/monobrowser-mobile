@@ -24,6 +24,8 @@ enum class PaletteActionId {
     DEVICES_SEND, DEVICES_CONTINUE, DEVICES_SHARE, DEVICES_PAIR, DEVICES_STOP, DEVICES_SETTINGS,
     /** Hides the address bar for a while / brings it back. */
     HIDE_BAR, SHOW_BAR,
+    /** An icon of the page on the home screen. */
+    ADD_TO_HOME,
 }
 
 /** A command; [keywords] are extra search words (both languages, no diacritics needed), never shown. */
@@ -79,9 +81,9 @@ object PaletteEngine {
     const val MAX_HISTORY = 5
     const val MAX_ACTIONS = 8
     const val MAX_SUGGESTIONS = 4
-    /** Empty field: recent history pages shown, and how many bookmarks (all of them, folders included, up to this). */
-    const val MAX_RECENT = 30
-    const val MAX_ALL_BOOKMARKS = 500
+    /** Empty field: only a few newest bookmarks and recent pages, so the list fits above the keyboard; typing finds the rest. */
+    const val MAX_RECENT = 3
+    const val MAX_RECENT_BOOKMARKS = 4
 
     private val MARKS = Regex("\\p{M}+")
 
@@ -276,6 +278,10 @@ object PaletteEngine {
             UrlUtils.recoverEmbeddedUrl(trimmed) != null || UrlUtils.isInternalSchemeInput(trimmed))
     }
 
+    /** The same page under another address (one search with different tracking parameters): same site and title. */
+    private fun pageKey(link: PaletteLink): String =
+        if (link.title.isBlank()) link.url else "${hostFirst(link.url).substringBefore('/').substringBefore('?').lowercase()} ${link.title}"
+
     /**
      * @param history already-queried history matches for [query] (database order is kept).
      * Bookmarks/history rows whose URL is already offered earlier (open tab / bookmark) are dropped.
@@ -313,14 +319,16 @@ object PaletteEngine {
         tabHits.forEach { out.add(PaletteResult.OpenTab(it)) }
         val seen = tabHits.map { it.url }.toMutableSet()
 
-        // Empty field: every bookmark (top level and in folders), newest first; otherwise the best matches.
-        val bookmarkLimit = if (words.isEmpty()) MAX_ALL_BOOKMARKS else MAX_BOOKMARKS
+        // Empty field: the newest bookmarks (top level and in folders); otherwise the best matches.
+        val bookmarkLimit = if (words.isEmpty()) MAX_RECENT_BOOKMARKS else MAX_BOOKMARKS
         val bookmarkHits = filterLinks(bookmarks, words, { it.title }, { it.url }, bookmarkLimit + seen.size)
             .filter { seen.add(it.url) }.take(bookmarkLimit)
         bookmarkHits.forEach { out.add(PaletteResult.Bookmark(it)) }
 
         // With a query: matches; without one, the caller passes the most recent pages ("pick up where you left off").
-        history.filter { seen.add(it.url) }.take(if (words.isEmpty()) MAX_RECENT else MAX_HISTORY).forEach { out.add(PaletteResult.History(it)) }
+        val pages = history.filter { seen.add(it.url) }
+        val historyHits = if (words.isEmpty()) pages.distinctBy(::pageKey).take(MAX_RECENT) else pages.take(MAX_HISTORY)
+        historyHits.forEach { out.add(PaletteResult.History(it)) }
         filterActions(actions, query).forEach { out.add(PaletteResult.Run(it)) }
         return out
     }

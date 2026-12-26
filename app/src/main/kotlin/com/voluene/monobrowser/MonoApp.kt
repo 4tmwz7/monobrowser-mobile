@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import android.webkit.CookieManager
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
+import com.voluene.monobrowser.browser.WebViewSupport
 import com.voluene.monobrowser.download.DownloadProgressService
 import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.util.CrashRecorder
@@ -20,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
@@ -62,6 +67,32 @@ class MonoApp : Application() {
      * they outlive the browser screen. Nothing listens on the network until the user turns the feature on.
      */
     val handoff: com.voluene.monobrowser.handoff.HandoffService by lazy { com.voluene.monobrowser.handoff.HandoffService(this) }
+
+    /**
+     * Downloads the app does itself (they can be paused); null before Android 10, where the system's DownloadManager does
+     * them all. Process-wide: a download goes on without the browser screen.
+     */
+    val downloadEngine: com.voluene.monobrowser.download.DownloadEngine? by lazy {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) null
+        else com.voluene.monobrowser.download.DownloadEngine(
+            java.io.File(filesDir, "downloads-own.json"), com.voluene.monobrowser.download.MediaStoreFiles(this),
+            CoroutineScope(SupervisorJob() + Dispatchers.IO), online = { com.voluene.monobrowser.util.Network.isOnline(this) },
+            onChanged = { com.voluene.monobrowser.widget.WidgetUpdates.refresh(this, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) },
+            profileCookies = ::profileCookies,
+            transferLock = com.voluene.monobrowser.download.DeviceTransferLock(this),
+        ).also { engine -> MainScope().launch { engine.finished.collect { com.voluene.monobrowser.download.DownloadResult.notify(this@MonoApp, it) } } }
+    }
+
+    /** The cookies of a WebView profile (a download that goes on without its tab); null when the profile is gone. */
+    private suspend fun profileCookies(profile: String): ((String) -> String?)? {
+        val jar = withContext(Dispatchers.Main) {
+            runCatching {
+                if (WebViewSupport.has(WebViewFeature.MULTI_PROFILE)) ProfileStore.getInstance().getProfile(profile)?.cookieManager
+                else CookieManager.getInstance().takeIf { profile == com.voluene.monobrowser.download.DownloadEngine.DEFAULT_PROFILE }
+            }.getOrNull()
+        } ?: return null
+        return { url -> jar.getCookie(url) }
+    }
 
     /** Media playing in pages, for WebMediaService. */
     val webMedia: com.voluene.monobrowser.media.WebMediaHub by lazy { com.voluene.monobrowser.media.WebMediaHub(this) }
@@ -137,11 +168,12 @@ class MonoApp : Application() {
     @Volatile var exitCleaner: (() -> Boolean)? = null
 
     override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(LocaleHelper.wrap(base)) // Android < 13: per-app language
+        super.attachBaseContext(if (com.voluene.monobrowser.pdf.PdfService.isIsolated()) base else LocaleHelper.wrap(base)) // Android < 13: per-app language
     }
 
     override fun onCreate() {
         super.onCreate()
+        if (com.voluene.monobrowser.pdf.PdfService.isIsolated()) return // draws PDFs, has no access to the app's files
         CrashRecorder.install(this) // local file only, see Settings -> About
         preloadStartupFiles()
         handoff.start() // brings the feature back only when the user left it on
@@ -238,7 +270,7 @@ class MonoApp : Application() {
                 true
             } == true
             if (BuildConfig.DEBUG) android.util.Log.d("MonoExit", "drain done=$drained live=$liveActivities downloads=${DownloadProgressService.running}")
-            if (!drained || liveActivities > 0 || DownloadProgressService.running) {
+            if (!drained || liveActivities > 0 || DownloadProgressService.running || downloadEngine?.busy == true) {
                 // The process stays: trims are passed on again (they were held back only because it was ending).
                 exiting = false
                 return@launch

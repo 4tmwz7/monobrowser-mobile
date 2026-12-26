@@ -24,7 +24,7 @@ class OpenDownloadActivity : Activity() {
         val id = intent.getLongExtra(EXTRA_ID, -1L)
         val opened = runCatching {
             val downloads = DownloadRepository(this)
-            val open = downloads.item(id)?.takeIf { it.status == DownloadStatus.DONE }?.let { downloads.openIntent(id) }
+            val open = downloads.item(id)?.takeIf { it.status == DownloadStatus.DONE }?.let { downloads.viewIntent(id) }
             if (open != null) startActivity(open)
             open != null
         }.getOrDefault(false)
