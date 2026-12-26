@@ -14,6 +14,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.download.BlobDownload
+import com.voluene.monobrowser.download.DownloadEngine
+import com.voluene.monobrowser.download.DownloadHints
+import com.voluene.monobrowser.download.DownloadNameScript
+import com.voluene.monobrowser.download.DownloadNames
 import com.voluene.monobrowser.download.DownloadRepository
 import com.voluene.monobrowser.pdf.PdfLayout
 import com.voluene.monobrowser.util.UrlUtils
@@ -50,7 +54,10 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
                     if (!open(item.id)) core.toast(R.string.download_failed)
                 }
             }
-            com.voluene.monobrowser.download.DownloadStatus.FAILED -> core.showMessage(core.str(R.string.download_failed))
+            com.voluene.monobrowser.download.DownloadStatus.FAILED -> {
+                if (item.isOwn) downloads.sourceUrl(item.id)?.let(pdfTaps::remove)
+                core.showMessage(core.str(R.string.download_failed))
+            }
             else -> Unit
         }
     }
@@ -63,6 +70,15 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     /** PDF links tapped a moment ago: they open by themselves once they are here. */
     private class PdfTap(val tabId: Long, val at: Long)
     private val pdfTaps = HashMap<String, PdfTap>()
+
+    private fun addPdfTap(url: String, tabId: Long) {
+        val tap = PdfTap(tabId, android.os.SystemClock.elapsedRealtime())
+        pdfTaps[url] = tap
+        core.scope.launch {
+            kotlinx.coroutines.delay(PDF_TAP_MS)
+            if (pdfTaps[url] === tap) pdfTaps.remove(url)
+        }
+    }
 
     /** True when the PDF from [url] should open now: tapped shortly ago and that page is still in front. */
     private fun takePdfTap(url: String?): Boolean {
@@ -84,6 +100,21 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
         }
     }
 
+    private val names = DownloadNames()
+
+    /** `download` attributes noted in each WebView. */
+    private val hints = java.util.WeakHashMap<WebView, DownloadHints>()
+
+    /** The download bridge of a new WebView and the script that reports link names through it. */
+    fun wire(tabId: Long, webView: WebView) {
+        val bridge = BlobBridge(tabId)
+        webView.addJavascriptInterface(bridge, BlobDownload.BRIDGE)
+        hints[webView] = bridge.hints
+        if (WebViewSupport.has(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(webView, DownloadNameScript.script, setOf("*")) }
+        }
+    }
+
     fun close() {
         runCatching { core.app.unregisterReceiver(receiver) }
     }
@@ -91,39 +122,53 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     fun startDownload(tabId: Long, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         // Asked now: the tab may be closed by the time the permission prompts below are answered.
         val private = core.tab(tabId)?.isPrivate != false
+        val webView = core.webViews[tabId]
+        val hint = webView?.let { hints[it] }?.take(url)
+        val dataName = BlobDownload.fileNameFromDisposition(contentDisposition) ?: hint
         when {
             url.startsWith("data:", ignoreCase = true) -> withStoragePermission {
                 core.scope.launch {
-                    val name = withContext(Dispatchers.IO) { downloads.saveDataUrl(url) }
+                    val name = withContext(Dispatchers.IO) { downloads.saveDataUrl(url, dataName) }
                     if (name != null) core.toast(R.string.download_saved, name) else core.toast(R.string.download_failed)
                 }
             }
-            url.startsWith("blob:", ignoreCase = true) -> startBlobDownload(tabId, url, contentDisposition)
-            UrlUtils.isHttpUrl(url) -> withStoragePermission { withNotificationPermission {
-                // The WebView is asked here, the rest (the system's download provider, our list of ids) is disk work.
-                val referer = core.webViews[tabId]?.url
+            url.startsWith("blob:", ignoreCase = true) -> startBlobDownload(tabId, url, dataName)
+            UrlUtils.isHttpUrl(url) -> {
+                val referer = webView?.url
                 val jar = cookieJar(tabId)
-                val cookies = jar.getCookie(url)
-                // A file the server wants saved ("attachment") is only downloaded.
-                if (PdfLayout.isPdf(android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType), mimeType) &&
-                    contentDisposition?.trim()?.startsWith("attachment", ignoreCase = true) != true
-                ) pdfTaps[url] = PdfTap(tabId, android.os.SystemClock.elapsedRealtime())
-                core.scope.launch {
-                    val started = withContext(Dispatchers.IO) {
-                        runCatching { downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private) { jar.getCookie(it) } }
+                val profile = if (private) null else profileName(webView)
+                val own = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q // the engine's, else the system's DownloadManager
+                withStoragePermission { withNotificationPermission {
+                    // The WebView is asked here, the rest (the system's download provider, our list of ids) is disk work.
+                    val cookies = jar.getCookie(url)
+                    // A file the server ("attachment") or the link (`download`) wants saved is only downloaded. Only our own downloads open by themselves.
+                    if (own && hint == null &&
+                        PdfLayout.isPdf(names.resolve(url, contentDisposition, hint, mimeType).name, mimeType) &&
+                        contentDisposition?.trim()?.startsWith("attachment", ignoreCase = true) != true
+                    ) addPdfTap(url, tabId)
+                    core.scope.launch {
+                        val started = withContext(Dispatchers.IO) {
+                            runCatching {
+                                downloads.enqueue(url, userAgent, contentDisposition, mimeType, cookies, referer, private, hint, profile) { jar.getCookie(it) }
+                            }
+                        }
+                        started.onSuccess { (id, name) ->
+                            core.toast(R.string.download_started, name)
+                            com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = id < 0)
+                        }.onFailure {
+                            pdfTaps.remove(url)
+                            core.toast(R.string.download_failed)
+                        }
                     }
-                    started.onSuccess { (id, name) ->
-                        core.toast(R.string.download_started, name)
-                        com.voluene.monobrowser.download.DownloadProgressService.start(core.app, own = id < 0)
-                    }.onFailure {
-                        pdfTaps.remove(url)
-                        core.toast(R.string.download_failed)
-                    }
-                }
-            } }
+                } }
+            }
             else -> core.toast(R.string.download_failed)
         }
     }
+
+    private fun profileName(webView: WebView?): String =
+        webView?.takeIf { WebViewSupport.has(WebViewFeature.MULTI_PROFILE) }
+            ?.let { runCatching { WebViewCompat.getProfile(it).name }.getOrNull() } ?: DownloadEngine.DEFAULT_PROFILE
 
     /**
      * Android 13+: asks once for notifications, so the download progress (notification, Now Bar) can be shown;
@@ -144,10 +189,10 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     private val pendingBlobs = HashMap<String, PendingBlob>()
 
     /** Asks the page to read the blob and send it back through [BlobBridge]. */
-    private fun startBlobDownload(tabId: Long, url: String, contentDisposition: String?) {
+    private fun startBlobDownload(tabId: Long, url: String, name: String?) {
         val webView = core.webViews[tabId] ?: return core.toast(R.string.download_failed)
         val token = UUID.randomUUID().toString()
-        pendingBlobs[token] = PendingBlob(tabId, BlobDownload.fileNameFromDisposition(contentDisposition))
+        pendingBlobs[token] = PendingBlob(tabId, name)
         webView.evaluateJavascript(BlobDownload.script(url, token), null)
     }
 
@@ -169,11 +214,16 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
     }
 
     /**
-     * The `window` object a page hands the contents of `blob:` downloads to (see [BlobDownload.script]); one per WebView.
-     * Calls arrive on a WebView thread and are handed to the main thread.
+     * The `window` object a page hands the contents of `blob:` downloads to (see [BlobDownload.script]) and the names of
+     * clicked `download` links (see [DownloadNameScript]); one per WebView. Calls arrive on a WebView thread and are handed to the main thread.
      */
     inner class BlobBridge(private val tabId: Long) {
         private val main = Handler(Looper.getMainLooper())
+        val hints = DownloadHints()
+
+        /** Kept right away: the download it names starts after the click returns. */
+        @JavascriptInterface
+        fun name(url: String, name: String) = hints.put(url, name)
 
         @JavascriptInterface
         fun deliver(token: String, dataUrl: String, @Suppress("UNUSED_PARAMETER") mimeType: String) {
@@ -221,12 +271,9 @@ internal class DownloadController(private val core: TabCore, val downloads: Down
      */
     fun saveImage(tabId: Long, src: String) {
         if (!LinkActions.isSavableImage(src)) return core.toast(R.string.download_failed)
-        val webView = core.webViews[tabId]
-        val mime = if (UrlUtils.isHttpUrl(src)) {
-            android.webkit.MimeTypeMap.getFileExtensionFromUrl(src)?.lowercase()
-                ?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
-        } else null
-        startDownload(tabId, src, webView?.settings?.userAgentString, null, mime)
+        // Only that it is a picture is known; the server's answer names the type.
+        val mime = if (UrlUtils.isHttpUrl(src)) "image/*" else null
+        startDownload(tabId, src, core.webViews[tabId]?.settings?.userAgentString, null, mime)
     }
 
     private companion object {

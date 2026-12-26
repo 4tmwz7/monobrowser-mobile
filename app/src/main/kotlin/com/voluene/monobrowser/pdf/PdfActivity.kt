@@ -3,6 +3,7 @@ package com.voluene.monobrowser.pdf
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -12,6 +13,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.download.DownloadRepository
@@ -31,10 +33,17 @@ import java.io.File
  */
 class PdfActivity : ComponentActivity() {
     private lateinit var downloads: DownloadRepository
-    private val client by lazy { PdfClient(applicationContext, onLost = { state = PdfState.Broken }) }
+    private val client by lazy { PdfClient(applicationContext, onLost = ::onLost) }
     private var state by mutableStateOf<PdfState>(PdfState.Loading)
     private var title by mutableStateOf("")
     private var opening: Job? = null
+    private val recovery = PdfRecovery(SystemClock::elapsedRealtime)
+
+    /** The password of the last try, kept in memory to open the document again. */
+    private var password: String? = null
+
+    /** The drawing process died while the screen was away: opened again when it is back. */
+    private var reopenOnStart = false
     private val id: Long get() = intent.getLongExtra(EXTRA_ID, 0L)
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(LocaleHelper.wrap(base))
@@ -58,6 +67,7 @@ class PdfActivity : ComponentActivity() {
             ) {
                 PdfScreen(
                     title, state, onPassword = ::open, onShare = ::share, onOpenElsewhere = ::openElsewhere, onClose = ::finish,
+                    onRetry = { recovery.reset(); open(password) },
                 )
             }
         }
@@ -65,16 +75,37 @@ class PdfActivity : ComponentActivity() {
     }
 
     private fun open(password: String?) {
+        this.password = password
+        reopenOnStart = false
         opening?.cancel()
+        recovery.opened()
         opening = lifecycleScope.launch {
-            state = PdfState.Loading
+            // A document on screen stays while it is opened again, so the view keeps its place.
+            if (state !is PdfState.Ready) state = PdfState.Loading
             val result = client.open(password) { downloads.finishedFile(id)?.first?.let { contentResolver.openFileDescriptor(it, "r") } }
             state = when (result) {
-                is PdfOpen.Ready -> PdfState.Ready(result.pages)
+                is PdfOpen.Ready -> PdfState.Ready(result.pages).also { recovery.opened() }
                 PdfOpen.Locked -> PdfState.Locked(wrong = password != null)
                 PdfOpen.Broken -> PdfState.Broken
+                PdfOpen.Lost -> return@launch // [onLost] has decided what happens
             }
         }
+    }
+
+    private fun onLost() {
+        // The password dialog and the error stay as they are.
+        if (state !is PdfState.Ready && state !is PdfState.Loading) return
+        opening?.cancel()
+        when {
+            !recovery.lost() -> state = PdfState.Broken
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> open(password)
+            else -> reopenOnStart = true
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (reopenOnStart) open(password)
     }
 
     private fun share() = send(R.string.download_open_failed) { downloads.shareIntent(id, getString(R.string.download_share)) }

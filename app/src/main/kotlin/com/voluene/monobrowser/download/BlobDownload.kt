@@ -48,17 +48,29 @@ object BlobDownload {
         }
         val plain = Regex("""filename\s*=\s*("([^"]*)"|[^;]+)""", RegexOption.IGNORE_CASE).find(contentDisposition) ?: return null
         val value = plain.groupValues[2].ifEmpty { plain.groupValues[1] }.trim()
-        return sanitize(value)
+        return sanitize(percentDecode(value))
+    }
+
+    /** Many servers percent-encode a plain `filename` too; a `%` that is not part of such a sequence stays. */
+    private fun percentDecode(value: String): String {
+        if ('%' !in value || Regex("""%(?![0-9a-fA-F]{2})""").containsMatchIn(value)) return value
+        val decoded = runCatching { URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return value
+        return if ('\uFFFD' in decoded) value else decoded // not UTF-8
     }
 
     /** Drops directories and characters that are not allowed in file names; null when nothing usable is left. */
     fun sanitize(name: String?): String? {
         val base = name?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
-        val clean = base.replace(Regex("""[\u0000-\u001f<>:"|?*]"""), "_").trim('.', ' ').take(120)
-        return clean.takeIf { it.isNotEmpty() }
+        val clean = base.replace(Regex("""[\u0000-\u001f<>:"|?*]"""), "_").trim('.', ' ')
+        return shorten(clean).takeIf { it.isNotEmpty() }
     }
 
-    /** [name] with an extension for [extension] when it has none. */
-    fun withExtension(name: String, extension: String?): String =
-        if (extension.isNullOrBlank() || name.substringAfterLast('/').contains('.')) name else "$name.$extension"
+    /** At most [MAX_NAME] characters, the extension kept. */
+    private fun shorten(name: String): String {
+        if (name.length <= MAX_NAME) return name
+        val extension = name.substringAfterLast('.', "").takeIf { it.length in 1..16 }?.let { ".$it" }.orEmpty()
+        return name.take(MAX_NAME - extension.length) + extension
+    }
+
+    private const val MAX_NAME = 120
 }

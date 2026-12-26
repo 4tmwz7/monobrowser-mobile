@@ -23,10 +23,17 @@ class BlobDownloadTest {
         assertNull(BlobDownload.sanitize(""))
     }
 
-    @Test fun extensions() {
-        assertEquals("file.csv", BlobDownload.withExtension("file", "csv"))
-        assertEquals("file.txt", BlobDownload.withExtension("file.txt", "csv"))
-        assertEquals("file", BlobDownload.withExtension("file", null))
+    @Test fun aPlainNameIsDecodedWhenItIsEncoded() {
+        assertEquals("zł 1+.pdf", BlobDownload.fileNameFromDisposition("attachment; filename=\"z%C5%82%201+.pdf\""))
+        // A percent sign that is only a percent sign, and bytes that are not UTF-8, stay.
+        assertEquals("100%.txt", BlobDownload.fileNameFromDisposition("attachment; filename=100%.txt"))
+        assertEquals("a%FF.txt", BlobDownload.fileNameFromDisposition("attachment; filename=a%FF.txt"))
+    }
+
+    @Test fun aLongNameKeepsItsExtension() {
+        val name = BlobDownload.sanitize("a".repeat(300) + ".pdf")!!
+        assertEquals(120, name.length)
+        assertTrue(name.endsWith("a.pdf"))
     }
 
     @Test fun scriptQuotesItsInputs() {

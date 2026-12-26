@@ -15,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.Base64
 
@@ -48,6 +49,92 @@ class GmConnectTest {
         assertTrue(GmConnect.permits("localhost", "x.test", listOf("localhost")))
         // An address is not a "subdomain" of a shorter one.
         assertFalse(GmConnect.permits("1.10.0.0.1", "x.test", listOf("10.0.0.1")))
+    }
+}
+
+class GmAddressTest {
+    private fun local(host: String) = assertTrue(host, GmConnect.isLocal(host))
+    private fun public(host: String) = assertFalse(host, GmConnect.isLocal(host))
+
+    @Test fun ipv6IsReadAsNumbers() {
+        for (host in listOf(
+            "[::1]", "[::]", "[0:0:0:0:0:0:0:1]", "[0000:0000::0001]", "[0:0:0:0:0:0:0:0]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]",
+            "[0:0:0:0:0:ffff:192.168.0.1]", "[::127.0.0.1]", "[::a00:1]", "[64:ff9b::192.168.1.1]", "[64:ff9b::7f00:1]", "[64:ff9b:1::1]",
+            "[fc00::1]", "[fdff::1]", "[fe80::1]", "[febf::1]", "[fec0::1]", "[ff02::1]", "[fe80::1%25wlan0]", "[2001:db8::1%1]",
+            "[1:2:3]", "[::g]", "[1::2::3]", "[]",
+        )) local(host)
+        for (host in listOf("[2001:4860:4860::8888]", "[::ffff:8.8.8.8]", "[64:ff9b::808:808]", "[fbff::1]", "[2001:db8:0:0:0:0:0:1]")) public(host)
+    }
+
+    @Test fun unusualIpv4CountsAsLocal() {
+        for (host in listOf(
+            "127.1", "10.0.1", "0177.0.0.1", "0x7f.0.0.1", "0x7f000001", "2130706433", "017700000001", "127.0.0.01", "192.168.001.1",
+            "8.8.8.256", "1.2.3.4.5", "224.0.0.1", "255.255.255.255", "example.0x1",
+            // Full-width digits are mapped to ASCII by the connection; escapes too.
+            "\uff11\uff12\uff17.0.0.1", "%31%32%37.0.0.1",
+        )) local(host)
+        for (host in listOf("8.8.8.8", "172.32.0.1", "100.128.0.1", "example.com", "1.2.3.4.nip.io", "my_host.example.com", "za\u017c\u00f3\u0142\u0107.pl")) public(host)
+    }
+
+    @Test fun onlyAStarHostIsLookedUp() {
+        val connects = listOf("*", "api.test")
+        assertEquals(GmConnect.Access.NAMED, GmConnect.access("api.test", "x.test", connects))
+        assertEquals(GmConnect.Access.NAMED, GmConnect.access("x.test", "x.test", connects))
+        assertEquals(GmConnect.Access.NAMED, GmConnect.access("other.test", "x.test", connects, allowed = listOf("other.test")))
+        assertEquals(GmConnect.Access.ANY, GmConnect.access("other.test", "x.test", connects))
+        assertEquals(GmConnect.Access.NONE, GmConnect.access("10.0.0.1", "x.test", connects))
+    }
+}
+
+class GmConsentTest {
+    @Test fun privateAnswersGoWithThePrivateSession() {
+        val consent = GmConsent()
+        val session = consent.session
+        assertTrue(consent.ask("a", "h.test", isPrivate = true))
+        assertFalse(consent.ask("a", "h.test", isPrivate = true))
+        // Asked apart from normal tabs.
+        assertTrue(consent.ask("a", "h.test", isPrivate = false))
+        consent.allowPrivate("a", "h.test", session)
+        consent.allowPrivate("ab", "other.test", session)
+        assertEquals(listOf("h.test"), consent.privateHosts("a"))
+        consent.clearPrivate()
+        assertEquals(emptyList<String>(), consent.privateHosts("a"))
+        // A question or a refusal left over from the ended session does nothing.
+        consent.allowPrivate("a", "h.test", session)
+        assertEquals(emptyList<String>(), consent.privateHosts("a"))
+        assertFalse(consent.ask("a", "h.test", isPrivate = true, session = session))
+        assertTrue(consent.ask("a", "h.test", isPrivate = true))
+        assertFalse(consent.ask("a", "h.test", isPrivate = false))
+    }
+}
+
+class GmShimTest {
+    private val shim = GmShim.script("{}", "tok", values = true, requests = true)
+
+    @Test fun theReplyIsReadFromTheEventsOwnData() {
+        // WebView's message event is a plain object: the `MessageEvent` getter throws on it, it is only the fallback.
+        assertTrue(shim.contains("__has(e,'data')?e.data:data(e)"))
+    }
+
+    @Test fun everyOptionIsReadOnceAndNeverFromObjectPrototype() {
+        val listed = Regex("var OPTIONS=\\[([^\\]]*)]").find(shim)!!.groupValues[1].split(',').map { it.trim('\'') }.toSet()
+        val used = Regex("\\b[od]\\.([a-zA-Z]+)\\b").findAll(shim.substringAfter("var request=").substringBefore("__api.GM_xmlhttpRequest=")).map { it.groupValues[1] }.toSet()
+        assertEquals(emptySet<String>(), used - listed)
+        assertTrue(shim.contains("o[OPTIONS[i]]=__pick(d,OPTIONS[i])"))
+        assertTrue(shim.contains("p!==__OP&&p!==__AP"))
+        assertFalse(shim.contains("for(var k in "))
+    }
+
+    @Test fun nothingLaterGoesThroughAPrototype() {
+        val calls = shim.substringAfter("var request=")
+        for (name in listOf("JSON.", ".subarray(", ".toLowerCase(", ".test(", ".exec(", "String(", "Number(", "Math.", "new Response", ".arrayBuffer(")) {
+            assertFalse(name, calls.contains(name))
+        }
+    }
+
+    @Test fun withoutATokenThereIsNoAppSide() {
+        val bare = GmShim.script("{}", null, values = true, requests = true)
+        assertFalse(bare.contains(GmApi.NET) || bare.contains(GmApi.VALUES) || bare.contains("__t='"))
     }
 }
 
@@ -107,6 +194,18 @@ class UserscriptValuesTest {
         assertNull(values.get("a", "p", true))
     }
 
+    @Test fun deletingAPrivateKeyLeavesNoTrace() {
+        val values = UserscriptValues(folder.root, io)
+        values.set("a", "p", "3", true)
+        values.delete("a", "p", true)
+        values.delete("a", "never", true)
+        // Saved later by a normal tab: the private tab reads it, no stale "deleted" mark hides it.
+        values.set("a", "p", "4", false)
+        values.set("a", "never", "5", false)
+        assertEquals("4", values.get("a", "p", true))
+        assertEquals("5", values.get("a", "never", true))
+    }
+
     @Test fun aScriptCannotFillThePhone() {
         val values = UserscriptValues(folder.root, io)
         assertFalse(values.set("a", "k", "x".repeat(UserscriptValues.MAX_CHARS.toInt() + 1), false))
@@ -152,7 +251,13 @@ class GmHttpTest {
 
     @After fun stop() = server.stop(0)
 
-    private fun run(request: GmRequest, permitted: (String) -> Boolean = { true }) = GmHttp(request, "UA", cookies, permitted).run()
+    private val refused = ArrayList<String>()
+
+    private fun run(
+        request: GmRequest,
+        resolve: (String) -> List<InetAddress> = { error("a named host is not looked up") },
+        access: (String) -> GmConnect.Access = { GmConnect.Access.NAMED },
+    ) = GmHttp(request, "UA", cookies, access, onRefused = { refused += it }, resolve = resolve).run()
 
     @Test fun sendsMethodBodyHeadersAndCookies() {
         val r = run(GmRequest("send", "1", "$base/echo", "POST", mapOf("X-A" to "1"), "hello"))
@@ -179,20 +284,65 @@ class GmHttpTest {
         val r = run(GmRequest("send", "1", "$base/hop", "POST", body = "x"))
         assertEquals("$base/echo", r.finalUrl)
         assertTrue(r.body.startsWith("GET||"))
-        val refused = run(GmRequest("send", "1", "$base/away")) { it == "127.0.0.1" }
-        assertEquals("error", refused.type)
-        assertTrue(refused.error.contains("localhost"))
+        val no = run(GmRequest("send", "1", "$base/away")) { if (it == "127.0.0.1") GmConnect.Access.NAMED else GmConnect.Access.NONE }
+        assertEquals("error", no.type)
+        assertTrue(no.error.contains("localhost"))
+        // The user can be asked about the host of the redirect.
+        assertEquals(listOf("localhost"), refused)
         // Allowed, but the other server does not get the password meant for the first.
         val away = run(GmRequest("send", "1", "$base/away", headers = mapOf("Authorization" to "Basic x", "X-A" to "1")))
         assertTrue(away.body.endsWith("|1|null"))
         assertEquals("error", run(GmRequest("send", "1", "$base/loop")).type)
     }
 
+    @Test fun aStarHostMustNotLeadHome() {
+        val public = InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        val home = InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 1))
+        val any: (String) -> GmConnect.Access = { GmConnect.Access.ANY }
+        val echo = GmRequest("send", "1", "$base/echo")
+        assertEquals("load", run(echo, resolve = { listOf(public) }, access = any).type)
+        val no = run(echo, resolve = { listOf(public, home) }, access = any)
+        assertEquals("error", no.type)
+        assertTrue(no.error.contains("local network"))
+        assertEquals("error", run(echo, resolve = { emptyList() }, access = any).type)
+        assertEquals("error", run(echo, resolve = { throw java.net.UnknownHostException(it) }, access = any).type)
+        // Asked again after a redirect.
+        val looked = ArrayList<String>()
+        val away = run(GmRequest("send", "1", "$base/away"), resolve = { looked += it; listOf(if (it == "localhost") home else public) }, access = any)
+        assertEquals("error", away.type)
+        assertEquals(listOf("127.0.0.1", "localhost"), looked)
+        // Not a question for the user: the name does not say it is at home.
+        assertEquals(emptyList<String>(), refused)
+    }
+
+    @Test fun anotherPortIsAnotherServer() {
+        val other = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        other.createContext("/echo") { x -> x.answer(200, "${x.requestHeaders.getFirst("Cookie")}|${x.requestHeaders.getFirst("Authorization")}".toByteArray()) }
+        other.start()
+        try {
+            server.createContext("/port") { x -> x.answer(302, ByteArray(0), "Location" to "http://127.0.0.1:${other.address.port}/echo") }
+            val r = run(GmRequest("send", "1", "$base/port", headers = mapOf("Authorization" to "Basic x", "Cookie" to "own=1"), anonymous = true))
+            assertEquals("null|null", r.body)
+        } finally {
+            other.stop(0)
+        }
+    }
+
+    @Test fun runningOutOfMemoryIsAnAnswer() {
+        val r = run(GmRequest("send", "1", "$base/echo")) { throw OutOfMemoryError() }
+        assertEquals("error", r.type)
+        assertEquals("out of memory", r.error)
+    }
+
     @Test fun refusesOtherAddressesAndMethods() {
         assertEquals("error", run(GmRequest("send", "1", "file:///etc/passwd")).type)
         assertEquals("error", run(GmRequest("send", "1", "content://x/y")).type)
+        assertEquals("error", run(GmRequest("send", "1", "ftp://example.test/x")) { GmConnect.Access.NONE }.type)
+        assertEquals(emptyList<String>(), refused)
         assertEquals("error", run(GmRequest("send", "1", "$base/echo", "CONNECT")).type)
-        assertEquals("error", run(GmRequest("send", "1", "$base/echo")) { false }.type)
+        refused.clear()
+        assertEquals("error", run(GmRequest("send", "1", "$base/echo")) { GmConnect.Access.NONE }.type)
+        assertEquals(listOf("127.0.0.1"), refused)
         assertEquals("timeout", run(GmRequest("send", "1", "$base/slow", timeout = 200)).type)
     }
 }

@@ -280,7 +280,7 @@ object PaletteEngine {
 
     /** The same page under another address (one search with different tracking parameters): same site and title. */
     private fun pageKey(link: PaletteLink): String =
-        if (link.title.isBlank()) link.url else "${hostFirst(link.url).substringBefore('/').substringBefore('?')} ${link.title}"
+        if (link.title.isBlank()) link.url else "${hostFirst(link.url).substringBefore('/').substringBefore('?').lowercase()} ${link.title}"
 
     /**
      * @param history already-queried history matches for [query] (database order is kept).

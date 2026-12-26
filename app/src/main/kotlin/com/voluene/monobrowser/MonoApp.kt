@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import android.webkit.CookieManager
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
+import com.voluene.monobrowser.browser.WebViewSupport
 import com.voluene.monobrowser.download.DownloadProgressService
 import com.voluene.monobrowser.update.UpdateManager
 import com.voluene.monobrowser.util.CrashRecorder
@@ -20,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
@@ -73,7 +78,20 @@ class MonoApp : Application() {
             java.io.File(filesDir, "downloads-own.json"), com.voluene.monobrowser.download.MediaStoreFiles(this),
             CoroutineScope(SupervisorJob() + Dispatchers.IO), online = { com.voluene.monobrowser.util.Network.isOnline(this) },
             onChanged = { com.voluene.monobrowser.widget.WidgetUpdates.refresh(this, com.voluene.monobrowser.widget.WidgetKind.DOWNLOADS) },
+            profileCookies = ::profileCookies,
+            transferLock = com.voluene.monobrowser.download.DeviceTransferLock(this),
         ).also { engine -> MainScope().launch { engine.finished.collect { com.voluene.monobrowser.download.DownloadResult.notify(this@MonoApp, it) } } }
+    }
+
+    /** The cookies of a WebView profile (a download that goes on without its tab); null when the profile is gone. */
+    private suspend fun profileCookies(profile: String): ((String) -> String?)? {
+        val jar = withContext(Dispatchers.Main) {
+            runCatching {
+                if (WebViewSupport.has(WebViewFeature.MULTI_PROFILE)) ProfileStore.getInstance().getProfile(profile)?.cookieManager
+                else CookieManager.getInstance().takeIf { profile == com.voluene.monobrowser.download.DownloadEngine.DEFAULT_PROFILE }
+            }.getOrNull()
+        } ?: return null
+        return { url -> jar.getCookie(url) }
     }
 
     /** Media playing in pages, for WebMediaService. */

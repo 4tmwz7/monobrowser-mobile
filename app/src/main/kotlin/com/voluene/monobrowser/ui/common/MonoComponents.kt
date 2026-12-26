@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -261,13 +263,16 @@ fun MonoTextField(
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        // A password is shown as dots and never goes into the keyboard's dictionary.
+        val secret = keyboardType == KeyboardType.Password || keyboardType == KeyboardType.NumberPassword
         BasicTextField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onBackground),
             cursorBrush = SolidColor(scheme.onBackground),
-            keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = if (secret) false else null, imeAction = imeAction, keyboardType = keyboardType),
             keyboardActions = KeyboardActions(onAny = { onDone() }),
             modifier = Modifier.fillMaxWidth().let { if (focusRequester != null) it.focusRequester(focusRequester) else it },
             decorationBox = { inner ->

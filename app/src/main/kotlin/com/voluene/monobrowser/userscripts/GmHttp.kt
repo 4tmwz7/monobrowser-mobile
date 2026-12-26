@@ -3,6 +3,7 @@ package com.voluene.monobrowser.userscripts
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Base64
@@ -15,15 +16,22 @@ interface GmCookies {
 
 /**
  * One `GM_xmlhttpRequest`: a plain HTTP request made by the app, so the page's same-origin rules do not apply to it. Only
- * http(s), only to hosts [permitted] says yes to - asked again for every redirect - and with a size limit. Blocking.
+ * http(s), only to hosts [access] lets through - asked again for every redirect - and with a size limit. A host that only
+ * `@connect *` covers is looked up first and refused when one of its addresses is local. Blocking.
  */
 class GmHttp(
     private val request: GmRequest,
     private val userAgent: String?,
     private val cookies: GmCookies?,
-    private val permitted: (host: String) -> Boolean,
+    private val access: (host: String) -> GmConnect.Access,
     private val onProgress: (GmReply) -> Unit = {},
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** No rule covers this host (of the request or of a redirect). */
+    private val onRefused: (host: String) -> Unit = {},
+    private val resolve: (host: String) -> List<InetAddress> = { host ->
+        // The connection looks up the ASCII form of an international name.
+        InetAddress.getAllByName(if (host.all { it.code < 128 }) host else java.net.IDN.toASCII(host)).toList()
+    },
 ) {
     @Volatile private var connection: HttpURLConnection? = null
     @Volatile var aborted = false
@@ -41,6 +49,8 @@ class GmHttp(
         GmReply(request.id, "timeout")
     } catch (e: Exception) {
         GmReply(request.id, "error", error = e.message ?: e.javaClass.simpleName)
+    } catch (_: OutOfMemoryError) {
+        GmReply(request.id, "error", error = "out of memory")
     }
 
     private fun perform(): GmReply {
@@ -52,7 +62,19 @@ class GmHttp(
         val deadline = if (request.timeout > 0) now() + request.timeout else Long.MAX_VALUE
         repeat(MAX_REDIRECTS + 1) {
             if (url.protocol != "http" && url.protocol != "https") return fail("address not allowed: $url")
-            if (!permitted(url.host)) return fail("not allowed to connect to ${url.host} (no @connect for it)")
+            when (access(url.host)) {
+                GmConnect.Access.NONE -> {
+                    onRefused(url.host)
+                    return fail("not allowed to connect to ${url.host} (no @connect for it)")
+                }
+                GmConnect.Access.ANY -> {
+                    val addresses = resolve(url.host)
+                    if (addresses.isEmpty() || addresses.any { GmConnect.isLocalAddress(it.address) }) {
+                        return fail("${url.host} leads to the local network: @connect has to name it")
+                    }
+                }
+                GmConnect.Access.NAMED -> {}
+            }
             val c = (url.openConnection() as HttpURLConnection).also { connection = it }
             if (aborted) return fail("aborted")
             try {
@@ -89,7 +111,8 @@ class GmHttp(
                         headers = headers.filterKeys { !it.startsWith("content-", ignoreCase = true) }
                     }
                     // What was meant for one server is not handed to another.
-                    if (!next.host.equals(url.host, ignoreCase = true) || next.protocol != url.protocol) {
+                    fun port(of: URL) = if (of.port != -1) of.port else of.defaultPort
+                    if (!next.host.equals(url.host, ignoreCase = true) || next.protocol != url.protocol || port(next) != port(url)) {
                         headers = headers.filterKeys { !it.equals("authorization", ignoreCase = true) && !it.equals("cookie", ignoreCase = true) }
                     }
                     url = next

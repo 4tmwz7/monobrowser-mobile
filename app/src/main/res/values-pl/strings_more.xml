@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="site_cookies">Ciasteczka innych stron</string>
-    <string name="site_cookies_hint">Wyłączone: blokowane. Włącz, gdy na tej witrynie nie działa logowanie, czat albo odtwarzacz. Strona wczyta się ponownie.</string>
+    <string name="site_cookies_hint">Domyślnie blokowane. Włącz, gdy na tej witrynie nie działa logowanie, czat albo odtwarzacz. Strona wczyta się ponownie.</string>
     <string name="settings_gpc">Proś strony, by nie sprzedawały danych</string>
     <string name="settings_gpc_hint">Wysyła sygnał Global Privacy Control. Tam, gdzie wymaga tego prawo, strony muszą go uszanować; inne mogą go zignorować.</string>
     <string name="menu_add_home_short">Na ekran główny</string>

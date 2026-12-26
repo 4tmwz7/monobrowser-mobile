@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Download progress as a Live Update (Android 16+, shown in the status bar chip and Samsung's Now Bar). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Downloads go on with the screen off (partial wake lock and Wi-Fi lock, held only while bytes are transferred). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />

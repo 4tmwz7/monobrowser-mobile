@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="site_cookies">Cookies of other sites</string>
-    <string name="site_cookies_hint">Off: blocked. Turn on when signing in, a chat or a player on this site does not work. The page reloads.</string>
+    <string name="site_cookies_hint">Blocked by default. Turn on when signing in, a chat or a player on this site does not work. The page reloads.</string>
     <string name="settings_gpc">Ask sites not to sell your data</string>
     <string name="settings_gpc_hint">Sends the Global Privacy Control signal. Where the law requires it, sites must respect it; others may ignore it.</string>
     <string name="menu_add_home_short">Add to home</string>

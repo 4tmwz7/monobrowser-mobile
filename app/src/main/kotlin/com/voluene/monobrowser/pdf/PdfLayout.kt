@@ -1,7 +1,12 @@
 package com.voluene.monobrowser.pdf
 
+import kotlin.math.roundToInt
+
 /** Size of a page in points. */
 data class PageSize(val width: Int, val height: Int)
+
+/** A sharp piece of a page as it is asked for: a bitmap, the page's pixels per point and where the piece starts. */
+data class Piece(val width: Int, val height: Int, val scaleX: Float, val scaleY: Float, val left: Float, val top: Float)
 
 /**
  * Where the pages are: one below the other, each as wide as [baseWidth] at scale 1, in a view of [viewWidth] x
@@ -82,6 +87,20 @@ class PdfLayout(private val pages: List<PageSize>, val viewWidth: Int, val viewH
             val h = height.coerceAtLeast(1f)
             val shrink = kotlin.math.sqrt(MAX_PIXELS / (w.toDouble() * h)).coerceAtMost(1.0)
             return (w * shrink).toInt().coerceIn(1, 8192) to (h * shrink).toInt().coerceIn(1, 8192)
+        }
+
+        /**
+         * The piece of [width] x [height] pixels at ([left], [top]) of a page drawn at [scaleX] x [scaleY]; a larger one
+         * than [bitmapSize] allows is drawn smaller (and stretched on screen).
+         */
+        fun piece(width: Float, height: Float, left: Float, top: Float, scaleX: Float, scaleY: Float): Piece {
+            val w = width.roundToInt().coerceAtLeast(1)
+            val h = height.roundToInt().coerceAtLeast(1)
+            if (w.toLong() * h <= MAX_PIXELS && w <= 8192 && h <= 8192) return Piece(w, h, scaleX, scaleY, left, top)
+            val (smallW, smallH) = bitmapSize(width, height)
+            val kx = smallW / width
+            val ky = smallH / height
+            return Piece(smallW, smallH, scaleX * kx, scaleY * ky, left * kx, top * ky)
         }
 
         fun isPdf(name: String?, mimeType: String?): Boolean =

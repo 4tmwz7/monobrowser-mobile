@@ -8,8 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.webkit.MimeTypeMap
-import android.webkit.URLUtil
 import com.voluene.monobrowser.util.DataUrl
 import com.voluene.monobrowser.util.writeTextAtomically
 import com.voluene.monobrowser.pdf.PdfActivity
@@ -50,6 +48,7 @@ class DownloadRepository(context: Context) {
     private val idsFile = File(this.context.filesDir, "downloads.json")
     private val cacheKey = idsFile.absolutePath
     private val privateFile = File(this.context.filesDir, "downloads-private.json")
+    private val names = DownloadNames()
 
     /**
      * Starts an http(s) download; returns (id, file name). [private] (started in a private tab) keeps it out of the home
@@ -58,17 +57,21 @@ class DownloadRepository(context: Context) {
     fun enqueue(
         url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, cookie: String?, referer: String?,
         private: Boolean = false,
+        /** The `download` attribute of the link that was tapped. */
+        hint: String? = null,
+        /** The tab's WebView profile, asked for its cookies again after a restart. */
+        profile: String? = null,
         /** The tab's cookies for an address, for as long as the app runs (redirects, a later resume). */
         cookies: ((String) -> String?)? = null,
     ): Pair<Long, String> {
-        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val name = names.resolve(url, contentDisposition, hint, mimeType)
+        val fileName = name.name
         engine?.let { engine ->
-            // The type goes by the name's extension: MediaStore would append another one for a type that does not match it.
-            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileName.substringAfterLast('.', "").lowercase())
-                ?: mimeType?.substringBefore(';')?.trim()?.takeIf { '/' in it } ?: "application/octet-stream"
-            val started = engine.start(url, fileName, type, userAgent, referer, cookie, private, cookies) ?: throw IllegalStateException("no file")
-            if (private) markPrivate(started.id)
-            writeIds(listOf(started.id) + readIds())
+            val started = engine.start(url, name, mimeType, userAgent, referer, private, profile, cookies) { id ->
+                // Listed before anything of it can happen.
+                if (private) markPrivate(id)
+                addId(id)
+            } ?: throw IllegalStateException("no file")
             return started.id to started.name
         }
         val request = DownloadManager.Request(Uri.parse(url))
@@ -80,27 +83,28 @@ class DownloadRepository(context: Context) {
                 else DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
             )
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-        if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
+        DownloadNames.concrete(mimeType)?.let(request::setMimeType)
         if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
         if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
-        if (!referer.isNullOrBlank()) request.addRequestHeader("Referer", referer)
+        HttpResume.referer(referer, url)?.let { request.addRequestHeader("Referer", it) }
         val id = (manager ?: throw IllegalStateException("DownloadManager unavailable")).enqueue(request)
         if (private) markPrivate(id) // before it is listed: the widget never sees it unmarked
-        writeIds(listOf(id) + readIds())
+        addId(id)
         return id to fileName
     }
 
     /** Saves a `data:` URL into the public Downloads folder. Returns the file name, or null on failure. */
     fun saveDataUrl(url: String, suggestedName: String? = null): String? {
         val data = DataUrl.parse(url) ?: return null
-        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(data.mimeType) ?: "bin"
-        val name = BlobDownload.sanitize(suggestedName)?.let { BlobDownload.withExtension(it, extension) }
-            ?: "download-${System.currentTimeMillis()}.$extension"
+        // `data:;base64,` names no type (it reads as text/plain).
+        val declared = data.mimeType.takeUnless { url.drop("data:".length).startsWith(";base64", ignoreCase = true) }
+        val head = data.bytes.copyOf(minOf(data.bytes.size, FileMagic.HEAD))
+        val name = names.forData(suggestedName, "download-${System.currentTimeMillis()}", declared, head)
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, data.mimeType)
+                    put(MediaStore.Downloads.MIME_TYPE, names.typeFor(name, declared))
                     put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 }
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -113,7 +117,7 @@ class DownloadRepository(context: Context) {
                 // MediaStore renames duplicates itself; the plain file API would overwrite them.
                 var file = File(dir, name)
                 var n = 1
-                while (file.exists()) file = File(dir, "${name.substringBeforeLast('.')} (${n++}).${name.substringAfterLast('.', extension)}")
+                while (file.exists()) file = File(dir, DownloadNames.numbered(name, n++))
                 file.writeBytes(data.bytes)
                 return@runCatching file.name
             }
@@ -127,6 +131,11 @@ class DownloadRepository(context: Context) {
     fun privateIds(): Set<Long> = synchronized(cacheLock) {
         runCatching { Json.decodeFromString(ListSerializer(Long.serializer()), privateFile.readText()) }.getOrDefault(emptyList()).toSet()
     }
+
+    /** The last private tab is gone: its downloads ask for no cookies any more. */
+    fun endPrivateSession() { engine?.forgetPrivateCookies() }
+
+    private fun addId(id: Long) = synchronized(cacheLock) { writeIds(listOf(id) + readIds()) }
 
     private fun markPrivate(id: Long) = synchronized(cacheLock) {
         val ids = (listOf(id) + privateIds()).distinct().take(MAX_IDS)

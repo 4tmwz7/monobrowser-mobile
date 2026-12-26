@@ -60,6 +60,17 @@ class PdfLayoutTest {
         assertEquals(1000 to 1400, PdfLayout.bitmapSize(1000f, 1400f))
     }
 
+    @Test fun sharpPiecesStayWithinThePixelLimit() {
+        assertEquals(Piece(1000, 2000, 3f, 3f, 10f, 20f), PdfLayout.piece(1000f, 2000f, 10f, 20f, 3f, 3f))
+        // A 4K screen is more than one bitmap may have: drawn smaller, the same part of the page.
+        val piece = PdfLayout.piece(3840f, 2160f, 100f, 200f, 3f, 3f)
+        assertTrue(piece.width.toLong() * piece.height <= 6_000_000L)
+        val k = piece.width / 3840f
+        assertEquals(3f * k, piece.scaleX, 0.01f)
+        assertEquals(100f * k, piece.left, 0.1f)
+        assertEquals(piece.height / 2160f * 200f, piece.top, 0.1f)
+    }
+
     @Test fun knowsAPdf() {
         assertTrue(PdfLayout.isPdf("a.bin", "application/pdf; charset=binary"))
         assertTrue(PdfLayout.isPdf("Umowa.PDF", "application/octet-stream"))

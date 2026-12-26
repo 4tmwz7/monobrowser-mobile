@@ -225,4 +225,10 @@ class PaletteEngineTest {
             assertTrue(q, PaletteActionId.PAGE_THEME_SITE in ids)
         }
     }
+
+    @Test fun theCaseOfTheHostDoesNotMakeAnotherPage() {
+        val recent = listOf(PaletteLink("A", "https://Example.COM/a"), PaletteLink("A", "https://www.example.com/a?utm=1"))
+        val rows = PaletteEngine.search("", emptyList(), emptyList(), recent, emptyList()).filterIsInstance<PaletteResult.History>()
+        assertEquals(listOf(recent[0]), rows.map { it.link })
+    }
 }

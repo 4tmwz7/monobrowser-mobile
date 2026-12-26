@@ -59,6 +59,35 @@ object HttpResume {
         else -> Plan.Fail(retry = false)
     }
 
+    private val PAGE_TYPES = setOf("text/html", "application/xhtml+xml")
+
+    /**
+     * A web page came instead of the file (a sign-in page, an error page sent as 200): [expected] is the type the file
+     * should be, [name] what it is called.
+     */
+    fun isPageInstead(expected: String?, name: String, status: Int, contentType: String?, disposition: String?): Boolean {
+        if (expected == null || expected in PAGE_TYPES || status != 200) return false
+        if (contentType?.substringBefore(';')?.trim()?.lowercase() !in PAGE_TYPES) return false
+        if (name.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "xhtml")) return false
+        return disposition?.trim()?.startsWith("attachment", ignoreCase = true) != true
+    }
+
+    /**
+     * The `Referer` for a request to [target] by the rule browsers use (strict-origin-when-cross-origin): the whole
+     * address for the same origin, only the origin for another one, nothing from https to a plain connection.
+     */
+    fun referer(referer: String?, target: String): String? {
+        val from = runCatching { URL(referer) }.getOrNull() ?: return null
+        val to = runCatching { URL(target) }.getOrNull() ?: return null
+        if (from.protocol != "http" && from.protocol != "https") return null
+        val origin = "${from.protocol}://${from.host}" + if (from.port < 0 || from.port == from.defaultPort) "" else ":${from.port}"
+        val same = from.protocol == to.protocol && from.host.equals(to.host, ignoreCase = true) &&
+            (if (from.port < 0) from.defaultPort else from.port) == (if (to.port < 0) to.defaultPort else to.port)
+        if (same) return origin + from.file.ifEmpty { "/" }
+        if (from.protocol == "https" && to.protocol != "https") return null
+        return "$origin/"
+    }
+
     /** `bytes 100-199/200` -> (100, 200); total -1 when it is `*`. */
     fun parseRange(value: String?): Pair<Long, Long>? {
         val m = Regex("""^\s*bytes\s+(\d+)-(\d+)/(\d+|\*)\s*$""", RegexOption.IGNORE_CASE).find(value ?: return null) ?: return null
@@ -87,7 +116,12 @@ class HttpDownload(
         data class Failed(val retry: Boolean) : Result
     }
 
+    /** The answer that is about to be written, from [url] (after redirects). */
+    data class Head(val status: Int, val url: String, val contentType: String?, val disposition: String?)
+
     interface Listener {
+        /** Before anything of the file changes; false: this is not the file. */
+        fun onResponse(head: Head): Boolean = true
         /** The file is known: its size (-1 = unknown) and validators. */
         fun onStart(total: Long, validators: HttpResume.Validators)
         fun onProgress(done: Long)
@@ -122,6 +156,10 @@ class HttpDownload(
                     c.responseCode, offset, known, validators.ifRange != null, c.getHeaderField("Content-Range"),
                     c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L,
                 )
+                if (plan is HttpResume.Plan.Continue || plan is HttpResume.Plan.Restart) {
+                    val head = Head(c.responseCode, c.url.toString(), c.getHeaderField("Content-Type"), c.getHeaderField("Content-Disposition"))
+                    if (!listener.onResponse(head)) return Result.Failed(retry = false)
+                }
                 when (plan) {
                     HttpResume.Plan.Complete -> return Result.Done
                     is HttpResume.Plan.Fail -> return if (stopped) Result.Stopped else Result.Failed(plan.retry)
@@ -142,6 +180,7 @@ class HttpDownload(
     /** The answer after redirects; null when an address is not http(s), there are too many, or the download was stopped. */
     private fun open(offset: Long, validators: HttpResume.Validators): HttpURLConnection? {
         var at = URL(url)
+        var from = referer
         repeat(MAX_REDIRECTS + 1) {
             if (stopped || (at.protocol != "http" && at.protocol != "https")) return null
             val c = (at.openConnection() as HttpURLConnection).also { connection = it }
@@ -153,7 +192,9 @@ class HttpDownload(
             c.setRequestProperty("Accept-Encoding", "identity")
             c.setRequestProperty("Accept", "*/*")
             userAgent?.takeIf { it.isNotBlank() }?.let { c.setRequestProperty("User-Agent", it) }
-            referer?.takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Referer", it) }
+            // Cut down once, it stays so for the hops after.
+            from = HttpResume.referer(from, at.toString())
+            from?.let { c.setRequestProperty("Referer", it) }
             cookies(at.toString())?.takeIf { it.isNotBlank() }?.let { c.setRequestProperty("Cookie", it) }
             if (offset > 0) {
                 c.setRequestProperty("Range", "bytes=$offset-")

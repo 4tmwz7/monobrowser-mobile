@@ -107,8 +107,11 @@ internal class UserscriptController(
         bridge.forgetWebView(webView)
     }
 
-    /** The private session ended: what scripts stored in private tabs goes with it. */
-    fun clearPrivate() = userscripts.values.clearPrivate()
+    /** The private session ended: what scripts stored in private tabs and were allowed there goes with it. */
+    fun clearPrivate() {
+        userscripts.values.clearPrivate()
+        bridge.clearPrivate()
+    }
 
     /** Reads at most [limit] bytes (InputStream.readNBytes needs API 33). */
     private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {

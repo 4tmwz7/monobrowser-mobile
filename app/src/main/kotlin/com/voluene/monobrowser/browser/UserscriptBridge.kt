@@ -4,11 +4,13 @@ import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.userscripts.GmApi
 import com.voluene.monobrowser.userscripts.GmConnect
+import com.voluene.monobrowser.userscripts.GmConsent
 import com.voluene.monobrowser.userscripts.GmCookies
 import com.voluene.monobrowser.userscripts.GmHttp
 import com.voluene.monobrowser.userscripts.GmMessages
@@ -34,10 +36,8 @@ internal class UserscriptBridge(private val core: TabCore, private val store: Us
     /** Running requests: WebView -> token + request id -> request. Main thread only. */
     private val running = java.util.IdentityHashMap<WebView, HashMap<String, GmHttp>>()
 
-    /** Hosts allowed from a private tab: for this process only. Main thread only. */
-    private val privateAllowed = HashSet<String>()
-    /** "script|host" the user was already asked about. Main thread only. */
-    private val asked = HashSet<String>()
+    /** Hosts the user was asked about; those allowed from private tabs last for the private session. Main thread only. */
+    private val consent = GmConsent()
 
     /** The secret of a script, new in every process. */
     fun token(id: String): String = tokens.getOrPut(id) { UUID.randomUUID().toString() }
@@ -54,8 +54,21 @@ internal class UserscriptBridge(private val core: TabCore, private val store: Us
             WebViewCompat.addWebMessageListener(webView, GmApi.NET, setOf("*")) { _, message, sourceOrigin, _, reply ->
                 val (token, request) = GmMessages.parse(message.data) ?: return@addWebMessageListener
                 val script = scriptOf(token)?.takeIf { GmApi.usesRequests(it.meta) } ?: return@addWebMessageListener
-                onRequest(webView, isPrivate, script, token, request, sourceOrigin) { runCatching { reply.postMessage(GmMessages.encode(it)) } }
+                onRequest(webView, isPrivate, script, token, request, sourceOrigin) { send(reply, it) }
             }
+        }
+    }
+
+    /** The private session ended. */
+    fun clearPrivate() = consent.clearPrivate()
+
+    private fun send(to: JavaScriptReplyProxy, reply: GmReply) {
+        try {
+            to.postMessage(GmMessages.encode(reply))
+        } catch (_: OutOfMemoryError) {
+            // The script still hears of its request.
+            runCatching { to.postMessage(GmMessages.encode(GmReply(reply.id, "error", error = "out of memory"))) }
+        } catch (_: Exception) { // the frame is gone
         }
     }
 
@@ -78,9 +91,8 @@ internal class UserscriptBridge(private val core: TabCore, private val store: Us
         val requests = running.getOrPut(webView) { HashMap() }
         if (key in requests) return
         if (requests.size >= MAX_RUNNING) return reply(GmReply(request.id, "error", error = "too many requests at once"))
-        val allowed = script.allowedHosts + privateAllowed.filter { isPrivate && it.startsWith(script.id) }.map { it.substringAfter('|') }
-        val host = runCatching { Uri.parse(request.url).host }.getOrNull().orEmpty()
-        if (!GmConnect.permits(host, origin.host, script.meta.connects, allowed)) offer(isPrivate, script, host)
+        val allowed = script.allowedHosts + if (isPrivate) consent.privateHosts(script.id) else emptyList()
+        val session = consent.session
         // Asked here, on the main thread; the cookie store itself may be used from any.
         val jar = if (WebViewSupport.has(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(webView).cookieManager else CookieManager.getInstance()
         val cookies = object : GmCookies {
@@ -89,8 +101,9 @@ internal class UserscriptBridge(private val core: TabCore, private val store: Us
         }
         val http = GmHttp(
             request, webView.settings.userAgentString, cookies,
-            permitted = { GmConnect.permits(it, origin.host, script.meta.connects, allowed) },
+            access = { GmConnect.access(it, origin.host, script.meta.connects, allowed) },
             onProgress = { progress -> core.mainHandler.post { if (running[webView]?.containsKey(key) == true) reply(progress) } },
+            onRefused = { host -> core.mainHandler.post { offer(isPrivate, script, host, session) } },
         )
         requests[key] = http
         core.scope.launch {
@@ -101,11 +114,11 @@ internal class UserscriptBridge(private val core: TabCore, private val store: Us
     }
 
     /** The script wants a host its `@connect` lines do not name: the user can let it, once asked per host. */
-    private fun offer(isPrivate: Boolean, script: Userscript, host: String) {
+    private fun offer(isPrivate: Boolean, script: Userscript, host: String, session: Int) {
         val name = GmConnect.normalize(host) ?: return
-        if (!asked.add("${script.id}|$name")) return
+        if (!consent.ask(script.id, name, isPrivate, session)) return
         core.showMessage(core.str(R.string.userscript_connect, script.meta.name, name), core.str(R.string.userscript_connect_allow)) {
-            if (isPrivate) privateAllowed.add("${script.id}|$name") else store.allowHost(script.id, name)
+            if (isPrivate) consent.allowPrivate(script.id, name, session) else store.allowHost(script.id, name)
         }
     }
 

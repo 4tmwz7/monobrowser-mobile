@@ -12,6 +12,7 @@ import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.os.Binder
 import android.os.Build
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
@@ -27,18 +28,26 @@ import kotlinx.coroutines.withTimeoutOrNull
  * web and the system's PDF library runs in the process that uses it. It gets an open file and returns pictures.
  */
 class PdfService : Service() {
-    private val documents = ArrayList<Document>()
+    /** Viewers share the service; each keeps one document. */
+    private val documents = PerClient<IBinder, Document>()
 
     override fun onBind(intent: Intent?): IBinder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == CLOSE) {
+                data.enforceInterface(NAME)
+                documents.close(data.readStrongBinder() ?: return false)
+                return true
+            }
             if (code != OPEN || reply == null) return super.onTransact(code, data, reply, flags)
             data.enforceInterface(NAME)
+            val client = data.readStrongBinder() ?: return false
             val file = ParcelFileDescriptor.CREATOR.createFromParcel(data)
             val password = data.readString()
+            documents.close(client)
             try {
                 val document = Document(renderer(file, password))
-                synchronized(documents) { documents += document }
-                val sizes = document.sizes()
+                val sizes = document.closingOnFailure { it.sizes() }
+                documents.put(client, document)
                 reply.writeInt(OK)
                 reply.writeIntArray(sizes)
                 reply.writeStrongBinder(document)
@@ -59,7 +68,7 @@ class PdfService : Service() {
         if (Build.VERSION.SDK_INT >= 35 && password != null) PdfRenderer(file, LoadParams.Builder().setPassword(password).build())
         else PdfRenderer(file)
 
-    private class Document(private val renderer: PdfRenderer) : Binder() {
+    private class Document(private val renderer: PdfRenderer) : Binder(), AutoCloseable {
         @Synchronized fun sizes(): IntArray {
             val count = renderer.pageCount.coerceAtMost(MAX_PAGES)
             val sizes = IntArray(count * 2)
@@ -88,7 +97,7 @@ class PdfService : Service() {
             return true
         }
 
-        @Synchronized fun close() { runCatching { renderer.close() } }
+        @Synchronized override fun close() { runCatching { renderer.close() } }
     }
 
     override fun onDestroy() {
@@ -101,6 +110,7 @@ class PdfService : Service() {
         internal const val NAME = "com.voluene.monobrowser.pdf"
         internal const val OPEN = IBinder.FIRST_CALL_TRANSACTION
         internal const val RENDER = IBinder.FIRST_CALL_TRANSACTION + 1
+        internal const val CLOSE = IBinder.FIRST_CALL_TRANSACTION + 2
         internal const val OK = 0
         internal const val LOCKED = 1
         internal const val BROKEN = 2
@@ -124,35 +134,75 @@ sealed interface PdfOpen {
     class Ready(val pages: PdfPages) : PdfOpen
     data object Locked : PdfOpen
     data object Broken : PdfOpen
+    /** The drawing process died meanwhile; the client's `onLost` has been called. */
+    data object Lost : PdfOpen
 }
 
-/** The app's side of [PdfService]: one connection per viewer. [onLost]: the drawing process is gone (main thread). */
+/**
+ * The app's side of [PdfService]: one per viewer. [onLost]: the drawing process is gone, with the open document (main
+ * thread, once per process); the next [open] starts a new one. Main thread only.
+ */
 class PdfClient(private val context: Context, private val onLost: () -> Unit) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val lane = Dispatchers.IO.limitedParallelism(1)
-    private var service = CompletableDeferred<IBinder?>()
-    private var bound = false
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            // A second connection is a new, empty process after a crash; that was reported already.
-            service.complete(binder)
+    /** Tells this viewer's document apart in the service. */
+    private val token = Binder()
+    private var connection: Connection? = null
+
+    /** One binding to one process: what arrives for an older one is ignored. */
+    private inner class Connection : ServiceConnection {
+        val binder = CompletableDeferred<IBinder?>()
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            // A second connection is a new, empty process after a crash.
+            if (!binder.complete(service)) lost(this)
         }
-        override fun onServiceDisconnected(name: ComponentName) = onLost()
-        override fun onNullBinding(name: ComponentName) { service.complete(null) }
+        override fun onServiceDisconnected(name: ComponentName) = lost(this)
+        override fun onBindingDied(name: ComponentName) = lost(this)
+        override fun onNullBinding(name: ComponentName) { binder.complete(null) }
+    }
+
+    private fun connect(): Connection? {
+        connection?.let { return it }
+        val made = Connection()
+        // Important: short of memory, the system does not take the process of a document on screen before others.
+        if (!context.bindService(Intent(context, PdfService::class.java), made, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) {
+            runCatching { context.unbindService(made) }
+            return null
+        }
+        connection = made
+        return made
+    }
+
+    private fun drop() {
+        val old = connection ?: return
+        connection = null
+        runCatching { context.unbindService(old) }
+    }
+
+    private fun lost(dead: Connection) {
+        if (dead !== connection) return
+        drop()
+        dead.binder.complete(null)
+        onLost()
     }
 
     /** [file] is asked for again for every try (the call takes it over). */
     suspend fun open(password: String?, file: () -> ParcelFileDescriptor?): PdfOpen {
-        if (!bound) bound = context.bindService(Intent(context, PdfService::class.java), connection, Context.BIND_AUTO_CREATE)
-        val binder = if (bound) withTimeoutOrNull(BIND_TIMEOUT_MS) { service.await() } else null
-        binder ?: return PdfOpen.Broken
-        return withContext(lane) {
+        val used = connect() ?: return PdfOpen.Broken
+        val binder = withTimeoutOrNull(BIND_TIMEOUT_MS) { used.binder.await() }
+        if (used !== connection) return PdfOpen.Lost
+        if (binder == null) {
+            drop() // the next try binds afresh
+            return PdfOpen.Broken
+        }
+        val result = withContext(lane) {
             val descriptor = runCatching(file).getOrNull() ?: return@withContext PdfOpen.Broken
             val data = Parcel.obtain()
             val reply = Parcel.obtain()
             try {
                 data.writeInterfaceToken(PdfService.NAME)
+                data.writeStrongBinder(token)
                 descriptor.writeToParcel(data, 0)
                 data.writeString(password)
                 binder.transact(PdfService.OPEN, data, reply, 0)
@@ -166,7 +216,9 @@ class PdfClient(private val context: Context, private val onLost: () -> Unit) {
                     PdfService.LOCKED -> PdfOpen.Locked
                     else -> PdfOpen.Broken
                 }
-            } catch (_: Exception) { // the process died on this file
+            } catch (_: DeadObjectException) { // the process died on this file
+                PdfOpen.Lost
+            } catch (_: Exception) {
                 PdfOpen.Broken
             } finally {
                 data.recycle()
@@ -174,6 +226,8 @@ class PdfClient(private val context: Context, private val onLost: () -> Unit) {
                 runCatching { descriptor.close() }
             }
         }
+        if (result == PdfOpen.Lost) lost(used) // the death notice may still be on its way
+        return result
     }
 
     private inner class Remote(private val document: IBinder, override val sizes: List<PageSize>) : PdfPages {
@@ -202,9 +256,20 @@ class PdfClient(private val context: Context, private val onLost: () -> Unit) {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun close() {
-        if (bound) runCatching { context.unbindService(connection) }
-        bound = false
+        // The process may stay for another viewer: this one's document is closed by name.
+        connection?.binder?.takeIf { it.isCompleted }?.getCompleted()?.let { service ->
+            val data = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(PdfService.NAME)
+                data.writeStrongBinder(token)
+                runCatching { service.transact(PdfService.CLOSE, data, null, IBinder.FLAG_ONEWAY) }
+            } finally {
+                data.recycle()
+            }
+        }
+        drop()
     }
 
     private companion object {

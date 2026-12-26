@@ -4,10 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -27,6 +33,7 @@ import com.voluene.monobrowser.pdf.PageSize
 import com.voluene.monobrowser.pdf.PdfPages
 import com.voluene.monobrowser.pdf.PdfScreen
 import com.voluene.monobrowser.pdf.PdfState
+import com.voluene.monobrowser.pdf.PdfView
 import com.voluene.monobrowser.ui.theme.MonoTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -91,12 +98,27 @@ class PdfViewerTest {
         save("pdf-seventh")
     }
 
+    @Test fun theCounterNamesThePageGoneToUntilScrolled() {
+        // Short pages: the one in the middle of the screen is not the one at its top.
+        val short = object : PdfPages by pages { override val sizes = List(12) { PageSize(595, 200) } }
+        compose.setContent { MonoTheme { PdfScreen("a.pdf", PdfState.Ready(short), {}, {}, {}, {}) } }
+        compose.waitForIdle()
+        fun find(view: View): PdfView? = view as? PdfView ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        lateinit var view: PdfView
+        compose.runOnUiThread { view = find(compose.activity.window.decorView)!!; view.goTo(2) }
+        compose.onNodeWithText("3 / 12").assertIsDisplayed()
+        compose.runOnUiThread { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null) }
+        compose.onNodeWithText("3 / 12").assertDoesNotExist()
+    }
+
     @Test fun asksForAPassword() {
         var state by mutableStateOf<PdfState>(PdfState.Locked(wrong = false))
         val given = ArrayList<String>()
         var closed = false
         compose.setContent { MonoTheme { PdfScreen("a.pdf", state, { given += it }, {}, {}, { closed = true }, passwords = true) } }
         compose.onNode(hasSetTextAction()).performTextInput("tajne")
+        // Shown as dots (and marked for the keyboard and the screen reader as a password).
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
         compose.onNodeWithText("Open").performClick()
         compose.runOnIdle {
             assertEquals(listOf("tajne"), given)
@@ -111,10 +133,13 @@ class PdfViewerTest {
 
     @Test fun aBrokenFileOffersAnotherApp() {
         var elsewhere = false
-        compose.setContent { MonoTheme { PdfScreen("a.pdf", PdfState.Broken, {}, {}, { elsewhere = true }, {}) } }
+        var again = false
+        compose.setContent { MonoTheme { PdfScreen("a.pdf", PdfState.Broken, {}, {}, { elsewhere = true }, {}, onRetry = { again = true }) } }
         save("pdf-broken")
         compose.onNodeWithText("Open in another app").performClick()
         assertTrue(elsewhere)
+        compose.onNodeWithText("Try again").performClick()
+        assertTrue(again)
     }
 
     @Test fun downloadsOfferPauseAndResume() {

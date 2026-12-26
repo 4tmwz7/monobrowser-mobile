@@ -50,6 +50,9 @@ class PdfView(context: Context) : View(context) {
     private var y = 0f
     private var reported = -1
 
+    /** The page asked for with [goTo], named until the reader scrolls (-1: the page in the middle of the screen). */
+    private var named = -1
+
     private val density = resources.displayMetrics.density
     private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
     private val paper = Paint().apply { color = Color.WHITE }
@@ -75,21 +78,28 @@ class PdfView(context: Context) : View(context) {
         isFocusableInTouchMode = true
     }
 
+    /** A document with the same pages (the same one, opened again) keeps the zoom, the place and the pictures. */
     fun show(pages: PdfPages) {
+        val same = this.pages?.sizes == pages.sizes
         this.pages = pages
-        pictures.clear()
         failed.clear()
-        details = emptyList()
-        scale = 1f
-        x = 0f
-        y = 0f
+        if (!same) {
+            pictures.clear()
+            details = emptyList()
+            scale = 1f
+            x = 0f
+            y = 0f
+            named = -1
+            reported = -1
+        }
         relayout()
     }
 
     fun goTo(page: Int) {
         val layout = layout ?: return
         scroller.forceFinished(true)
-        moveTo(x, layout.top(page.coerceIn(0, layout.count - 1), scale) - GAP_DP * density * scale)
+        named = page.coerceIn(0, layout.count - 1)
+        moveTo(x, layout.top(named, scale) - GAP_DP * density * scale, scrolled = false)
     }
 
     private fun relayout() {
@@ -102,7 +112,7 @@ class PdfView(context: Context) : View(context) {
         if (old != null && old.baseWidth != next.baseWidth) pictures.clear()
         layout = next
         details = emptyList()
-        moveTo(sideways * next.maxX(scale), next.offsetOf(share, scale))
+        moveTo(sideways * next.maxX(scale), next.offsetOf(share, scale), scrolled = false)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = relayout()
@@ -122,11 +132,13 @@ class PdfView(context: Context) : View(context) {
         sharpening = null
     }
 
-    private fun moveTo(toX: Float, toY: Float) {
+    private fun moveTo(toX: Float, toY: Float, scrolled: Boolean = true) {
         val layout = layout ?: return
         x = toX.coerceIn(0f, layout.maxX(scale))
-        y = toY.coerceIn(0f, layout.maxY(scale))
-        val page = layout.current(y, scale)
+        val nextY = toY.coerceIn(0f, layout.maxY(scale))
+        if (scrolled && nextY != y) named = -1
+        y = nextY
+        val page = if (named >= 0) named else layout.current(y, scale)
         if (page != reported) {
             reported = page
             onPage(page, layout.count)
@@ -163,7 +175,8 @@ class PdfView(context: Context) : View(context) {
             }
         }
         sharpening?.cancel()
-        sharpening = if (scale > 1.05f) scope.launch { delay(REST_MS); sharpen() } else null
+        sharpening = if (scale > SHARP_FROM) scope.launch { delay(REST_MS); sharpen() } else null
+        if (scale <= SHARP_FROM) details = emptyList() // the pages' own pictures are sharp at this size
     }
 
     private fun wanted(layout: PdfLayout): Int? {
@@ -188,10 +201,11 @@ class PdfView(context: Context) : View(context) {
             )
             if (area.width() < 1 || area.height() < 1) continue
             val size = pages.sizes[page]
-            val bitmap = pages.render(
-                page, area.width().roundToInt().coerceAtLeast(1), area.height().roundToInt().coerceAtLeast(1),
-                layout.contentWidth(at) / size.width.coerceAtLeast(1), layout.height(page, at) / size.height.coerceAtLeast(1), area.left, area.top,
-            ) ?: continue
+            val piece = PdfLayout.piece(
+                area.width(), area.height(), area.left, area.top,
+                layout.contentWidth(at) / size.width.coerceAtLeast(1), layout.height(page, at) / size.height.coerceAtLeast(1),
+            )
+            val bitmap = pages.render(page, piece.width, piece.height, piece.scaleX, piece.scaleY, piece.left, piece.top) ?: continue
             made += Detail(page, at, area, bitmap)
         }
         details = made
@@ -244,7 +258,7 @@ class PdfView(context: Context) : View(context) {
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            zoomTo(if (scale > 1.05f) 1f else DOUBLE_TAP_SCALE, e.x, e.y)
+            zoomTo(if (scale > SHARP_FROM) 1f else DOUBLE_TAP_SCALE, e.x, e.y)
             return true
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean = performClick()
@@ -329,6 +343,8 @@ class PdfView(context: Context) : View(context) {
         /** Wider windows (tablets, DeX) show the pages in the middle at this width; zoom makes them wider. */
         const val MAX_PAGE_DP = 840
         const val DOUBLE_TAP_SCALE = 2.5f
+        /** Zoomed in enough to draw the visible part again. */
+        const val SHARP_FROM = 1.05f
         const val REST_MS = 120L
         /** Pages before and after the screen that keep their picture. */
         const val KEEP = 2

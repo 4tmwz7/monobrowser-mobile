@@ -41,8 +41,11 @@ class UserscriptValues(private val dir: File, private val io: CoroutineScope) {
 
     fun delete(id: String, key: String, isPrivate: Boolean) {
         synchronized(lock) {
-            if (isPrivate) private[id] = private[id].orEmpty() + (key to null)
-            else {
+            if (isPrivate) {
+                // A "deleted" mark only hides a saved value; a key of the private session alone is simply dropped.
+                val over = private[id].orEmpty()
+                private[id] = if (key in load(id)) over + (key to null) else over - key
+            } else {
                 if (key !in load(id)) return
                 saved[id] = load(id) - key
             }

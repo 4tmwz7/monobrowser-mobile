@@ -49,7 +49,6 @@ import com.voluene.monobrowser.data.PersistedTab
 import com.voluene.monobrowser.data.SessionCodec
 import com.voluene.monobrowser.data.SessionData
 import com.voluene.monobrowser.data.SessionStore
-import com.voluene.monobrowser.download.BlobDownload
 import com.voluene.monobrowser.download.DownloadRepository
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1059,6 +1058,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
     private fun privateSessionEnded() {
         adBlocker.privateOverrides.clear() // the "This site" switches of private tabs live in memory for the session only
         privacy.onPrivateSessionEnded()
+        downloads.endPrivateSession()
         highlightControl.clearPrivate()
         userscriptControl.clearPrivate()
     }
@@ -1528,6 +1528,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         override fun forgetWebView(webView: WebView) {
             fingerprint.forgetWebView(webView)
             gpc.forgetWebView(webView)
+            thirdPartyCookies.forgetWebView(webView)
             pageMenus.forgetWebView(webView)
             zoomControl.forgetWebView(webView)
             userscriptControl.forgetWebView(webView)
@@ -1549,11 +1550,12 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         webView.keepPlayingInBackground = { media.keepsPlaying(tab.id) }
         webView.settings.textZoom = zoomControl.siteTextZoom(tab.isPrivate, tab.url)
         dataSaver.apply(tab.id, webView, tab.url)
-        webView.addJavascriptInterface(downloadControl.BlobBridge(tab.id), BlobDownload.BRIDGE)
+        downloadControl.wire(tab.id, webView)
         media.wire(tab.id, webView)
         pageCost.wire(tab.id, webView)
         zoomControl.syncPageZoomScript(webView, tab.isPrivate)
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            thirdPartyCookies.onDownload(tab.id, webView) // no page came of it: the one on screen keeps its own switch
             startDownload(tab.id, url, userAgent, contentDisposition, mimeType)
         }
         webView.setFindListener { ordinal, matches, _ -> onFindResult(tab.id, ordinal, matches) }
@@ -1682,6 +1684,7 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         // memory callbacks half torn down; the process crashed in WebView's onTrimMemory ~1 s after Exit).
         pool.destroyAll(privateIds)
         // Private tabs are never kept: their cookies and storage go with them.
+        if (hadPrivate) downloads.endPrivateSession()
         if (hadPrivate) pool.deletePrivateProfile()
         if (hadPrivate && !pool.hasPrivateProfile && settingsFile.value.privateClearShared) privacy.clearSharedWebData()
     }
@@ -1899,7 +1902,10 @@ class TabManager(app: Application) : AndroidViewModel(app), TabEvents, TabUi, co
         if (tabId == _activeTabId.value) showBar()
     }
 
+    override fun onPageCommitted(tabId: Long, view: WebView, url: String) = thirdPartyCookies.onCommit(tabId, view, url)
+
     override fun onPageFinished(tabId: Long, url: String) {
+        thirdPartyCookies.onLoadEnded(tabId, url)
         pool.markStateDirty(tabId)
         update(tabId) { it.copy(url = url, progress = 100) }
         identity.onPageFinished(tabId, url)

@@ -19,11 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.voluene.monobrowser.R
 import com.voluene.monobrowser.ui.browser.MenuIcons
+import com.voluene.monobrowser.ui.common.IconButton
 import com.voluene.monobrowser.ui.common.MonoButton
 import com.voluene.monobrowser.ui.common.TextInputDialog
 import com.voluene.monobrowser.ui.common.sideSafe
@@ -58,6 +59,7 @@ sealed interface PdfState {
 @Composable
 fun PdfScreen(
     title: String, state: PdfState, onPassword: (String) -> Unit, onShare: () -> Unit, onOpenElsewhere: () -> Unit, onClose: () -> Unit,
+    onRetry: () -> Unit = {},
     /** The system can open encrypted files with a password (Android 15+). */
     passwords: Boolean = android.os.Build.VERSION.SDK_INT >= 35,
 ) {
@@ -110,16 +112,16 @@ fun PdfScreen(
                         },
                     )
                 }
-                is PdfState.Locked -> {
+                is PdfState.Locked -> key(state) { // every try starts with an empty field
                     // The dialog also calls onDismiss after its button; only Cancel leaves the viewer.
-                    var sent by remember(state) { mutableStateOf(false) }
+                    var sent by remember { mutableStateOf(false) }
                     if (passwords) TextInputDialog(
                         title = stringResource(if (state.wrong) R.string.pdf_password_wrong else R.string.pdf_password), initial = "",
                         hint = stringResource(R.string.pdf_password_hint), confirmLabel = stringResource(R.string.download_open),
                         onConfirm = { sent = true; onPassword(it) }, onDismiss = { if (!sent) onClose() }, keyboardType = KeyboardType.Password,
                     ) else Message(stringResource(R.string.pdf_locked), onOpenElsewhere)
                 }
-                PdfState.Broken -> Message(stringResource(R.string.pdf_broken), onOpenElsewhere)
+                PdfState.Broken -> Message(stringResource(R.string.pdf_broken), onOpenElsewhere, onRetry)
             }
         }
     }
@@ -131,12 +133,13 @@ fun PdfScreen(
 }
 
 @Composable
-private fun Message(text: String, onOpenElsewhere: (() -> Unit)? = null) {
+private fun Message(text: String, onOpenElsewhere: (() -> Unit)? = null, onRetry: (() -> Unit)? = null) {
     Column(
         Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(text, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
         if (onOpenElsewhere != null) MonoButton(stringResource(R.string.pdf_open_elsewhere), onOpenElsewhere, inverted = true)
+        if (onRetry != null) MonoButton(stringResource(R.string.download_retry), onRetry)
     }
 }
